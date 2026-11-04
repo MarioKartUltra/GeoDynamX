@@ -1,0 +1,708 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Abraham Joseph Okayli Masaryk
+"""Spectra: the one window that compares spectra (spec 48 §3.3–3.4).
+
+A tool window per main window over the session's spectrum registry. On the left the row list, a
+table view over the registry (shown, colour, name, kind, table, scale window, bars, tangent,
+state) with a detail pane for the selected row's provenance; on the right the panels: D(h) and
+τ(q) by default, h(q), c(q) and the Rényi D_q from the Panels menu. Nothing arrives by itself:
+a live row is listed greyed and drawn only once ticked or pinned. Each shown row draws in its
+symbology, its bars where it has them and they are on, its one tangent dashed across the view
+with its label, and the legend reads the registry. Point classes: an estimate draws the marker
+filled, an upper bound the same marker open, a value still falling at γ max open with a centre
+dot. A measure-type row reads α and f(α) and its h(q) panel shows α(q); the D_q panel shows the
+Rényi dimensions from the direct curves (:func:`~dynamix.model.spectra.renyi_dq`)."""
+from __future__ import annotations
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from dynamix.core import spectra
+from dynamix.model.spectra import Symbology, renyi_dq, tangent_at
+from dynamix.shell.plot_zoom import zoom_plot
+from dynamix.shell.theme import current
+from dynamix.shell.window_fit import (
+    TOOL_WINDOW,
+    fit_to_screen,
+    remember_geometry,
+    show_while_inactive,
+)
+
+__all__ = ["SpectraRowsModel", "SpectraWindow", "SymbologyDialog", "PANELS"]
+
+#: The panels, in their order: the two drawn by default and the three the Panels menu adds.
+PANELS = ("D(h)", "tau", "h", "c", "Dq")
+DEFAULT_PANELS = ("D(h)", "tau")
+_KIND_LABELS = {"canonical": "canonical", "histogram": "histogram", "boxcount": "box-counting",
+                "generalized": "generalized", "large_deviations": "large deviations", "cumulant": "cumulants",
+                "structure_functions": "structure functions", "dwt_leaders": "DWT leaders",
+                "cwt_leaders": "CWT leaders"}
+_MARKER_LABELS = (("o", "circle"), ("s", "square"), ("t", "triangle"), ("d", "diamond"), ("x", "cross"),
+                  ("none", "none"))
+_LINE_LABELS = (("none", "none"), ("solid", "solid"), ("dashed", "dashed"), ("dotted", "dotted"))
+_PEN_STYLES = {"solid": QtCore.Qt.PenStyle.SolidLine, "dashed": QtCore.Qt.PenStyle.DashLine,
+               "dotted": QtCore.Qt.PenStyle.DotLine}
+
+
+def _window_text(window) -> str:
+    if not window:
+        return ""
+    lo, hi = window
+    return f"{float(lo):g}–{float(hi):g}"
+
+
+def tangent_label(tangent: dict, origin: str) -> str:
+    """What a tangent's label says: the kink's q_c and its intercept, or the chosen q with its
+    point of contact, or the supporting line."""
+    q = tangent["q_c"]
+    if origin == "kink":
+        return f"q_crit = {q:g}: −τ(q_c) = {tangent['intercept']:.3g}"
+    if origin == "supporting":
+        return f"supporting line, q = {q:g}: h = {tangent['h_c']:.3g}, D = {tangent['D_c']:.3g}"
+    return f"q = {q:g}: h = {tangent['h_c']:.3g}, D = {tangent['D_c']:.3g}"
+
+
+class SpectraRowsModel(QtCore.QAbstractTableModel):
+    """The registry's rows as a table: a reset on every board change, the selection restored by
+    key by the view. Checks and the name edit write to the board."""
+
+    SHOWN, COLOUR, NAME, KIND, TABLE, WINDOW, BARS, TANGENT, STATE = range(9)
+    HEADERS = ("shown", "", "name", "kind", "table", "window", "bars", "tangent", "state")
+
+    def __init__(self, board, parent=None) -> None:
+        super().__init__(parent)
+        self.board = board
+        self._rows: list = []
+        self.refresh()
+
+    def refresh(self) -> None:
+        self.beginResetModel()
+        self._rows = list(self.board.entries()) if self.board is not None else []
+        self.endResetModel()
+
+    def rowCount(self, parent=QtCore.QModelIndex()) -> int:            # noqa: N802 (Qt's name)
+        return 0 if parent.isValid() else len(self._rows)
+
+    def columnCount(self, parent=QtCore.QModelIndex()) -> int:         # noqa: N802 (Qt's name)
+        return 0 if parent.isValid() else len(self.HEADERS)
+
+    def entry(self, row: int):
+        return self._rows[row] if 0 <= row < len(self._rows) else None
+
+    def key_at(self, row: int) -> "str | None":
+        entry = self.entry(row)
+        return None if entry is None else entry.key
+
+    def row_of(self, key: str) -> int:
+        return next((i for i, e in enumerate(self._rows) if e.key == key), -1)
+
+    def headerData(self, section, orientation, role=QtCore.Qt.ItemDataRole.DisplayRole):   # noqa: N802
+        if orientation == QtCore.Qt.Orientation.Horizontal and role == QtCore.Qt.ItemDataRole.DisplayRole:
+            return self.HEADERS[section]
+        return None
+
+    @staticmethod
+    def _state_text(entry) -> str:
+        if entry.state == "pinned":
+            return "pinned"
+        return "stale" if entry.stale else "live"
+
+    def data(self, index, role=QtCore.Qt.ItemDataRole.DisplayRole):
+        entry = self.entry(index.row())
+        if entry is None:
+            return None
+        col = index.column()
+        if role == QtCore.Qt.ItemDataRole.DisplayRole or role == QtCore.Qt.ItemDataRole.EditRole:
+            if col == self.NAME:
+                return entry.name
+            if col == self.KIND:
+                label = _KIND_LABELS.get(entry.kind, entry.kind)
+                return f"{label} · {entry.type}" if entry.type == "measure" else label
+            if col == self.TABLE:
+                return str(entry.table or "")
+            if col == self.WINDOW:
+                return _window_text(entry.scale_window)
+            if col == self.STATE:
+                return self._state_text(entry)
+            return None
+        if role == QtCore.Qt.ItemDataRole.CheckStateRole:
+            if col == self.SHOWN:
+                return QtCore.Qt.CheckState.Checked if entry.visible else QtCore.Qt.CheckState.Unchecked
+            if col == self.BARS:
+                on = entry.has_errors and entry.show_errors
+                return QtCore.Qt.CheckState.Checked if on else QtCore.Qt.CheckState.Unchecked
+            if col == self.TANGENT:
+                on = entry.tangent is not None and entry.show_tangent
+                return QtCore.Qt.CheckState.Checked if on else QtCore.Qt.CheckState.Unchecked
+            return None
+        if role == QtCore.Qt.ItemDataRole.BackgroundRole and col == self.COLOUR:
+            return QtGui.QColor(entry.colour) if entry.colour else None
+        if role == QtCore.Qt.ItemDataRole.ForegroundRole and entry.state == "live":
+            return QtGui.QColor(current().ink_muted)
+        if role == QtCore.Qt.ItemDataRole.ToolTipRole:
+            return entry.tooltip()
+        return None
+
+    def flags(self, index):
+        entry = self.entry(index.row())
+        base = QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
+        if entry is None:
+            return base
+        col = index.column()
+        if col == self.NAME:
+            return base | QtCore.Qt.ItemFlag.ItemIsEditable
+        if col == self.SHOWN:
+            return base | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+        if col == self.BARS and entry.has_errors:
+            return base | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+        if col == self.TANGENT and entry.tangent is not None:
+            return base | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+        return base
+
+    def setData(self, index, value, role=QtCore.Qt.ItemDataRole.EditRole) -> bool:    # noqa: N802
+        entry = self.entry(index.row())
+        if entry is None:
+            return False
+        col = index.column()
+        if role == QtCore.Qt.ItemDataRole.CheckStateRole:
+            on = QtCore.Qt.CheckState(value) == QtCore.Qt.CheckState.Checked
+            if col == self.SHOWN:
+                self.board.set_visible(entry.key, on)
+            elif col == self.BARS:
+                self.board.set_show_errors(entry.key, on)
+            elif col == self.TANGENT:
+                self.board.set_show_tangent(entry.key, on)
+            else:
+                return False
+            return True
+        if role == QtCore.Qt.ItemDataRole.EditRole and col == self.NAME:
+            self.board.rename(entry.key, str(value))
+            return True
+        return False
+
+
+class SymbologyDialog(QtWidgets.QDialog):
+    """A row's symbology: colour, marker, marker size, line, line width, bars, tangent."""
+
+    def __init__(self, board, key: str, parent=None) -> None:
+        super().__init__(parent)
+        self.board, self.key = board, key
+        entry = board.get(key)
+        self.setWindowTitle(f"Symbology of {entry.name}")
+        form = QtWidgets.QFormLayout(self)
+        self._colour = QtGui.QColor(entry.colour) if entry.colour else QtGui.QColor(current().ink)
+        self.colour_button = QtWidgets.QPushButton()
+        self.colour_button.clicked.connect(self._pick_colour)
+        self._show_colour()
+        form.addRow("colour", self.colour_button)
+        self.marker = QtWidgets.QComboBox()
+        for code, label in _MARKER_LABELS:
+            self.marker.addItem(label, code)
+        self.marker.setCurrentIndex(max(0, [c for c, _l in _MARKER_LABELS].index(entry.symbology.marker)))
+        form.addRow("marker", self.marker)
+        self.marker_size = QtWidgets.QDoubleSpinBox()
+        self.marker_size.setRange(1.0, 20.0)
+        self.marker_size.setValue(entry.symbology.marker_size)
+        form.addRow("marker size", self.marker_size)
+        self.line = QtWidgets.QComboBox()
+        for code, label in _LINE_LABELS:
+            self.line.addItem(label, code)
+        self.line.setCurrentIndex(max(0, [c for c, _l in _LINE_LABELS].index(entry.symbology.line)))
+        form.addRow("line", self.line)
+        self.line_width = QtWidgets.QDoubleSpinBox()
+        self.line_width.setRange(0.5, 6.0)
+        self.line_width.setSingleStep(0.2)
+        self.line_width.setValue(entry.symbology.line_width)
+        form.addRow("line width", self.line_width)
+        self.bars = QtWidgets.QCheckBox()
+        self.bars.setEnabled(entry.has_errors)
+        self.bars.setChecked(entry.has_errors and entry.show_errors)
+        form.addRow("bars", self.bars)
+        self.tangent = QtWidgets.QCheckBox()
+        self.tangent.setEnabled(entry.tangent is not None)
+        self.tangent.setChecked(entry.tangent is not None and entry.show_tangent)
+        form.addRow("tangent", self.tangent)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                             | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _show_colour(self) -> None:
+        self.colour_button.setText(self._colour.name())
+        self.colour_button.setStyleSheet(f"background-color: {self._colour.name()};")
+
+    def _pick_colour(self) -> None:
+        colour = QtWidgets.QColorDialog.getColor(self._colour, self, "Colour")
+        if colour.isValid():
+            self._colour = colour
+            self._show_colour()
+
+    def values(self) -> dict:
+        return {"colour": self._colour.name(),
+                "symbology": Symbology(marker=self.marker.currentData(), marker_size=self.marker_size.value(),
+                                       line=self.line.currentData(), line_width=self.line_width.value()),
+                "bars": self.bars.isChecked(), "tangent": self.tangent.isChecked()}
+
+    def accept(self) -> None:
+        v = self.values()
+        self.board.set_colour(self.key, v["colour"])
+        self.board.set_symbology(self.key, v["symbology"])
+        self.board.set_show_errors(self.key, v["bars"])
+        self.board.set_show_tangent(self.key, v["tangent"])
+        super().accept()
+
+
+class SpectraWindow(QtWidgets.QDialog):
+    """The Spectra window over ``board`` (the main window's :class:`SpectraBoardModel`)."""
+
+    def __init__(self, board, parent=None) -> None:
+        super().__init__(parent, TOOL_WINDOW)
+        show_while_inactive(self)
+        self.setModal(False)
+        self.setWindowTitle("Spectra")
+        self.board = board
+        self._connected = False
+        self._items: list = []                 # (plot, item) drawn for the rows
+        self._tangents: list = []              # (line, label item, tangent) across the D(h) view
+        self._drawn: tuple = ()
+        self._build_ui()
+        remember_geometry(self, "spectra_window")
+        if not self.geometry().isValid() or self.width() < 400:
+            fit_to_screen(self, 1180, 640)
+
+    # -- the window ------------------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        bar = QtWidgets.QHBoxLayout()
+        self.panels_button = QtWidgets.QToolButton()
+        self.panels_button.setText("Panels")
+        self.panels_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.panels_menu = QtWidgets.QMenu(self.panels_button)
+        self.panels_button.setMenu(self.panels_menu)
+        self.panel_actions: dict = {}
+        for name, label in (("tau", "τ(q)"), ("h", "h(q) / α(q)"), ("c", "c(q)"), ("Dq", "D_q (Rényi)")):
+            action = self.panels_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(name in DEFAULT_PANELS)
+            action.toggled.connect(lambda _on, n=name: self._panels_changed())
+            self.panel_actions[name] = action
+        bar.addWidget(self.panels_button)
+        self.pin_button = QtWidgets.QPushButton("Pin")
+        self.pin_button.setToolTip("A snapshot of the selected live row, drawn; a pin identical to a pinned row "
+                                   "updates it in place")
+        self.pin_button.clicked.connect(lambda _c=False: self._pin_selected())
+        bar.addWidget(self.pin_button)
+        self.remove_button = QtWidgets.QPushButton("Remove")
+        self.remove_button.setToolTip("Remove the selected pinned row (Delete); a live row is hidden instead")
+        self.remove_button.clicked.connect(lambda _c=False: self._remove_selected())
+        bar.addWidget(self.remove_button)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("The panels as a PNG, with a record naming every row drawn")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        bar.addWidget(self.export_button)
+        bar.addStretch(1)
+        self.note = QtWidgets.QLabel("Live rows are listed; tick one to draw it, or pin it to keep it.")
+        self.note.setStyleSheet(f"color: {current().ink_muted};")
+        bar.addWidget(self.note)
+        layout.addLayout(bar)
+
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        layout.addWidget(self.splitter, 1)
+        # The row list and the detail pane.
+        left = QtWidgets.QWidget()
+        left_lay = QtWidgets.QVBoxLayout(left)
+        left_lay.setContentsMargins(0, 0, 0, 0)
+        self.model = SpectraRowsModel(self.board, self)
+        self.table = QtWidgets.QTableView()
+        self.table.setModel(self.model)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked
+                                   | QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(SpectraRowsModel.NAME, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._context_menu)
+        self.table.clicked.connect(self._on_clicked)
+        self.table.installEventFilter(self)
+        self.setFocusProxy(self.table)
+        left_lay.addWidget(self.table, 1)
+        # The selected row's provenance, a few lines under the list.
+        self.detail = QtWidgets.QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setMaximumHeight(150)
+        self.detail.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.detail.setStyleSheet(f"color: {current().ink_muted}; background: transparent;")
+        left_lay.addWidget(self.detail)
+        left.setMinimumWidth(360)
+        self.splitter.addWidget(left)
+        # The panels: two rows of splitters, D(h) and τ(q) above, h(q), c(q) and D_q below.
+        self.rows_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.top_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        self.bottom_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        self.plots: dict = {}
+        for name in PANELS:
+            plot = zoom_plot()
+            plot.showGrid(x=True, y=True, alpha=0.15)
+            self.plots[name] = plot
+            (self.top_splitter if name in ("D(h)", "tau") else self.bottom_splitter).addWidget(plot)
+        self.rows_splitter.addWidget(self.top_splitter)
+        self.rows_splitter.addWidget(self.bottom_splitter)
+        self.splitter.addWidget(self.rows_splitter)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([420, 760])
+        self.legend = self.plots["D(h)"].addLegend(offset=(10, 10))
+        self.plots["D(h)"].getViewBox().sigXRangeChanged.connect(lambda *_a: self._update_tangents())
+        self._label_panels(types=set())
+        self._panels_changed()
+        selection = self.table.selectionModel()
+        selection.selectionChanged.connect(lambda *_a: self._show_detail())
+
+    def _panels_changed(self) -> None:
+        for name, plot in self.plots.items():
+            on = name == "D(h)" or self.panel_actions[name].isChecked()
+            plot.setVisible(on)
+        self.bottom_splitter.setVisible(any(self.panel_actions[n].isChecked() for n in ("h", "c", "Dq")))
+
+    def shown_panels(self) -> tuple:
+        """The panels up now, in their order."""
+        return tuple(n for n in PANELS if n == "D(h)" or self.panel_actions[n].isChecked())
+
+    def _label_panels(self, types: set) -> None:
+        measure, function = "measure" in types, "function" in types or not types
+        x = "h · α" if measure and function else ("α" if measure else "h")
+        y = "D(h) · f(α)" if measure and function else ("f(α)" if measure else "D(h)")
+        self.plots["D(h)"].setLabel("bottom", x)
+        self.plots["D(h)"].setLabel("left", y)
+        self.plots["tau"].setLabel("bottom", "q")
+        self.plots["tau"].setLabel("left", "τ(q)")
+        self.plots["h"].setLabel("bottom", "q")
+        self.plots["h"].setLabel("left", "h(q) · α(q)" if measure and function else ("α(q)" if measure else "h(q)"))
+        self.plots["c"].setLabel("bottom", "q")
+        self.plots["c"].setLabel("left", "c(q)")
+        self.plots["Dq"].setLabel("bottom", "q")
+        self.plots["Dq"].setLabel("left", "D_q")
+
+    # -- the board -------------------------------------------------------------------------
+
+    def attach(self) -> None:
+        if self.board is not None and not self._connected:
+            self.board.boardChanged.connect(self._refresh)
+            self._connected = True
+        self._refresh()
+
+    def detach(self) -> None:
+        if self._connected:
+            self.board.boardChanged.disconnect(self._refresh)
+            self._connected = False
+
+    def showEvent(self, event) -> None:                               # noqa: N802 (Qt's name)
+        self.attach()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:                               # noqa: N802 (Qt's name)
+        self.detach()
+        super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:                              # noqa: N802 (Qt's name)
+        super().closeEvent(event)
+        if event.isAccepted():
+            self.detach()
+
+    def _refresh(self) -> None:
+        keys = self.selected_keys()
+        self.model.refresh()
+        self.select_keys(keys)
+        self._draw()
+        self._show_detail()
+
+    def selected_keys(self) -> list:
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+        return [k for k in (self.model.key_at(r) for r in rows) if k is not None]
+
+    def select_keys(self, keys) -> None:
+        selection = self.table.selectionModel()
+        selection.clearSelection()
+        for key in keys:
+            row = self.model.row_of(key)
+            if row >= 0:
+                selection.select(self.model.index(row, 0),
+                                 QtCore.QItemSelectionModel.SelectionFlag.Select
+                                 | QtCore.QItemSelectionModel.SelectionFlag.Rows)
+
+    def current_key(self) -> "str | None":
+        keys = self.selected_keys()
+        if keys:
+            return keys[-1]
+        row = self.table.currentIndex().row()
+        return self.model.key_at(row) if row >= 0 else None
+
+    # -- drawing ---------------------------------------------------------------------------
+
+    def _clear(self) -> None:
+        for plot, item in self._items:
+            plot.removeItem(item)
+        self._items, self._tangents = [], []
+        self.legend.clear()
+
+    def _add(self, plot_name: str, item, outside: bool = False) -> None:
+        plot = self.plots[plot_name]
+        plot.addItem(item, ignoreBounds=outside)
+        self._items.append((plot, item))
+
+    def _draw(self) -> None:
+        self._clear()
+        drawn = []
+        bounds_drawn = False
+        for entry in self.board.entries():
+            if not entry.visible:
+                continue
+            drawn.append(entry)
+            bounds_drawn |= self._draw_row(entry)
+        self._drawn = tuple(drawn)
+        if bounds_drawn:
+            note = pg.PlotDataItem(pen=None)
+            self._add("D(h)", note, outside=True)
+            self.legend.addItem(note, "open: upper bound · open with dot: still falling at γ max")
+        self._label_panels({e.type for e in drawn})
+        self._update_tangents()
+
+    def _draw_row(self, entry) -> bool:
+        """``entry`` on every panel up; returns whether it drew a bound."""
+        colour = pg.mkColor(entry.colour or current().ink)
+        sym = entry.symbology
+        pen = (None if sym.line == "none"
+               else pg.mkPen(colour, width=sym.line_width, style=_PEN_STYLES[sym.line]))
+        finite = np.isfinite(entry.h) & np.isfinite(entry.D)
+        est = finite & (entry.point_class == "estimate")
+        bound = finite & ~est
+        legend_item = None
+        if pen is not None and finite.sum() >= 2:
+            line = pg.PlotDataItem(entry.h, entry.D, pen=pen, connect="finite")
+            self._add("D(h)", line)
+            legend_item = line
+        marker = None if sym.marker == "none" else sym.marker
+        if marker is not None and est.any():
+            dots = pg.ScatterPlotItem(entry.h[est], entry.D[est], symbol=marker, size=sym.marker_size,
+                                      pen=None, brush=colour)
+            self._add("D(h)", dots)
+            legend_item = legend_item or dots
+        if bound.any():
+            open_marker = marker or "o"
+            rings = pg.ScatterPlotItem(entry.h[bound], entry.D[bound], symbol=open_marker,
+                                       size=max(sym.marker_size, 5.0), pen=pg.mkPen(colour, width=1.2), brush=None)
+            self._add("D(h)", rings)
+            legend_item = legend_item or rings
+            falling = finite & (entry.point_class == "unconverged")
+            if falling.any():
+                core = pg.ScatterPlotItem(entry.h[falling], entry.D[falling], symbol="o", size=2.0, pen=None,
+                                          brush=colour)
+                self._add("D(h)", core)
+        if entry.show_errors and entry.has_errors and est.any():
+            bars = {"x": entry.h[est], "y": entry.D[est]}
+            for key, err in (("height", entry.dD), ("width", entry.dh)):
+                if err is not None:
+                    bars[key] = np.where(np.isfinite(err[est]), 2.0 * err[est], 0.0)
+            self._add("D(h)", pg.ErrorBarItem(pen=pg.mkPen(colour), beam=0.0, **bars))
+        if entry.show_tangent and entry.tangent is not None:
+            line = pg.PlotDataItem(pen=pg.mkPen(colour, width=1.2, style=QtCore.Qt.PenStyle.DashLine))
+            self._add("D(h)", line, outside=True)
+            label = pg.TextItem(tangent_label(entry.tangent, entry.tangent_origin), color=colour, anchor=(0, 1))
+            label.setPos(entry.tangent["h_c"], entry.tangent["D_c"])
+            self._add("D(h)", label, outside=True)
+            self._tangents.append((line, entry.tangent))
+        if legend_item is not None:
+            self.legend.addItem(legend_item, entry.name)
+        self._draw_curves(entry, colour, pen, marker, sym)
+        return bool(bound.any())
+
+    def _draw_curves(self, entry, colour, pen, marker, sym) -> None:
+        curve_pen = pen or pg.mkPen(colour, width=1.0)
+        for panel, curve in (("tau", "tau"), ("h", "h"), ("c", "c")):
+            if not self.plots[panel].isVisible() or curve not in entry.curves:
+                continue
+            c = entry.curves[curve]
+            item = pg.PlotDataItem(c["q"], c["values"], pen=curve_pen, connect="finite",
+                                   symbol=marker, symbolSize=3, symbolPen=None, symbolBrush=colour)
+            self._add(panel, item)
+        if self.plots["Dq"].isVisible() and entry.type == "measure":
+            r = renyi_dq(entry)
+            if r is not None:
+                style = QtCore.Qt.PenStyle.DotLine if r["interpolated"] else curve_pen.style()
+                item = pg.PlotDataItem(r["q"], r["D_q"], pen=pg.mkPen(colour, width=curve_pen.widthF(), style=style),
+                                       connect="finite", symbol=marker, symbolSize=3, symbolPen=None,
+                                       symbolBrush=colour)
+                self._add("Dq", item)
+
+    def _update_tangents(self) -> None:
+        x = np.asarray(self.plots["D(h)"].getViewBox().viewRange()[0], dtype=np.float64)
+        for line, tangent in self._tangents:
+            line.setData(x, tangent["intercept"] + tangent["slope"] * x)
+
+    def drawn_spectra(self) -> list:
+        """What the panels draw, in legend order, as a figure record lists it."""
+        return [entry.record() for entry in self._drawn]
+
+    @property
+    def _glw(self) -> QtWidgets.QWidget:
+        """The widget Export figure… renders: the panels, as the main window's exporter expects."""
+        return self.rows_splitter
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the D(h) range on show, the panels up and every row
+        drawn with its identity, point classes, symbology and tangent."""
+        from dynamix.shell.spectra_board import dh_view_range
+
+        return {"window": "spectra", "range": dh_view_range(self.plots["D(h)"]), "panels": list(self.shown_panels()),
+                "spectra": self.drawn_spectra()}
+
+    # -- the list's actions ----------------------------------------------------------------
+
+    def _show_detail(self) -> None:
+        key = self.current_key()
+        if key is None:
+            self.detail.setPlainText("")
+            return
+        e = self.board.get(key)
+        classes = {c: int((e.point_class == c).sum()) for c in ("estimate", "upper_bound", "unconverged")}
+        classes_text = ", ".join(f"{n} {c}" for c, n in classes.items() if n)
+        parts = [e.full_name, f"{_KIND_LABELS.get(e.kind, e.kind)} · {e.type} · {self.model._state_text(e)}"]
+        if e.table or e.scale_window:
+            parts.append(f"table {e.table or '–'} · log2 a {_window_text(e.scale_window) or '–'}"
+                         f"{' · ' + str(e.fit_mode) if e.fit_mode else ''}")
+        if e.settings:
+            parts.append("settings " + ", ".join(f"{k} = {v}" for k, v in e.settings.items()))
+        if e.has_errors:
+            parts.append(f"bars ±1σ{': ' + e.err_kind if e.err_kind else ''}"
+                         f"{' (' + e.err_method + ')' if e.err_method else ''}")
+        parts.append(f"points: {classes_text}")
+        if e.tangent is not None:
+            parts.append("tangent " + tangent_label(e.tangent, e.tangent_origin))
+        if e.previous:
+            parts.append("replaced a fit that differed in " + ", ".join(e.previous.get("changed") or []))
+        self.detail.setPlainText("\n".join(parts))
+
+    def _on_clicked(self, index) -> None:
+        if index.column() != SpectraRowsModel.COLOUR:
+            return
+        entry = self.model.entry(index.row())
+        if entry is None:
+            return
+        colour = QtWidgets.QColorDialog.getColor(QtGui.QColor(entry.colour), self, f"Colour of {entry.name}")
+        if colour.isValid():
+            self.board.set_colour(entry.key, colour.name())
+
+    def rename_key(self, key: str) -> None:
+        row = self.model.row_of(key)
+        if row >= 0:
+            index = self.model.index(row, SpectraRowsModel.NAME)
+            self.table.setCurrentIndex(index)
+            self.table.edit(index)
+
+    def _pin_selected(self) -> None:
+        for key in self.selected_keys():
+            if self.board.get(key).state == "live":
+                self.board.pin(key)
+
+    def _remove_selected(self) -> None:
+        for key in self.selected_keys():
+            self.remove_key(key)
+
+    def remove_key(self, key: str) -> None:
+        """A pinned row goes; a live row is hidden, since its producer still holds it."""
+        entry = self.board.get(key)
+        if entry.state == "pinned":
+            self.board.remove(key)
+        else:
+            self.board.set_visible(key, False)
+
+    def set_tangent_at_kink(self, key: str) -> bool:
+        """The phase-transition tangent of the row's own τ(q), h(q) and D(q); False without a kink."""
+        entry = self.board.get(key)
+        c = entry.curves
+        if not all(k in c for k in ("tau", "h", "D")):
+            return False
+        got = spectra.phase_transition_tangent(c["tau"]["q"], c["tau"]["values"], c["h"]["values"],
+                                               c["D"]["values"])
+        if got is None:
+            return False
+        self.board.set_tangent(key, {"q_c": got["q_c"], "h_c": got["h_c"], "D_c": got["D_c"],
+                                     "slope": got["q_c"], "intercept": got["intercept"], "origin": "kink"})
+        return True
+
+    def set_tangent_at(self, key: str, q: float) -> None:
+        """The tangent of slope ``q``: exact on a row with curves, the supporting line on points."""
+        self.board.set_tangent(key, tangent_at(self.board.get(key), float(q)))
+
+    def _ask_tangent_q(self, key: str) -> None:
+        q, ok = QtWidgets.QInputDialog.getDouble(self, "Tangent", "q of the tangent (q = 1 reads D₁ = h₁):",
+                                                 1.0, -50.0, 50.0, 2)
+        if ok:
+            try:
+                self.set_tangent_at(key, q)
+            except ValueError as exc:
+                QtWidgets.QMessageBox.information(self, "Tangent", str(exc))
+
+    def row_menu(self, key: str) -> QtWidgets.QMenu:
+        """The row's context menu: Pin (a live row), Rename…, Spectrum type, Tangent, Symbology…,
+        Remove, Move up, Move down."""
+        entry = self.board.get(key)
+        menu = QtWidgets.QMenu(self)
+        if entry.state == "live":
+            menu.addAction("Pin", lambda: self.board.pin(key))
+        menu.addAction("Rename…", lambda: self.rename_key(key))
+        kind = menu.addMenu("Spectrum type")
+        for type_ in ("function", "measure"):
+            action = kind.addAction(type_, lambda t=type_: self.board.set_type(key, t))
+            action.setCheckable(True)
+            action.setChecked(entry.type == type_)
+        tangent = menu.addMenu("Tangent")
+        off = tangent.addAction("off", lambda: self.board.set_tangent(key, None))
+        off.setCheckable(True)
+        off.setChecked(entry.tangent is None)
+        kink = tangent.addAction("at the kink", lambda: self.set_tangent_at_kink(key))
+        kink.setEnabled(all(k in entry.curves for k in ("tau", "h", "D")))
+        tangent.addAction("at q…", lambda: self._ask_tangent_q(key))
+        menu.addAction("Symbology…", lambda: SymbologyDialog(self.board, key, self).exec())
+        menu.addAction("Remove", lambda: self.remove_key(key))
+        menu.addAction("Move up", lambda: self.board.move(key, -1))
+        menu.addAction("Move down", lambda: self.board.move(key, 1))
+        return menu
+
+    def _context_menu(self, pos) -> None:
+        index = self.table.indexAt(pos)
+        key = self.model.key_at(index.row()) if index.isValid() else None
+        if key is None:
+            return
+        menu = self.row_menu(key)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def eventFilter(self, watched, event) -> bool:                    # noqa: N802 (Qt's name)
+        # R renames the current row, Delete or Backspace removes it; while a name is edited
+        # the editor has the keys.
+        if (watched is self.table and event.type() == QtCore.QEvent.Type.KeyPress
+                and not event.modifiers()
+                and self.table.state() != QtWidgets.QAbstractItemView.State.EditingState):
+            key = self.current_key()
+            if key is not None and event.key() == QtCore.Qt.Key.Key_R:
+                self.rename_key(key)
+                return True
+            if key is not None and event.key() in (QtCore.Qt.Key.Key_Delete, QtCore.Qt.Key.Key_Backspace):
+                self._remove_selected()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "spectra")

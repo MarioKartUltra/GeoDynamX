@@ -1650,6 +1650,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # (an h_map-bearing holder result can show the microcanonical histogram with no tables).
         self._dh_button = QtWidgets.QPushButton("D(h) construction…")
         self._dh_button.clicked.connect(self._on_dh_button_clicked)
+        # Spec 48: the microcanonical constructions in a window of their own, and Spectra, the
+        # one window that compares what the tools pin.
+        self._microcanonical_button = QtWidgets.QPushButton("Microcanonical spectra…")
+        self._microcanonical_button.clicked.connect(self._on_microcanonical_button_clicked)
+        self._microcanonical_window = None
+        self._spectra_button = QtWidgets.QPushButton("Spectra…")
+        self._spectra_button.setToolTip("The spectra pinned from every fitting tool, compared on one window")
+        self._spectra_button.clicked.connect(self._open_spectra_window)
+        self._spectra_window = None
         spectrum_box = QtWidgets.QWidget()
         spectrum_lay = QtWidgets.QVBoxLayout(spectrum_box)
         spectrum_lay.setContentsMargins(0, 0, 0, 0)
@@ -1659,6 +1668,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._hyperbolic_button.clicked.connect(self._on_hyperbolic_basis_clicked)
         spectrum_lay.addWidget(self._hyperbolic_button)
         spectrum_lay.addWidget(self._dh_button)
+        spectrum_lay.addWidget(self._microcanonical_button)
         # The wavelet leaders' own fitting tools, over the sample sets a result publishes
         # (the Samples contract): each fits in its own window and publishes its fit to the
         # construction window, where the methods are compared.
@@ -1685,6 +1695,7 @@ class MainWindow(QtWidgets.QMainWindow):
         spectrum_lay.addWidget(self._cumulants_button)
         spectrum_lay.addWidget(self._ld_button)
         spectrum_lay.addWidget(self._generalized_button)
+        spectrum_lay.addWidget(self._spectra_button)
         # WTMMM angle statistics (Arneodo, Decoster & Roux 2000): P_a(A) across scales, the
         # gradient plane, M per angle sector -- pixel frame or bearings.
         self._anisotropy_button = QtWidgets.QPushButton("Scale and direction figures…")
@@ -3837,6 +3848,11 @@ both ``Canvas`` signals report the
             and result.get("hd_cmax") is not None
         has_hmap = bool(result) and result.get("h_map") is not None
         self._dh_button.setEnabled(has_tables or has_hmap)
+        self._microcanonical_button.setEnabled(has_hmap)
+        self._microcanonical_button.setToolTip(
+            "The histogram construction (eq. 21) and the box-counting across r (eq. 20) over the active "
+            "result's h-map, pinned on Spectra on request" if has_hmap else
+            "Needs an h-map (holder_measure / holder_multiaffine, the leaders) on the active result")
         self._dh_button.setToolTip(
             "Construct D(h): canonical parametric points, optional Legendre hull of τ(q), "
             "microcanonical histogram, and dominant/non-dominant chain groups"
@@ -4004,6 +4020,7 @@ both ``Canvas`` signals report the
 
     def _on_spectrum_sent(self, text: str) -> None:
         self._notify(text, "status")
+        self._open_spectra_window()
 
     def _on_fit_published(self, fit) -> None:
         """A fitting window's fit, kept by name (the latest of each) under the layer it was
@@ -4025,12 +4042,56 @@ both ``Canvas`` signals report the
             self._published_fits.pop(k)
         if getattr(self, "_tools_owner", None) == layer_id:
             for attr in ("_multifractal_window", "_spectrum_construction_window", "_structure_window",
-                         "_cumulants_window", "_ld_window", "_generalized_window", "_directional_window"):
+                         "_cumulants_window", "_ld_window", "_generalized_window", "_directional_window",
+                         "_microcanonical_window"):
                 window = getattr(self, attr, None)
                 if window is not None:
                     window.close()
                     window.deleteLater()
                     setattr(self, attr, None)
+
+    def _open_spectra_window(self) -> None:
+        """Spectra, the one comparison window, in front: built once per main window."""
+        from dynamix.shell.spectra_window import SpectraWindow
+
+        if self._spectra_window is None:
+            self._spectra_window = SpectraWindow(self.spectra_board, parent=self)
+        self._spectra_window.show()
+        self._spectra_window.raise_()
+        self._spectra_window.activateWindow()
+
+    def _on_microcanonical_button_clicked(self) -> None:
+        """"Microcanonical spectra…" clicked: the histogram and box-counting constructions over
+        the active result's h-map, in their own window (the construction window's lifecycle)."""
+        from dynamix.shell.microcanonical_window import MicrocanonicalWindow
+
+        result = self._active_result
+        h_map = histogram_h_map(result) if result else None
+        if h_map is None:
+            return
+        if self._reopen_tool("_microcanonical_window", result):
+            return
+        if self._microcanonical_window is not None:
+            self._microcanonical_window.close()
+            self._microcanonical_window.deleteLater()
+        params = result.get("params") or {}
+        gh_field = None
+        field = self._fields.get(self.layer.layer_id, self.field) if self.layer else self.field
+        values = getattr(field, "values", None)
+        if values is not None and np.ndim(values) == 2:
+            gh_field = np.asarray(values)
+        window = MicrocanonicalWindow(
+            h_map, h_map_estimator=str(params.get("estimator", "")),
+            h_map_method=(result.get("record") or {}).get("method", ""), scales=result.get("scales"),
+            dh_curves=result.get("dh_curves"), gh_field=gh_field,
+            source=self.layer.name if self.layer is not None else "", parent=self)
+        window._opened_on = self._tool_identity(result)
+        window._method = method_of(result)
+        self._microcanonical_window = window
+        self._tools_owner = self.layer.layer_id if self.layer is not None else None
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def _on_dh_button_clicked(self) -> None:
         """"D(h) construction…" clicked -- a fresh :class:`SpectrumWindow` on the active

@@ -116,6 +116,45 @@ class SpectraBoardModel(QtCore.QObject):
     def move(self, key: str, step: int) -> None:
         self._changed(self.board.move, key, step)
 
+    # -- the registry's verbs of spec 48, each a board change ----------------------------
+    def publish(self, spectrum) -> str:
+        """A producer's current estimate as its live row (listed, drawn once ticked or pinned)."""
+        if not spectrum.colour:
+            spectrum.colour = self.next_colour()
+        key = self.board.publish(spectrum)
+        self.boardChanged.emit()
+        return key
+
+    def pin(self, key: str) -> str:
+        """A snapshot of the live row ``key``; an identical pin updates the pinned row in place."""
+        live = self.board.get(key)
+        before = {e.key for e in self.board.entries()}
+        pinned = self.board.pin(key)
+        self.sent.emit(f"{'pinned again' if pinned in before else 'pinned'} on Spectra: {live.full_name}")
+        self.boardChanged.emit()
+        return pinned
+
+    def set_symbology(self, key: str, symbology) -> None:
+        self._changed(self.board.set_symbology, key, symbology)
+
+    def set_type(self, key: str, type_: str) -> None:
+        self._changed(self.board.set_type, key, type_)
+
+    def set_tangent(self, key: str, tangent) -> None:
+        self._changed(self.board.set_tangent, key, tangent)
+
+    def mark_stale(self, layer_id) -> list:
+        keys = self.board.mark_stale(layer_id)
+        if keys:
+            self.boardChanged.emit()
+        return keys
+
+    def tool_state(self, layer_id, tool_id: str):
+        return self.board.tool_state(layer_id, tool_id)
+
+    def set_tool_state(self, state) -> None:
+        self.board.set_tool_state(state)
+
 
 def ancestor_with(widget, attr: str):
     """``widget`` or its nearest parent that has ``attr`` set, else None."""
