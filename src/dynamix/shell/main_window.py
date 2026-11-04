@@ -3944,6 +3944,7 @@ both ``Canvas`` signals report the
         window._method = method_of(result)
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
+        self._restore_tool_state(window)
         self._on_fit_published(window.current_fit())
         self._watch_producer(window)
         window.show()
@@ -3985,6 +3986,7 @@ both ``Canvas`` signals report the
         window._method = method_of(result)
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
+        self._restore_tool_state(window)
         self._on_fit_published(window.current_fit())
         self._watch_producer(window)
         window.show()
@@ -4041,6 +4043,26 @@ both ``Canvas`` signals report the
             return
         if spectrum is not None and np.isfinite(spectrum.D).any():
             self.spectra_board.publish(spectrum)
+        self._remember_tool_state(window, spectrum)
+
+    def _remember_tool_state(self, window, spectrum=None) -> None:
+        """The tool's state for its layer (spec 48 §3.5): its controls and last result when it
+        reports them, and the spectrum it published; read back when the tool is built anew."""
+        from dynamix.model.spectra import ToolState
+
+        layer_id = getattr(self, "_tools_owner", None)
+        settings = window.tool_state() if hasattr(window, "tool_state") else {}
+        self.spectra_board.set_tool_state(ToolState(type(window).__name__, layer_id, settings=settings,
+                                                    spectrum=spectrum))
+
+    def _restore_tool_state(self, window) -> bool:
+        """A tool built anew takes its layer's state back, with no job; True when it did."""
+        state = self.spectra_board.tool_state(self.layer.layer_id if self.layer is not None else None,
+                                              type(window).__name__)
+        if state is None or not state.settings or not hasattr(window, "restore_tool_state"):
+            return False
+        window.restore_tool_state(state.settings, stale=state.stale)
+        return True
 
     def _on_fit_published(self, fit) -> None:
         """A fitting window's fit, kept by name (the latest of each) under the layer it was

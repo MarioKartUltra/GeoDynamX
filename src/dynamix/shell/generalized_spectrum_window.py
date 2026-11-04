@@ -107,6 +107,8 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         self._sets, self._source = sets, source
         self._fit, self._generation, self._jobs = None, 0, {}
         self._last_name = None
+        #: The last Compute's diagnosed result, replayed by :meth:`restore_tool_state` with no job.
+        self._last_result = None
         layout = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
         self.source_combo = QtWidgets.QComboBox()
@@ -290,8 +292,9 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
             lambda on: (self.spins["log₂ amplitude reference"].setEnabled(not on), self._mark_pending()))
         self.source_combo.currentTextChanged.connect(self._mark_pending)
         self.resize(1180, 700)
-        from dynamix.shell.window_fit import fit_to_screen
+        from dynamix.shell.window_fit import fit_to_screen, remember_geometry
         fit_to_screen(self, 1180, 700)
+        remember_geometry(self, "generalized_spectrum")
 
     def _sync_region(self) -> None:
         """The sliders follow the spins."""
@@ -524,6 +527,7 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         # A minimum on a q or δ limit is a bound, never a value: it stays a loose dot. One held
         # by the largest γ alone joins the curve once the γ profile has stopped falling and is an
         # open circle while it still falls (Touchette & Beck's −∞ with an unbounded γ).
+        self._last_result = result
         h, D = np.asarray(result["h"], float), np.asarray(result["D"], float)
         solid, falling, pinned = (np.asarray(result[k], bool) for k in ("solid", "open", "pinned"))
         self.curve.setData(h, np.where(solid, D, np.nan))
@@ -586,8 +590,48 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.fitChanged.emit(self._fit)
 
     def closeEvent(self, event):
-        self._cancel()
+        self._cancel()                    # a running job; a finished fit stays for the tool state
         super().closeEvent(event)
+
+    # -- the tool state (spec 48 §3.5) -----------------------------------------------------
+
+    def tool_state(self) -> dict:
+        """What a reopened window restores: every control's value and the last Compute's result,
+        so the spectrum draws again with no job."""
+        return {"spins": {label: float(spin.value()) for label, spin in self.spins.items()},
+                "source": self.source_combo.currentText(),
+                "auto_amplitude": bool(self.auto_amplitude_check.isChecked()),
+                "follow": bool(self.follow_check.isChecked()) if hasattr(self, "follow_check") else None,
+                "last_name": self._last_name, "result": self._last_result}
+
+    def restore_tool_state(self, state: dict, stale: bool = False) -> None:
+        """The controls and the last result of :meth:`tool_state`, drawn at once; ``stale`` says
+        the layer landed anew since, and the readout asks for a Compute."""
+        widgets = [*self.spins.values(), self.source_combo, self.auto_amplitude_check]
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            for label, value in (state.get("spins") or {}).items():
+                if label in self.spins:
+                    self.spins[label].setValue(float(value))
+            source = state.get("source")
+            if source is not None and self.source_combo.findText(source) >= 0:
+                self.source_combo.setCurrentText(source)
+            if state.get("auto_amplitude") is not None:
+                self.auto_amplitude_check.setChecked(bool(state["auto_amplitude"]))
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+        self._sync_region()
+        self.spins["log₂ amplitude reference"].setEnabled(not self.auto_amplitude_check.isChecked())
+        result = state.get("result")
+        if result is None:
+            return
+        self._last_name = state.get("last_name") or self._last_name
+        self._completed(self._generation, result)
+        if stale:
+            self.readout.setText("The result changed since this spectrum was computed: Compute to refresh.\n"
+                                 + self.readout.text())
 
     def spectrum(self, curve: str = "converged"):
         """The producer protocol (spec 48): the last Compute's ``curve``, ``converged`` with every
