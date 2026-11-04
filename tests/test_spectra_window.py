@@ -227,3 +227,19 @@ def test_the_window_detaches_when_hidden_and_catches_up_when_shown(qtbot, host):
     window.show()
     qtbot.waitExposed(window)
     assert window._connected and window.model.rowCount() == 1 and len(window.drawn_spectra()) == 1
+
+
+def test_an_export_chooses_panels_and_rows_and_puts_them_back(qtbot, host):
+    board = host.spectra_board
+    a = board.add(_canonical())
+    b = board.add(_generalized())
+    window = _window(qtbot, host)
+    panels, rows = window.export_choices()
+    assert [(k, on) for k, _l, on in panels] == [("D(h)", True), ("tau", True), ("h", False), ("c", False), ("Dq", False)]
+    assert [(k, on) for k, _n, on in rows] == [(a, True), (b, True)]
+    with window.export_selection(["D(h)"], [b]):
+        assert window.shown_panels() == ("D(h)",) and not window.plots["tau"].isVisible()
+        record = window.figure_record()
+        assert record["panels"] == ["D(h)"] and [r["name"] for r in record["spectra"]] == ["generalized"]
+    assert window.shown_panels() == ("D(h)", "tau") and [r["name"] for r in window.drawn_spectra()] == [
+        "canonical · A", "generalized"]

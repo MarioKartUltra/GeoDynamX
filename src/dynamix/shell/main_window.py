@@ -5290,7 +5290,9 @@ both ``Canvas`` signals report the
 
     # -- project files -----------------------------------------------------------------------
     def _save_project_to(self, path) -> Path:
-        """Write the project to ``path`` (dialog-free — the testable inner method)."""
+        """Write the project to ``path`` (dialog-free — the testable inner method); the spectra
+        pinned on Spectra travel with it."""
+        self.project.spectra = self.spectra_board.board.saved()
         written = save_project(self.project, path)
         self._project_path = written
         self.setWindowTitle(f"{TITLE} — {written.stem}")
@@ -5355,6 +5357,7 @@ both ``Canvas`` signals report the
         for layer in project.layers:
             seed_shown_level(layer)
         self.project = project
+        self.spectra_board.load_project_rows(project.spectra)
         self._reload_reference_layers()        # reference layers ride the project
         self._project_path = path
         self._row_layers = []
@@ -8008,12 +8011,17 @@ both ``Canvas`` signals report the
             window, "Export figure", start_path(f"{name}_{stem}.png"), "PNG image (*.png)")
         if not path:
             return
-        dialog = FigureExportDialog(parent=window)
+        panels, rows = window.export_choices() if hasattr(window, "export_choices") else (None, None)
+        dialog = FigureExportDialog(parent=window, panels=panels, rows=rows)
         if not dialog.exec():
             return
         path = bundle_path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._notify(self._export_figure(path, dialog.scale(), window=window), "status")
+        if panels is None:
+            self._notify(self._export_figure(path, dialog.scale(), window=window), "status")
+            return
+        with window.export_selection(dialog.panels(), dialog.rows()):
+            self._notify(self._export_figure(path, dialog.scale(), window=window), "status")
 
     def _export_figure(self, path, scale: int = 2, placement: str = "over", window=None) -> str:
         """Render the view on screen into the PNG ``path``, ``scale`` times its size

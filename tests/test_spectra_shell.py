@@ -65,3 +65,28 @@ def test_the_microcanonical_button_follows_the_h_map_and_its_window_is_a_tool_of
     win._forget_layer_tools(win._tools_owner)
     assert win._microcanonical_window is None
     assert np.isfinite(micro._hist[1]).any() if micro._hist is not None else True
+
+
+def test_pinned_rows_travel_with_the_project_and_removed_rows_do_not(win, qtbot, tmp_path):
+    from dynamix.shell.main_window import MainWindow
+
+    win._active_result = _leaders_result()
+    win._refresh_dh_button()
+    win._on_microcanonical_button_clicked()
+    micro = win._microcanonical_window
+    qtbot.addWidget(micro)
+    assert micro.send_histogram() and micro.send_boxcount()
+    pinned = win.spectra_board.board.entries("pinned")
+    win.spectra_board.rename(pinned[0].key, "kept")
+    win.spectra_board.remove(pinned[1].key)
+    path = win._save_project_to(tmp_path / "pins.dynamix")
+    assert [r["name"] for r in win.project.spectra] == ["kept"]
+    other = MainWindow(steps=())
+    qtbot.addWidget(other)
+    other._open_project_path(path)
+    rows = other.spectra_board.board.entries("pinned")
+    assert [r.name for r in rows] == ["kept"] and rows[0].kind == "histogram" and rows[0].visible
+    np.testing.assert_allclose(rows[0].D, pinned[0].D)
+    other._open_spectra_window()
+    qtbot.addWidget(other._spectra_window)
+    assert [r["name"] for r in other._spectra_window.drawn_spectra()] == ["kept"]

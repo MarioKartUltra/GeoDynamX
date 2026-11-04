@@ -14,6 +14,8 @@ dot. A measure-type row reads α and f(α) and its h(q) panel shows α(q); the D
 Rényi dimensions from the direct curves (:func:`~dynamix.model.spectra.renyi_dq`)."""
 from __future__ import annotations
 
+import contextlib
+
 import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -267,6 +269,7 @@ class SpectraWindow(QtWidgets.QDialog):
         self._items: list = []                 # (plot, item) drawn for the rows
         self._tangents: list = []              # (line, label item, tangent) across the D(h) view
         self._drawn: tuple = ()
+        self._export_rows: "set | None" = None  # while an export renders: the rows it chose
         self._build_ui()
         remember_geometry(self, "spectra_window")
         if not self.geometry().isValid() or self.width() < 400:
@@ -462,7 +465,7 @@ class SpectraWindow(QtWidgets.QDialog):
         drawn = []
         bounds_drawn = False
         for entry in self.board.entries():
-            if not entry.visible:
+            if not entry.visible or (self._export_rows is not None and entry.key not in self._export_rows):
                 continue
             drawn.append(entry)
             bounds_drawn |= self._draw_row(entry)
@@ -554,6 +557,34 @@ class SpectraWindow(QtWidgets.QDialog):
     def _glw(self) -> QtWidgets.QWidget:
         """The widget Export figure… renders: the panels, as the main window's exporter expects."""
         return self.rows_splitter
+
+    _PANEL_LABELS = {"D(h)": "D(h)", "tau": "τ(q)", "h": "h(q) / α(q)", "c": "c(q)", "Dq": "D_q (Rényi)"}
+
+    def export_choices(self) -> tuple:
+        """What Export figure… offers (spec 48 §3.6): the panels, the shown ones ticked, and the
+        rows, the drawn ones ticked; each ``(key, label, on)``."""
+        shown = set(self.shown_panels())
+        panels = [(name, self._PANEL_LABELS[name], name in shown) for name in PANELS]
+        rows = [(e.key, e.name, bool(e.visible)) for e in self.board.entries()]
+        return panels, rows
+
+    @contextlib.contextmanager
+    def export_selection(self, panels, rows):
+        """The panels and rows an export chose, up for the render and put back after: D(h) stays
+        whatever was chosen, the other panels follow the choice, and only the chosen rows draw."""
+        before = {name: action.isChecked() for name, action in self.panel_actions.items()}
+        for name, action in self.panel_actions.items():
+            action.setChecked(name in panels)
+        self._export_rows = set(rows)
+        self._draw()
+        QtWidgets.QApplication.processEvents()
+        try:
+            yield
+        finally:
+            self._export_rows = None
+            for name, action in self.panel_actions.items():
+                action.setChecked(before[name])
+            self._draw()
 
     def figure_record(self) -> dict:
         """What an exported figure records: the D(h) range on show, the panels up and every row

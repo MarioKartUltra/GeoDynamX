@@ -78,12 +78,27 @@ def render_canvas(canvas, scale: int = 1, placement: str = "over") -> QtGui.QIma
 
 class FigureExportDialog(QtWidgets.QDialog):
     """The figure's scale factor and, while the Raster canvas shows its colour bar, the bar's
-    placement."""
+    placement; for the Spectra window (spec 48 §3.6), the panels and the rows to include, each
+    ``(key, label, on)``, ticked as shown by default."""
 
-    def __init__(self, *, colorbar: bool = False, parent=None):
+    def __init__(self, *, colorbar: bool = False, parent=None, panels=None, rows=None):
         super().__init__(parent)
         self.setWindowTitle("Export figure")
         form = QtWidgets.QFormLayout(self)
+        self._panel_boxes: dict = {}
+        self._row_boxes: dict = {}
+        for title, choices, boxes in (("Panels", panels, self._panel_boxes), ("Rows", rows, self._row_boxes)):
+            if not choices:
+                continue
+            group = QtWidgets.QWidget()
+            lay = QtWidgets.QVBoxLayout(group)
+            lay.setContentsMargins(0, 0, 0, 0)
+            for key, label, on in choices:
+                box = QtWidgets.QCheckBox(str(label))
+                box.setChecked(bool(on))
+                boxes[key] = box
+                lay.addWidget(box)
+            form.addRow(title, group)
         self.scale_combo = QtWidgets.QComboBox()
         for s in SCALES:
             self.scale_combo.addItem(f"{s}×", s)
@@ -109,6 +124,14 @@ class FigureExportDialog(QtWidgets.QDialog):
 
     def scale(self) -> int:
         return int(self.scale_combo.currentData())
+
+    def panels(self) -> list:
+        """The panels ticked, in the order offered."""
+        return [k for k, box in self._panel_boxes.items() if box.isChecked()]
+
+    def rows(self) -> list:
+        """The rows ticked, in the order offered."""
+        return [k for k, box in self._row_boxes.items() if box.isChecked()]
 
     def placement(self) -> str:
         return str(self.placement_combo.currentData()) if self._colorbar else "over"

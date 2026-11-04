@@ -347,6 +347,11 @@ class Project:
     layer_stack: LayerStack = dataclasses.field(default_factory=LayerStack)
     #: The Map view's CRS -- additive "map_crs" key; ``None`` until a georeferenced dataset sets it.
     map_crs: str | None = None
+    #: The spectra pinned on Spectra (spec 48 §4): the registry's saved rows, plain dicts with
+    #: their arrays, so a reopened project draws them again without a recomputation; additive
+    #: "spectra" key, an empty list on every older project. A row removed before a save leaves
+    #: no record.
+    spectra: list = dataclasses.field(default_factory=list)
     created: str = ""
     modified: str = ""
     app_version: str = ""
@@ -544,6 +549,7 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
             "reference_layers": [r.to_payload() for r in self.reference_layers],
             "layer_stack": self.layer_stack.to_payload(skip=self._temporary_row_ids(temporary)),
             "map_crs": self.map_crs,
+            "spectra": [dict(row) for row in self.spectra],
         }
 
     def _temporary_row_ids(self, temporary: set) -> set:
@@ -575,6 +581,7 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
                 reference_layers=reference_layers,
                 layer_stack=LayerStack.from_payload(payload.get("layer_stack", [])),
                 map_crs=payload.get("map_crs"),
+                spectra=list(payload.get("spectra") or []),
                 created=payload.get("created", ""),
                 modified=payload.get("modified", ""),
                 app_version=payload.get("app_version", ""))

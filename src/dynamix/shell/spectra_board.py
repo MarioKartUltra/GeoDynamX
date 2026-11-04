@@ -164,6 +164,15 @@ class SpectraBoardModel(QtCore.QObject):
     def tool_state(self, layer_id, tool_id: str):
         return self.board.tool_state(layer_id, tool_id)
 
+    def load_project_rows(self, rows) -> list:
+        """A reopened project's pinned rows in place of the pinned rows on the board; the live
+        rows stay. Returns the keys loaded."""
+        for entry in [e for e in self.board.entries() if e.state == "pinned"]:
+            self.board.remove(entry.key)
+        keys = self.board.load_saved(rows)
+        self.boardChanged.emit()
+        return keys
+
     def set_tool_state(self, state) -> None:
         self.board.set_tool_state(state)
 
