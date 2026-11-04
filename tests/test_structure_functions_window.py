@@ -208,15 +208,18 @@ def test_gamma_and_delta_turn_the_table_into_the_generalized_structure_functions
 
 
 def _landed_tools(qtbot):
-    """The main window with a leaders result landed, its Structure functions window and a shown
-    construction window, wired as the app wires them."""
+    """The main window with a leaders result landed (with partition tables, since the construction
+    window needs them since spec 48), its Structure functions window and a shown construction
+    window, wired as the app wires them."""
     from test_fitting_tools_shell import _leaders_result
+    from test_multifractal_window import _pair
 
     from dynamix.shell.main_window import MainWindow
 
     win = MainWindow(steps=())
     qtbot.addWidget(win)
-    win._active_result = _leaders_result()
+    std, cmax = _pair()
+    win._active_result = {**_leaders_result(), "hd_std": std, "hd_cmax": cmax}
     win._on_structure_button_clicked()
     win._on_dh_button_clicked()
     sf, cw = win._structure_window, win._spectrum_construction_window
