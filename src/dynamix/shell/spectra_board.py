@@ -40,6 +40,12 @@ def _hex(rgb) -> str:
     return "#{:02x}{:02x}{:02x}".format(*(int(c) for c in rgb))
 
 
+#: A producer's hue by the kind of spectrum it makes (spec 48, the author: the producer's hue is
+#: the default, changed at will); a second row of a kind takes the next free hue.
+KIND_HUES = {"canonical": 0, "histogram": 1, "generalized": 2, "large_deviations": 3, "cumulant": 4,
+             "structure_functions": 5, "dwt_leaders": 6, "cwt_leaders": 7, "boxcount": 1}
+
+
 class SpectraBoardModel(QtCore.QObject):
     """The session's :class:`~dynamix.model.spectra_board.SpectraBoard`: every change emits
     ``boardChanged``; a send also emits ``sent`` with the status line naming the spectrum."""
@@ -68,13 +74,21 @@ class SpectraBoardModel(QtCore.QObject):
                 return _hex(rgb)
         return _hex(BOARD_HUES[len(self.board) % len(BOARD_HUES)])
 
+    def hue_for(self, kind: str) -> str:
+        """The producer's hue for ``kind`` while no row wears it, else the next free hue."""
+        colour = _hex(BOARD_HUES[KIND_HUES.get(kind, 0) % len(BOARD_HUES)])
+        used = {e.colour for e in self.board.entries()}
+        return colour if colour not in used else self.next_colour()
+
     def add(self, spectrum: SentSpectrum) -> str:
+        """``spectrum`` pinned, or the pinned row it is identical to updated in place; a pin wears
+        its producer's live row's colour when that row exists, else the producer's hue."""
         if not spectrum.colour:
-            spectrum.colour = self.next_colour()
-        replaced = any(e.same_as(spectrum) for e in self.board.entries())
+            live = next((e for e in self.board.entries() if e.state == "live" and e.same_producer_as(spectrum)), None)
+            spectrum.colour = live.colour if live is not None and live.colour else self.hue_for(spectrum.kind)
+        replaced = any(e.state == "pinned" and e.same_as(spectrum) for e in self.board.entries())
         key = self.board.add(spectrum)
-        self.sent.emit(f"{'sent again' if replaced else 'sent'} to the D(h) comparison: "
-                       f"{spectrum.full_name}")
+        self.sent.emit(f"{'pinned again' if replaced else 'pinned'} on Spectra: {spectrum.full_name}")
         self.boardChanged.emit()
         return key
 
@@ -84,7 +98,7 @@ class SpectraBoardModel(QtCore.QObject):
         kept = {e.key for e in self.board.entries()}
         dropped = [e.name for e in before if e.key not in kept]
         twin = "".join(f" (its duplicate {name} removed)" for name in dropped)
-        self.sent.emit(f"replaced {old} on the D(h) comparison by {spectrum.full_name}{twin}")
+        self.sent.emit(f"replaced {old} on Spectra by {spectrum.full_name}{twin}")
         self.boardChanged.emit()
         return key
 
@@ -120,7 +134,7 @@ class SpectraBoardModel(QtCore.QObject):
     def publish(self, spectrum) -> str:
         """A producer's current estimate as its live row (listed, drawn once ticked or pinned)."""
         if not spectrum.colour:
-            spectrum.colour = self.next_colour()
+            spectrum.colour = self.hue_for(spectrum.kind)
         key = self.board.publish(spectrum)
         self.boardChanged.emit()
         return key
@@ -416,16 +430,26 @@ def generalized_entry(window, fit: dict, curve: str) -> "SentSpectrum | None":
             return None
         D, name = np.asarray(fit["legendre"], dtype=np.float64), f"{fit['name']}, Legendre (γ = 0)"
     else:
-        drawn = (np.asarray(fit["solid"], bool) if "solid" in fit
-                 else ~np.asarray(fit["boundary"], bool) & np.isfinite(D))
-        D, name = np.where(drawn, D, np.nan), f"{fit['name']}, converged"
+        finite = np.isfinite(D)
+        solid = np.asarray(fit["solid"], bool) if "solid" in fit else ~np.asarray(fit["boundary"], bool) & finite
+        name = f"{fit['name']}, converged"
         band = fit.get("band")
         dD = None if band is None else jackknife_se(band["D"])
     settings = {"curve": curve, **{k: _grid(v) for k, v in (fit.get("settings") or {}).items()
                                    if k not in ("lo", "hi")}}
-    return from_fit(window, {"name": name, "h": h, "D": D, "D_err": dD}, "generalized",
-                    scale_window=fit.get("window"), table=(fit.get("settings") or {}).get("set"),
-                    settings=settings)
+    entry = from_fit(window, {"name": name, "h": h, "D": D, "D_err": dD}, "generalized",
+                     scale_window=fit.get("window"), table=(fit.get("settings") or {}).get("set"),
+                     settings=settings)
+    if curve != "legendre":
+        # Every finite minimum travels with its class (spec 48 §3.1): a converged minimum inside the
+        # grid is the estimate, one on a q or δ limit an upper bound, one still falling at γ max
+        # an upper bound too; the bars belong to the estimates alone.
+        pinned = np.asarray(fit.get("pinned", fit.get("boundary", np.zeros(h.size, bool))), bool)
+        classes = np.where(solid, "estimate", np.where(pinned, "upper_bound", "unconverged")).astype("<U12")
+        entry.point_class = classes
+        if entry.dD is not None:
+            entry.dD = np.where(solid, entry.dD, np.nan)
+    return entry
 
 
 def send(window, spectrum: "SentSpectrum | None", nothing: str = "nothing to send", *,
@@ -440,11 +464,13 @@ def send(window, spectrum: "SentSpectrum | None", nothing: str = "nothing to sen
     if board is None:
         return False
     if not replace:
+        # A pin from the producer's button: the row appended, or the identical pinned row updated
+        # in place; the producer's live row is the main window's to publish (``_watch_producer``).
         board.add(spectrum)
         return True
     key = board.latest_of(spectrum.kind, spectrum.producer)
     if key is None:
-        say(window, "nothing of this window's on the D(h) comparison to replace")
+        say(window, "nothing of this window's on Spectra to replace")
         return False
     board.replace(key, spectrum)
     return True
@@ -453,8 +479,8 @@ def send(window, spectrum: "SentSpectrum | None", nothing: str = "nothing to sen
 def send_button(what: str, slot) -> QtWidgets.QToolButton:
     """A small Send button beside a construction's own controls that calls ``slot``."""
     button = QtWidgets.QToolButton()
-    button.setText("Send")
-    button.setToolTip(f"Send the {what} to the D(h) comparison")
+    button.setText("Pin")
+    button.setToolTip(f"Pin the {what} on Spectra; a pin identical to a pinned row updates it in place")
     button.clicked.connect(lambda _c=False: slot())
     return button
 
@@ -476,8 +502,8 @@ class ReplaceButton(QtWidgets.QToolButton):
         self._window, self._kind, self._send, self._curve = weakref.ref(window), kind, send, curve
         self._table = table
         self.setText("Replace")
-        self.setToolTip(f"Replace the {what} this window sent last to the D(h) comparison by the current one, "
-                        "keeping its colour, place, switches and a name you gave it")
+        self.setToolTip(f"Replace the {what} this window pinned last on Spectra by the current one, keeping "
+                        "its colour, place, switches and a name you gave it; the record keeps what it replaced")
         self.clicked.connect(lambda _c=False: slot(replace=True))
         send.installEventFilter(self)
         board = board_of(window)

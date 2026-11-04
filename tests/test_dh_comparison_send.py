@@ -176,7 +176,7 @@ def test_the_method_is_read_off_the_result():
 def test_the_canonical_fit_carries_the_bars_d_h_draws_and_its_tau(qtbot, host):
     window = _fitter(qtbot, host)
     window._region.setRegion((1.0, 6.0))
-    assert window.send_button.text() == "Send to D(h) comparison"
+    assert window.send_button.text() == "Pin on Spectra"
     assert window.send_primary()
     [entry] = host.spectra_board.entries()
     fit = window.current_fit()
@@ -189,9 +189,9 @@ def test_the_canonical_fit_carries_the_bars_d_h_draws_and_its_tau(qtbot, host):
     assert entry.tangent is None                                  # "with tangent" is off by default
     assert entry.name == "WTMM (sup) · a 1–6"                   # the short name with the window
     assert entry.full_name == "canonical (Arneodo WTMM) · sup (cmax) · log2 a 1–6"
-    assert host.status[-1] == "sent to the D(h) comparison: canonical (Arneodo WTMM) · sup (cmax) · log2 a 1–6"
+    assert host.status[-1] == "pinned on Spectra: canonical (Arneodo WTMM) · sup (cmax) · log2 a 1–6"
     window.send_primary()                                         # the same state: replaced
-    assert len(host.spectra_board) == 1 and host.status[-1].startswith("sent again")
+    assert len(host.spectra_board) == 1 and host.status[-1].startswith("pinned again")
     window._region.setRegion((2.0, 6.0))                          # a new window: a new entry
     window.send_primary()
     first, second = host.spectra_board.entries()
@@ -400,8 +400,10 @@ def test_the_generalized_window_sends_the_converged_estimate_and_the_legendre_re
     assert entry.kind == "generalized" and entry.h.shape == entry.D.shape == fit["h"].shape
     assert entry.name == "WL (dwt) (gen) · a 1–5"
     assert entry.full_name == "L1 · synthetic, generalized spectrum, converged · log2 a 1–5"
-    assert np.isnan(entry.D[fit["boundary"]]).all()                  # bounds stay off the curve
-    np.testing.assert_allclose(entry.D[~fit["boundary"]], fit["D"][~fit["boundary"]])
+    bounds = np.asarray(fit["boundary"], bool)
+    assert (entry.point_class[bounds] == "upper_bound").all()          # bounds travel, classed (spec 48)
+    assert (entry.point_class[~bounds] == "estimate").all()
+    np.testing.assert_allclose(entry.D[~bounds], fit["D"][~bounds])
     assert entry.dD is None                                          # no leave-one-scale-out band
     assert entry.identity["scale_window"] == [1.0, 5.0]
     assert entry.identity["settings"]["delta"] == {"min": -1.0, "max": 2.0, "n": 13}
@@ -418,7 +420,9 @@ def test_the_generalized_window_sends_the_converged_estimate_and_the_legendre_re
     np.testing.assert_allclose(legendre.D, fit["D"] + 0.1)
     # Sent again: replaced in place, its bars the jackknife SE √(2/3 · (0.02² + 0.02² + 0.04²)) = 0.04, never
     # the band's half-width 0.03.
-    np.testing.assert_allclose(converged.dD, np.full(21, 0.04))
+    estimates = converged.point_class == "estimate"
+    np.testing.assert_allclose(converged.dD[estimates], 0.04)
+    assert np.isnan(converged.dD[~estimates]).all()                    # the bars belong to the estimates
     assert converged.err_kind == "jackknife SE over scales (leave-one-out)" and legendre.err_kind == ""
 
 
@@ -473,9 +477,11 @@ def test_a_computed_generalized_spectrum_sends_its_converged_points_with_their_b
     [entry] = host.spectra_board.entries()
     fit = w.current_fit()
     solid = np.asarray(fit["solid"], bool)
-    assert solid.sum() > 3 and np.isfinite(entry.D[solid]).all() and np.isnan(entry.D[~solid]).all()
+    assert solid.sum() > 3 and np.isfinite(entry.D[solid]).all()
+    assert (entry.point_class[solid] == "estimate").all() and (entry.point_class[~solid] != "estimate").all()
     np.testing.assert_allclose(entry.D[solid], fit["D"][solid])
-    np.testing.assert_allclose(entry.dD, jackknife_se(fit["band"]["D"]))
+    np.testing.assert_allclose(entry.dD[solid], jackknife_se(fit["band"]["D"])[solid])
+    assert np.isnan(entry.dD[~solid]).all()                             # the bars belong to the estimates
     assert not np.allclose(entry.dD, fit["band"]["half_width"], equal_nan=True)  # the window draws min–max
 
 
@@ -789,7 +795,7 @@ def test_the_construction_sends_its_own_points_histogram_and_box_counting(qtbot,
     rng = np.random.default_rng(3)
     window = _construction(qtbot, host, *_broken_pair(), h_map=rng.normal(0.4, 0.1, (64, 64)))
     window._table_combo.setCurrentText("sup (cmax)")              # the broken negative branch
-    assert window.send_button.text() == "Send to D(h) comparison"
+    assert window.send_button.text() == "Pin on Spectra"
     window.send_button.click()
     window.send_hist_button.click()
     window.send_box_button.click()
@@ -884,7 +890,7 @@ def test_a_construction_without_tables_or_an_h_map_has_nothing_of_that_to_send(q
     hist_only = SpectrumWindow(h_map=rng.normal(0.4, 0.1, (64, 64)), parent=host)
     qtbot.addWidget(hist_only)
     assert not hist_only.send_button.isEnabled() and not hist_only.with_tangent_check.isEnabled()
-    assert not hist_only.send_primary() and host.status[-1] == "no canonical points to send"
+    assert not hist_only.send_primary() and host.status[-1] == "no canonical points to pin"
     assert len(host.spectra_board) == 0
 
 
@@ -945,7 +951,7 @@ def test_send_adds_an_entry_per_window_updates_an_identical_one_and_replace_swap
     assert (swapped.name, swapped.colour) == ("mine", "#123456")
     np.testing.assert_allclose(swapped.D, window.current_fit()["D"])
     assert board.get(first.key) is first                          # the older one is untouched
-    assert host.status[-1].startswith("replaced mine on the D(h) comparison by ")
+    assert host.status[-1].startswith("replaced mine on Spectra by ")
     board.rename(second.key, "")
     window._lo_spin.setValue(lo + 0.2)
     window.replace_button.click()
@@ -1067,7 +1073,7 @@ def test_every_producer_has_a_replace_beside_its_send(qtbot, host):
         assert [e.key for e in board.entries()] == [e.key for e in before], i
         assert board.get(latest.key) is not latest, i                       # this window's entry, swapped
         assert all(board.get(e.key) is e for e in before[:-1]), i           # no other kind's or window's
-        assert host.status[-1].startswith(f"replaced {latest.name} on the D(h) comparison"), i
+        assert host.status[-1].startswith(f"replaced {latest.name} on Spectra"), i
 
 
 # ---------------------------------------------------------------------------- the inspector
@@ -1234,4 +1240,4 @@ def test_the_main_window_owns_the_board_and_names_a_send_on_its_status_line(qtbo
     fitter = MultifractalWindow(*_pair(), parent=main)
     qtbot.addWidget(fitter)
     fitter.send_primary()
-    assert main._status_message.startswith("sent to the D(h) comparison: canonical (Arneodo WTMM)")
+    assert main._status_message.startswith("pinned on Spectra: canonical (Arneodo WTMM)")

@@ -144,6 +144,8 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
 
     #: The latest dominant/non-dominant membership (bool per chain), emitted on every change.
     groupingChanged = QtCore.Signal(object)
+    #: The canonical fit refit (spec 48): the main window publishes the construction's live row.
+    fitChanged = QtCore.Signal(object)
 
     def __init__(self, hd_std: "dict | None" = None, hd_cmax: "dict | None" = None, *,
                  chains: "list | None" = None, scales=None, h_map=None,
@@ -359,20 +361,25 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
                            eta=float(self._eta_spin.value()), frame=self._frame_combo.currentText(),
                            log2_L=self._log2_L, table=self._table_key(), settings=self._fit_settings())
 
-    def send_primary(self, with_tangent: "bool | None" = None, replace: bool = False) -> bool:
-        """The canonical points to the D(h) comparison: every q row with the error bars D(h)
-        draws (the fit's standard errors over the scale window), τ(q), and the tangent at q_c
-        drawn on D(h) when ``with_tangent`` (the "with tangent" box by default); with ``replace``,
-        in place of the canonical points this window sent last."""
+    def spectrum(self, with_tangent: "bool | None" = None):
+        """The producer protocol (spec 48): the canonical points, every q row with the error bars
+        D(h) draws (the fit's standard errors over the scale window), τ(q), and the tangent at q_c
+        when ``with_tangent`` (the "with tangent" box by default); None without a fit."""
         if self._fit is None:
-            return send(self, None, "no canonical points to send")
+            return None
         if with_tangent is None:
             with_tangent = self.with_tangent_check.isChecked()
         name = self._source if self._one_table else f"{self._source} · {self._table_combo.currentText()}"
-        entry = from_fit(self, {**self._fit, "name": name}, kind_of_method(self._h_map_method),
-                         scale_window=self._scale_window(), fit_mode=self.fit_mode(), table=self._table_key(),
-                         settings=self._fit_settings(), tangent=self._tangent_now() if with_tangent else None)
-        return send(self, entry, "no finite D(h) to send", replace=replace)
+        return from_fit(self, {**self._fit, "name": name}, kind_of_method(self._h_map_method),
+                        scale_window=self._scale_window(), fit_mode=self.fit_mode(), table=self._table_key(),
+                        settings=self._fit_settings(), tangent=self._tangent_now() if with_tangent else None)
+
+    def send_primary(self, with_tangent: "bool | None" = None, replace: bool = False) -> bool:
+        """The canonical points pinned on Spectra; with ``replace``, in place of the canonical
+        points this window pinned last."""
+        if self._fit is None:
+            return send(self, None, "no canonical points to pin")
+        return send(self, self.spectrum(with_tangent), "no finite D(h) to pin", replace=replace)
 
     def send_histogram(self, replace: bool = False) -> bool:
         """The histogram construction as D(h) draws it (pinned to the fit's D₀ when the pin is
@@ -564,9 +571,9 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
         self.tangent_check.toggled.connect(lambda _c: self._update_tangent())
         controls.addWidget(self.tangent_check)
         # The canonical points frozen on the D(h) comparison, to compare with a later state.
-        self.send_button = QtWidgets.QPushButton("Send to D(h) comparison")
+        self.send_button = QtWidgets.QPushButton("Pin on Spectra")
         self.send_button.setToolTip("The canonical points with the error bars D(h) draws (the fit's standard "
-                                    "errors over the scale window), to the D(h) comparison")
+                                    "errors over the scale window), pinned on Spectra")
         self.send_button.setEnabled(has_hd)
         self.send_button.clicked.connect(lambda _c=False: self.send_primary())
         controls.addWidget(self.send_button)
@@ -1121,6 +1128,7 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
         self._update_ensemble()
         self._update_kinks()
         self._sync_legend()
+        self.fitChanged.emit(self._fit)
 
     # -- beyond the hull: the Gaussian ensemble, the kinks ------------------------------------
     def _scale_window(self) -> tuple:

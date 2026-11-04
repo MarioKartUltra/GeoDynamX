@@ -589,11 +589,18 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         self._cancel()
         super().closeEvent(event)
 
-    def send_to_board(self, curve: str = "converged", replace: bool = False) -> bool:
-        """The last Compute's ``curve`` (``converged`` or ``legendre``) to the D(h) comparison;
-        with ``replace``, in place of the ``curve`` this window sent last."""
-        from dynamix.shell.spectra_board import generalized_entry, send
+    def spectrum(self, curve: str = "converged"):
+        """The producer protocol (spec 48): the last Compute's ``curve``, ``converged`` with every
+        finite minimum and its class (estimate, upper bound, still falling at γ max) or
+        ``legendre``, the γ = 0 Legendre spectrum; None before a Compute."""
+        from dynamix.shell.spectra_board import generalized_entry
 
-        entry = generalized_entry(self, self._fit, curve) if self._fit is not None else None
-        return send(self, entry, "nothing to send: Compute the generalized spectrum first"
+        return generalized_entry(self, self._fit, curve) if self._fit is not None else None
+
+    def send_to_board(self, curve: str = "converged", replace: bool = False) -> bool:
+        """The last Compute's ``curve`` pinned on Spectra; with ``replace``, in place of the
+        ``curve`` this window pinned last."""
+        from dynamix.shell.spectra_board import send
+
+        return send(self, self.spectrum(curve), "nothing to pin: Compute the generalized spectrum first"
                     if self._fit is None else f"no {curve} spectrum in this fit", replace=replace)

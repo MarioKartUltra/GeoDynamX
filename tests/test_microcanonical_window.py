@@ -80,19 +80,20 @@ def test_nothing_reaches_the_board_until_pinned_and_a_replace_keeps_the_row(qtbo
     board = host.spectra_board
     assert len(board) == 0
     assert window.send_histogram()
-    assert len(board) == 1
-    entry = board.entries()[0]
-    assert entry.kind == "histogram" and entry.state == "pinned" and entry.bars_named
+    [entry] = board.entries()
+    assert entry.kind == "histogram" and entry.state == "pinned" and entry.bars_named and entry.visible
     assert entry.err_kind.startswith("binomial")
-    assert host.status[-1].startswith("sent to the D(h) comparison") or "histogram" in host.status[-1]
+    assert host.status[-1].startswith("pinned on Spectra: microcanonical histogram")
     key = entry.key
     window.bins_spin.setValue(60)
+    assert board.get(key).h.size == 80                                # the pin stays as pinned
     assert window.replace_hist_button.isEnabled()
     assert window.send_histogram(replace=True)
-    assert len(board) == 1 and board.entries()[0].key == key and board.entries()[0].h.size == 60
-    assert board.entries()[0].previous is not None
+    pinned = [e for e in board.entries() if e.state == "pinned"]
+    assert len(pinned) == 1 and pinned[0].key == key and pinned[0].h.size == 60
+    assert pinned[0].previous is not None
     assert window.send_boxcount()
-    assert len(board) == 2 and board.entries()[1].kind == "boxcount"
+    assert [e.kind for e in board.entries() if e.state == "pinned"] == ["histogram", "boxcount"]
 
 
 def test_the_producer_protocol_gives_named_bars_and_the_pin_shifts_the_curve(qtbot, host):

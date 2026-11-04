@@ -36,7 +36,8 @@ def test_spectra_opens_from_its_button_and_on_every_pin(win, qtbot):
     qtbot.addWidget(micro)
     assert micro.send_histogram()
     assert win._spectra_window is spectra and spectra.isVisible()          # the pin brought it back
-    assert spectra.model.rowCount() == 1 and spectra.model.entry(0).kind == "histogram"
+    kinds = [(spectra.model.entry(i).kind, spectra.model.entry(i).state) for i in range(spectra.model.rowCount())]
+    assert kinds == [("histogram", "live"), ("histogram", "pinned")]   # the live row and its snapshot
     win._open_spectra_window()
     assert win._spectra_window is spectra                                  # one per main window
 

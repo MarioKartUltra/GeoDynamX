@@ -3588,6 +3588,7 @@ both ``Canvas`` signals report the
         window.fitChanged.connect(self._on_fit_published)
         window.attach_shared_range(self._shared_range)
         self._on_fit_published(window.published_fit())
+        self._watch_producer(window)
         # The controller forwards fitter changes to the current construction window.
         window.scaleWindowChanged.connect(self._on_partition_range_changed)
         window.fitModeChanged.connect(self._on_partition_mode_changed)
@@ -3944,6 +3945,7 @@ both ``Canvas`` signals report the
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
         self._on_fit_published(window.current_fit())
+        self._watch_producer(window)
         window.show()
         window.raise_()
 
@@ -3984,6 +3986,7 @@ both ``Canvas`` signals report the
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
         self._on_fit_published(window.current_fit())
+        self._watch_producer(window)
         window.show()
         window.raise_()
 
@@ -4022,6 +4025,23 @@ both ``Canvas`` signals report the
         self._notify(text, "status")
         self._open_spectra_window()
 
+    def _watch_producer(self, window) -> None:
+        """``window``'s fits as its live row on Spectra (spec 48 §3.2): published on every refit
+        and once now; the row is listed and drawn only when ticked or pinned."""
+        ref = weakref.ref(window)
+        window.fitChanged.connect(lambda _fit=None, ref=ref: self._publish_live(ref()))
+        self._publish_live(window)
+
+    def _publish_live(self, window) -> None:
+        if window is None or not hasattr(window, "spectrum"):
+            return
+        try:
+            spectrum = window.spectrum()
+        except (ValueError, KeyError, TypeError):
+            return
+        if spectrum is not None and np.isfinite(spectrum.D).any():
+            self.spectra_board.publish(spectrum)
+
     def _on_fit_published(self, fit) -> None:
         """A fitting window's fit, kept by name (the latest of each) under the layer it was
         fitted on. The construction window draws only what is sent to the D(h) comparison."""
@@ -4040,6 +4060,7 @@ both ``Canvas`` signals report the
         stale = [k for k, f in self._published_fits.items() if f.get("layer_id") == layer_id]
         for k in stale:
             self._published_fits.pop(k)
+        self.spectra_board.mark_stale(layer_id)           # the live rows stay, marked, until refit
         if getattr(self, "_tools_owner", None) == layer_id:
             for attr in ("_multifractal_window", "_spectrum_construction_window", "_structure_window",
                          "_cumulants_window", "_ld_window", "_generalized_window", "_directional_window",
@@ -4089,6 +4110,7 @@ both ``Canvas`` signals report the
         window._method = method_of(result)
         self._microcanonical_window = window
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
+        self._watch_producer(window)
         window.show()
         window.raise_()
         window.activateWindow()
@@ -4137,6 +4159,7 @@ both ``Canvas`` signals report the
         window._method = method_of(result)
         self._spectrum_construction_window = window
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
+        self._watch_producer(window)
         if self._multifractal_window is not None:
             fit_lo, fit_hi = self._multifractal_window._region.getRegion()
             window.set_scale_window(float(fit_lo), float(fit_hi))

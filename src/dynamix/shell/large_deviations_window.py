@@ -319,14 +319,14 @@ class LargeDeviationsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self._sync_legend(rule)
         self.fitChanged.emit(self._fit)
 
-    def send_to_board(self, replace: bool = False) -> bool:
-        """The spectrum on show to the D(h) comparison (the narrowest ε's under the fixed sweep);
-        large deviations carry no error bars."""
-        from dynamix.shell.spectra_board import from_fit, send
+    def spectrum(self):
+        """The producer protocol (spec 48): the spectrum on show (the narrowest ε's under the
+        fixed sweep); large deviations carry no error bars; None before a fit."""
+        from dynamix.shell.spectra_board import from_fit
 
         fit = self._fit
         if fit is None:
-            return send(self, None, "no large-deviation spectrum to send")
+            return None
         adaptive = fit["rule"] == LD_RULES[0]
         grid = ((self.qmin_spin, self.qmax_spin, self.qstep_spin) if adaptive
                 else (self.hmin_spin, self.hmax_spin, self.hstep_spin))
@@ -334,9 +334,17 @@ class LargeDeviationsWindow(SharedRangeFollower, QtWidgets.QDialog):
                     "length_px": fit["length_px"], ("q" if adaptive else "h"): [s.value() for s in grid]}
         if not adaptive:
             settings["eps"] = [float(e) for e in fit["eps"]]
-        entry = from_fit(self, fit, "large_deviations", scale_window=fit["window"], table=fit["set"],
-                         settings=settings)
-        return send(self, entry, "no finite large-deviation spectrum to send", replace=replace)
+        return from_fit(self, fit, "large_deviations", scale_window=fit["window"], table=fit["set"],
+                        settings=settings)
+
+    def send_to_board(self, replace: bool = False) -> bool:
+        """The spectrum on show pinned on Spectra; with ``replace``, in place of the one this
+        window pinned last."""
+        from dynamix.shell.spectra_board import send
+
+        if self._fit is None:
+            return send(self, None, "no large-deviation spectrum to pin")
+        return send(self, self.spectrum(), "no finite large-deviation spectrum to pin", replace=replace)
 
     def _sync_legend(self, rule: str) -> None:
         self._legend.clear()

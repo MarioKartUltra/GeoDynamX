@@ -482,7 +482,7 @@ class MultifractalWindow(SharedRangeFollower, QtWidgets.QDialog):
 
         # The D(h) comparison: what this window sends to the board, the tangent it draws.
         compare = WrappingLayout()          # wraps under a wide font (DejaVu Sans on Linux)
-        self.send_button = QtWidgets.QPushButton("Send to D(h) comparison")
+        self.send_button = QtWidgets.QPushButton("Pin on Spectra")
         self.send_button.setToolTip("The fit on show, with the error bars D(h) draws (the fit's standard "
                                     "errors over the scale window), to the D(h) comparison")
         self.send_button.clicked.connect(lambda _c=False: self.send_primary())
@@ -803,13 +803,12 @@ class MultifractalWindow(SharedRangeFollower, QtWidgets.QDialog):
         return {"q_c": got["q_c"], "h_c": got["h_c"], "D_c": got["D_c"], "slope": got["q_c"],
                 "intercept": got["intercept"]}
 
-    def send_primary(self, with_tangent: "bool | None" = None, replace: bool = False) -> bool:
-        """The fit on show to the D(h) comparison: its displayed q rows with the error bars D(h)
-        draws (the fit's standard errors over the scale window), τ(q), and the tangent drawn on
-        D(h) when ``with_tangent`` (the "with tangent" box by default); with ``replace``, in
-        place of the fit this window sent last."""
+    def spectrum(self, with_tangent: "bool | None" = None):
+        """The producer protocol (spec 48): the fit on show, its displayed q rows with the error
+        bars D(h) draws (the fit's standard errors over the scale window), τ(q), and the tangent
+        drawn on D(h) when ``with_tangent`` (the "with tangent" box by default); None before a fit."""
         if self._fit is None:
-            return send(self, None, "no fit to send")
+            return None
         if with_tangent is None:
             with_tangent = self.with_tangent_check.isChecked()
         fit = self.published_fit()
@@ -817,10 +816,16 @@ class MultifractalWindow(SharedRangeFollower, QtWidgets.QDialog):
         lo, hi = self._region.getRegion()
         settings = {**self._fit_settings(),
                     "q_range": [float(self._qmin_spin.value()), float(self._qmax_spin.value())]}
-        entry = from_fit(self, fit, self._primary_kind(), scale_window=(lo, hi), fit_mode=self.fit_mode(),
-                         table=self._table_key(), settings=settings,
-                         tangent=self._tangent_now() if with_tangent else None, keep=self._q_mask(q))
-        return send(self, entry, "no finite D(h) to send", replace=replace)
+        return from_fit(self, fit, self._primary_kind(), scale_window=(lo, hi), fit_mode=self.fit_mode(),
+                        table=self._table_key(), settings=settings,
+                        tangent=self._tangent_now() if with_tangent else None, keep=self._q_mask(q))
+
+    def send_primary(self, with_tangent: "bool | None" = None, replace: bool = False) -> bool:
+        """The fit on show pinned on Spectra; with ``replace``, in place of the fit this window
+        pinned last."""
+        if self._fit is None:
+            return send(self, None, "no fit to pin")
+        return send(self, self.spectrum(with_tangent), "no finite D(h) to pin", replace=replace)
 
     def _hist_name(self) -> str:
         return ("GMWLP histogram (leaders)" if self._h_map_method in LEADERS_METHODS

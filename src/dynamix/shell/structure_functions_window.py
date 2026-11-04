@@ -370,22 +370,30 @@ class StructureFunctionsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self._read(fit, lo, hi)
         self.fitChanged.emit(fit)
 
-    def send_to_board(self, replace: bool = False) -> bool:
-        """The structure functions' spectrum to the D(h) comparison, with the fit's standard
-        errors over the scale window and its τ(q)."""
-        from dynamix.shell.spectra_board import from_fit, send
+    def spectrum(self):
+        """The producer protocol (spec 48): the structure functions' spectrum with the fit's
+        standard errors over the scale window and its τ(q); None before a fit."""
+        from dynamix.shell.spectra_board import from_fit
 
         fit = self._fit
         if fit is None:
-            return send(self, None, "no structure-function spectrum to send")
+            return None
         lo, hi = sorted(float(v) for v in self._region.getRegion())
         settings = {"weights": self.weights_combo.currentText(), "frame": self.frame_combo.currentText(),
                     "gamma": self._gamma, "generalized": fit.get("generalized"),
                     "q": [s.value() for s in (self.qmin_spin, self.qmax_spin, self.qstep_spin)]}
-        entry = from_fit(self, {**fit, "name": fit.get("label", fit["name"])}, "structure_functions",
-                         scale_window=(lo, hi), fit_mode=FIT_MODES[self.fit_combo.currentText()],
-                         table=self.set_combo.currentData(), settings=settings)
-        return send(self, entry, "the structure functions give no finite D(h)", replace=replace)
+        return from_fit(self, {**fit, "name": fit.get("label", fit["name"])}, "structure_functions",
+                        scale_window=(lo, hi), fit_mode=FIT_MODES[self.fit_combo.currentText()],
+                        table=self.set_combo.currentData(), settings=settings)
+
+    def send_to_board(self, replace: bool = False) -> bool:
+        """The structure functions' spectrum pinned on Spectra; with ``replace``, in place of the
+        one this window pinned last."""
+        from dynamix.shell.spectra_board import send
+
+        if self._fit is None:
+            return send(self, None, "no structure-function spectrum to pin")
+        return send(self, self.spectrum(), "the structure functions give no finite D(h)", replace=replace)
 
     def _rebuild_family(self, table: dict) -> None:
         for item in self._family_items:

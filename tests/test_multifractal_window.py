@@ -527,8 +527,8 @@ def test_the_fitter_is_a_producer_with_a_send_row_and_no_comparison_panel(qtbot)
     assert window.send_primary() and len(host.spectra_board) == 2
     assert drawn() == before
     assert not any(isinstance(w, QtWidgets.QTableWidget) for w in window.findChildren(QtWidgets.QWidget))
-    assert window.send_button.text() == "Send to D(h) comparison"
-    assert window.send_hist_button.text() == window.send_box_button.text() == "Send"
+    assert window.send_button.text() == "Pin on Spectra"
+    assert window.send_hist_button.text() == window.send_box_button.text() == "Pin"
     assert window.send_landed_button.text() == "Send landed results…"
     assert window.with_tangent_check.text() == "with tangent"
     assert [window.tangent_combo.itemText(i) for i in range(3)] == ["off", "at the kink", "at the dragged q"]

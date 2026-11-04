@@ -127,7 +127,8 @@ def test_each_click_opens_the_tool_on_the_active_result_and_a_sent_fit_reaches_t
     qtbot.addWidget(cw)
     cw.show()
     assert cw._fit_items == {} and cw._board_legend == [] and not cw.show_button.isVisibleTo(cw)
-    assert len(win.spectra_board) == 0                                       # published is not sent
+    assert win.spectra_board.board.entries("pinned") == []                   # published is not pinned
+    assert all(not e.visible for e in win.spectra_board.entries())           # live rows listed, not drawn
     lc.send_button.click()                                                   # the tool's Send: drawn
     window = " · log2 a 2–5"
     assert [(n, full) for _c, n, full in cw._board_legend] == [("LC · WL (dwt) · a 2–5", lc_name + window)]
@@ -267,14 +268,14 @@ def test_a_sent_adaptive_large_deviation_fit_reaches_an_open_construction_window
     qtbot.addWidget(win._ld_window)
     fit = win._ld_window.current_fit()
     assert fit.get("q") is not None and "tau" not in fit
-    assert cw._fit_items == {} and cw._board_legend == [] and len(win.spectra_board) == 0   # published, not sent
+    assert cw._fit_items == {} and cw._board_legend == [] and win.spectra_board.board.entries("pinned") == []
     win._ld_window.send_button.click()                                       # the window's Send
     [(curve, name, full)] = cw._board_legend
     lo, hi = (round(float(v), 2) for v in fit["window"])
     assert full == f"{fit['name']} · log2 a {lo:g}–{hi:g}" and name.startswith("LD · WTMMM (chains w/sup) · a ")
     np.testing.assert_allclose(curve.getData()[1], fit["D"])
     assert not [i for p, i in cw._board_items if p is cw.method_plots["tau"]]
-    [entry] = win.spectra_board.entries()
+    [entry] = win.spectra_board.board.entries("pinned")                   # beside the tools' live rows
     assert entry.tau is None and entry.q is None                             # no τ(q) row to carry
 
 
