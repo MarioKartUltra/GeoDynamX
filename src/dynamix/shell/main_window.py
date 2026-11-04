@@ -3844,18 +3844,18 @@ both ``Canvas`` signals report the
         has_tables = bool(result) and result.get("hd_std") is not None \
             and result.get("hd_cmax") is not None
         has_hmap = bool(result) and result.get("h_map") is not None
-        self._dh_button.setEnabled(has_tables or has_hmap)
+        self._dh_button.setEnabled(has_tables)
         self._microcanonical_button.setEnabled(has_hmap)
         self._microcanonical_button.setToolTip(
             "The histogram construction (eq. 21) and the box-counting across r (eq. 20) over the active "
             "result's h-map, pinned on Spectra on request" if has_hmap else
             "Needs an h-map (holder_measure / holder_multiaffine, the leaders) on the active result")
         self._dh_button.setToolTip(
-            "Construct D(h): canonical parametric points, optional Legendre hull of τ(q), "
-            "microcanonical histogram, and dominant/non-dominant chain groups"
-            if has_tables or has_hmap else
-            "Needs partition tables (a full wtmm2d compute) or an h-map "
-            "(holder_measure / holder_multiaffine) on the active result")
+            "Construct D(h): canonical parametric points, the Legendre hull of τ(q), the kink geometry "
+            "and dominant/non-dominant chain groups"
+            if has_tables else
+            "Needs partition tables (a full wtmm2d compute) on the active result; an h-map alone opens "
+            "Microcanonical spectra…")
 
     def _refresh_samples_buttons(self) -> None:
         """Enable "Structure functions…" and "Log-cumulants…" on a result that publishes sample
@@ -4036,6 +4036,27 @@ both ``Canvas`` signals report the
         if spectrum is not None and np.isfinite(spectrum.D).any():
             self.spectra_board.publish(spectrum)
         self._remember_tool_state(window, spectrum)
+        if window is getattr(self, "_spectrum_construction_window", None):
+            self._push_pin_d0()
+
+    def _construction_d0(self) -> "float | None":
+        """The canonical fit's D₀ = −τ(0) from the open construction window, or None."""
+        window = getattr(self, "_spectrum_construction_window", None)
+        fit = window.current_fit() if window is not None else None
+        if not fit:
+            return None
+        q = np.asarray(fit["q_list"], dtype=np.float64)
+        at0 = np.flatnonzero(q == 0.0)
+        if at0.size == 0:
+            return None
+        tau0 = float(np.asarray(fit["tau"], dtype=np.float64)[at0[0]])
+        return -tau0 if np.isfinite(tau0) else None
+
+    def _push_pin_d0(self) -> None:
+        """The Microcanonical spectra window's pin follows the construction's D₀."""
+        window = getattr(self, "_microcanonical_window", None)
+        if window is not None:
+            window.set_pin_d0(self._construction_d0())
 
     def _remember_tool_state(self, window, spectrum=None) -> None:
         """The tool's state for its layer (spec 48 §3.5): its controls and last result when it
@@ -4111,6 +4132,7 @@ both ``Canvas`` signals report the
         self._microcanonical_window = window
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
         self._watch_producer(window)
+        self._push_pin_d0()
         window.show()
         window.raise_()
         window.activateWindow()
@@ -4122,8 +4144,7 @@ both ``Canvas`` signals report the
         if not result:
             return
         hd_std, hd_cmax, all_tables, filter_note = self._spectrum_tables(result)
-        h_map = histogram_h_map(result)
-        if (hd_std is None or hd_cmax is None) and h_map is None:
+        if hd_std is None or hd_cmax is None:
             return          # button disabled in this state -- defensive no-op
         params = result.get("params") or {}
         eta_seed, note = _eta_note_of(result)
@@ -4137,21 +4158,13 @@ both ``Canvas`` signals report the
         shape = result.get("_shape")
         log2_L = (float(np.log2(min(int(shape[0]), int(shape[1]))))
                   if shape is not None and len(shape) >= 2 else None)
-        gh_field = None
-        if h_map is not None:
-            field = self._fields.get(self.layer.layer_id, self.field) if self.layer else self.field
-            values = getattr(field, "values", None)
-            if values is not None and np.ndim(values) == 2:
-                gh_field = np.asarray(values)
         window = SpectrumWindow(
             hd_std, hd_cmax, chains=chains, scales=scales if scales is not None
-            else result.get("scales"), h_map=h_map,
-            h_map_estimator=str(params.get("estimator", "")),
+            else result.get("scales"),
             h_map_method=(result.get("record") or {}).get("method", ""),
             eta_seed=eta_seed, forward_note=note,
             min_chain_len=int(params.get("min_chain_len", 2)),
             log2_L=log2_L, parent=self, all_tables=all_tables, filter_note=filter_note,
-            dh_curves=result.get("dh_curves"), gh_field=gh_field,
             source=self._tables_source(result, "canonical (Arneodo direct)"),
             kind=result.get("hd_kind", "partition"),
             sources=self._spectrum_sources(result))

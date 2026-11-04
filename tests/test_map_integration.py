@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from test_roi_shell_flow import _fork, _roi_child, _save, registered_builtins  # noqa: F401
 
 
@@ -56,8 +55,9 @@ def test_the_layers_section_shows_only_on_stack_views(geo_window):
 
 
 def test_a_layer_waiting_for_run_reads_not_run(geo_window, qtbot, monkeypatch):
-    import dynamix.shell.main_window as mw
     from test_roi_shell_flow import _drop
+
+    import dynamix.shell.main_window as mw
 
     win = geo_window
     monkeypatch.setattr(mw, "_AUTO_RUN_MAX_PX", 10)
@@ -319,6 +319,7 @@ def test_the_opacity_slider_fades_the_map_row_as_it_moves(geo_window, qtbot):
 
 
 from test_bus_shell import _Route, three_datasets  # noqa: F401,E402
+
 from tests.test_shell_window import stub_devices, window  # noqa: F401,E402
 
 
@@ -681,7 +682,6 @@ def test_a_bar_style_change_applies_everywhere_and_is_remembered(geo_window, qtb
 
 
 def test_a_microcanonical_result_opens_the_fitter_on_its_moment_tables(geo_window, qtbot):
-    from test_roi_shell_flow import _drop
 
     from dynamix.model.device import defaults_for, get_device
 
@@ -701,10 +701,12 @@ def test_a_microcanonical_result_opens_the_fitter_on_its_moment_tables(geo_windo
     assert fitter.current_cumulants() is not None                 # explicit opt-in
     win._on_dh_button_clicked()
     construction = win._spectrum_construction_window
-    assert construction.per_scale_check is not None and construction.gh_check is not None
     assert construction._plot.legend.items[0][1].text.startswith("moments")
-    construction.gh_check.setChecked(True)
-    assert construction._gh_curve.getData()[0].size > 0
+    win._on_microcanonical_button_clicked()                        # the constructions over the h-map (spec 48)
+    micro = win._microcanonical_window
+    assert micro.per_scale_check is not None and micro.gh_check.isEnabled()
+    micro.gh_check.setChecked(True)
+    assert micro._gh_curve.getData()[0].size > 0
 
 
 def test_the_partition_axis_follows_the_bars_units_including_degrees(geo_window, qtbot, monkeypatch):
@@ -804,8 +806,9 @@ def test_r_frames_the_view_in_front(geo_window, qtbot):
 
 
 def test_ridge_wavelet_bar_previews_current_q_without_running(geo_window, qtbot, monkeypatch):
-    import dynamix.shell.main_window as mw
     from test_roi_shell_flow import _drop
+
+    import dynamix.shell.main_window as mw
 
     win = geo_window
     monkeypatch.setattr(mw, '_AUTO_RUN_MAX_PX', 10)

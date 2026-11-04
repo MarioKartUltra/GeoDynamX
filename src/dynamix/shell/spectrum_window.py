@@ -53,11 +53,10 @@ from PySide6 import QtCore, QtWidgets
 
 from dynamix.core import chain_groups, spectra
 from dynamix.model.spectra_board import plain
-from dynamix.shell.gc_guard import weak_method
-from dynamix.shell.multifractal_window import (LEADERS_METHODS, Q_COLD, Q_WARM, TABLE_CHOICES,
+from dynamix.shell.multifractal_window import (Q_COLD, Q_WARM, TABLE_CHOICES,
                                                 WheelAxisViewBox, add_zero_lines)
 from dynamix.shell.spectra_board import (ReplaceButton, ancestor_with, dh_view_range,
-                                         from_fit, kind_of_method, send, send_button, send_landed)
+                                         from_fit, kind_of_method, send, send_landed)
 from dynamix.shell.theme import current
 from dynamix.shell.window_fit import WrappingLayout, TOOL_WINDOW, show_while_inactive
 
@@ -89,8 +88,8 @@ def _row(*widgets) -> QtWidgets.QWidget:
 
 
 class SpectrumWindow(QtWidgets.QDialog):
-    """D(h) construction: canonical points, optional Legendre hull, microcanonical histogram,
-    the dominant/non-dominant chain-group overlay, and the D(h) comparison."""
+    """D(h) construction: canonical points, optional Legendre hull, the kink geometry and the
+    dominant/non-dominant chain-group overlay; its canonical points are its live row on Spectra."""
 
     #: The latest dominant/non-dominant membership (bool per chain), emitted on every change.
     groupingChanged = QtCore.Signal(object)
@@ -98,11 +97,11 @@ class SpectrumWindow(QtWidgets.QDialog):
     fitChanged = QtCore.Signal(object)
 
     def __init__(self, hd_std: "dict | None" = None, hd_cmax: "dict | None" = None, *,
-                 chains: "list | None" = None, scales=None, h_map=None,
-                 h_map_estimator: str = "", h_map_method: str = "", eta_seed: float = 0.0,
+                 chains: "list | None" = None, scales=None,
+                 h_map_method: str = "", eta_seed: float = 0.0,
                  forward_note: str = "", min_chain_len: int = 2,
                  log2_L: "float | None" = None, parent=None, all_tables=None,
-                 filter_note: str = "", dh_curves=None, gh_field=None,
+                 filter_note: str = "",
                  source: str = "canonical (Arneodo direct)", kind: str = "partition",
                  tables: "dict | None" = None, sources=None):
         super().__init__(parent, TOOL_WINDOW)
@@ -131,9 +130,9 @@ class SpectrumWindow(QtWidgets.QDialog):
             self.setWindowTitle(self.windowTitle() + f" — {self._filter_note}")
         self.all_chains_check = None
 
-        if (hd_std is None or hd_cmax is None) and h_map is None:
-            raise ValueError("SpectrumWindow needs the partition tables (hd_std AND hd_cmax) "
-                             "or an h_map -- got neither")
+        if hd_std is None or hd_cmax is None:
+            raise ValueError("SpectrumWindow needs the partition tables (hd_std AND hd_cmax); the "
+                             "histogram and box-counting constructions live in the Microcanonical spectra window")
         self._hd_by_choice = (dict(tables) if tables else
                               {"sup (cmax)": hd_cmax, "no-sup (std)": hd_std}      # TABLE_CHOICES order
                               if hd_std is not None and hd_cmax is not None else None)
@@ -146,34 +145,6 @@ class SpectrumWindow(QtWidgets.QDialog):
         self._min_chain_len = int(min_chain_len)
         self._fit: dict | None = None
         self._grouping: "np.ndarray | None" = None
-
-        # The histogram construction: eq. 21 with the eq. 39 bars, over the bins and the
-        # resolution the controls choose (recomputed from the h-map, cheap); the per-scale
-        # curves (Turiel 2008 test ii) come precomputed with the result; the gradient
-        # histogram (GH) is computed from the field on request.
-        self._h_map = np.asarray(h_map) if h_map is not None else None   # its own dtype: the same bins
-        self._dh_curves = list(dh_curves) if dh_curves else []
-        self._gh_field = np.asarray(gh_field, dtype=np.float64) if gh_field is not None else None
-        self._bins = 80
-        self._r0_choice = "1/√N"
-        self._hist: "tuple | None" = None
-        self._hist_dD = None
-        self._hist_label = ""
-        if h_map is not None:
-            self._compute_hist()
-            if self._hist is not None:
-                self._hist_label = "microcanonical histogram (eq. 21)"
-                if str(h_map_method or "") in LEADERS_METHODS:
-                    # Cardo & Corvalán 2009: Turiel's density formula on the leaders' extrapolated
-                    # exponents, at one resolution; the across-scale D_LD lives in the Large
-                    # deviations window and the box counting.
-                    r0 = self._r0_rel() or 1.0 / np.sqrt(np.asarray(h_map).size)
-                    self._hist_label = (f"GMWLP histogram (Cardo & Corvalán; the leaders' local exponents, "
-                                        f"eq. 21 at r₀ = {r0:.2g})")
-                if h_map_estimator == "punctual":
-                    # Pont/Turiel/Perez-Vicente 2006: the single-scale estimator linearizes
-                    # the right tail; only multiscale methods resolve it.
-                    self._hist_label += " — right limb unreliable (punctual estimator)"
 
         self._build_ui(eta_seed, forward_note)
         self._recompute()
@@ -193,10 +164,6 @@ class SpectrumWindow(QtWidgets.QDialog):
         """The table the construction reads: ``std`` or ``cmax``, or a named table's name."""
         text = self._table_combo.currentText()
         return {"no-sup (std)": "std", "sup (cmax)": "cmax"}.get(text, text)
-
-    def _pinned_table(self) -> "str | None":
-        """The table the histogram is pinned to, None while it is not."""
-        return self._table_key() if self.pin_check.isChecked() else None
 
     def _fit_settings(self) -> dict:
         return {"eta": float(self._eta_spin.value()), "frame": self._frame_combo.currentText(),
@@ -230,37 +197,6 @@ class SpectrumWindow(QtWidgets.QDialog):
         if self._fit is None:
             return send(self, None, "no canonical points to pin")
         return send(self, self.spectrum(with_tangent), "no finite D(h) to pin", replace=replace)
-
-    def send_histogram(self, replace: bool = False) -> bool:
-        """The histogram construction as D(h) draws it (pinned to the fit's D₀ when the pin is
-        on), with its eq. 39 bars, under its legend name."""
-        if self._hist is None:
-            return send(self, None, "no histogram construction to send")
-        h, D = (np.asarray(a, dtype=np.float64) for a in self._hist_curve.getData())
-        pinned = self.pin_check.isChecked()
-        settings = {"pin_to_D0": pinned, "bins": self._bins, "r0": self._r0_choice,
-                    **(self._fit_settings() if pinned else {})}
-        entry = from_fit(self, {"name": self._hist_curve_name(), "h": h, "D": D, "D_err": self._hist_dD}, "histogram",
-                         scale_window=self._scale_window() if pinned else None,
-                         fit_mode=self.fit_mode() if pinned else None,
-                         table=self._pinned_table(), settings=settings)
-        return send(self, entry, "the histogram construction has no finite D(h)", replace=replace)
-
-    def _boxcount(self) -> tuple:
-        """Eq. 20 across r over the h-map, on coarser bins than the histogram's: a thin bin is
-        a sparse set below its spacing."""
-        from dynamix.core.microcanonical import box_counting_spectrum
-
-        return box_counting_spectrum(self._h_map, n_bins=max(8, self._bins // 4))
-
-    def send_boxcount(self, replace: bool = False) -> bool:
-        """The box-counting construction across r (eq. 20) with its slopes' standard errors."""
-        if self._h_map is None:
-            return send(self, None, "no box-counting construction to send")
-        h, D, dD = self._boxcount()
-        entry = from_fit(self, {"name": "box-counting across r (eq. 20)", "h": h, "D": D, "D_err": dD},
-                         "boxcount", settings={"bins": max(8, self._bins // 4)})
-        return send(self, entry, "the box-counting construction has no finite D(h)", replace=replace)
 
     def _export_figure(self) -> None:
         main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
@@ -447,62 +383,6 @@ class SpectrumWindow(QtWidgets.QDialog):
         self.export_button.setToolTip("These plots as a PNG, with a record naming the construction")
         self.export_button.clicked.connect(lambda _c=False: self._export_figure())
         controls.addWidget(self.export_button)
-        self.hist_check = None
-
-        # The histogram construction's own controls, with an h-map to build it from.
-        self.bins_spin = self.r0_combo = self.per_scale_check = self.gh_check = None
-        self.boxcount_check = self.pin_check = self.send_hist_button = self.send_box_button = None
-        self.replace_hist_button = self.replace_box_button = None
-        if self._h_map is not None:
-            self.hist_check = QtWidgets.QCheckBox("histogram")
-            self.hist_check.setChecked(True)
-            self.hist_check.setToolTip("The histogram construction on D(h): its points, bars, peak label and "
-                                       "per-scale curves")
-            self.hist_check.toggled.connect(self._on_hist_toggled)
-            controls.addWidget(self.hist_check)
-            controls.addWidget(QtWidgets.QLabel("bins"))
-            self.bins_spin = QtWidgets.QSpinBox()
-            self.bins_spin.setRange(10, 400)
-            self.bins_spin.setValue(self._bins)
-            self.bins_spin.valueChanged.connect(lambda _v: self._on_hist_controls_changed())
-            controls.addWidget(self.bins_spin)
-            controls.addWidget(QtWidgets.QLabel("r₀"))
-            self.r0_combo = QtWidgets.QComboBox()
-            self.r0_combo.addItem("1/√N")
-            if self._scales is not None and self._scales.size:
-                self.r0_combo.addItem("r_min/L")
-            self.r0_combo.currentTextChanged.connect(lambda _t: self._on_hist_controls_changed())
-            controls.addWidget(self.r0_combo)
-            self.per_scale_check = QtWidgets.QCheckBox("per-scale histograms")
-            self.per_scale_check.setEnabled(bool(self._dh_curves))
-            self.per_scale_check.toggled.connect(self._on_per_scale_toggled)
-            controls.addWidget(self.per_scale_check)
-            self.gh_check = QtWidgets.QCheckBox("gradient histogram (GH)")
-            self.gh_check.setEnabled(self._gh_field is not None)
-            self.gh_check.toggled.connect(self._on_gh_toggled)
-            controls.addWidget(self.gh_check)
-            # Eq. 20 across resolutions, no pinning: the level sets' box-counting dimensions.
-            self.boxcount_check = QtWidgets.QCheckBox("box-counting across r (eq. 20)")
-            self.boxcount_check.toggled.connect(self._on_boxcount_toggled)
-            self.send_box_button = send_button("box-counting construction", self.send_boxcount)
-            self.replace_box_button = ReplaceButton(self, "boxcount", self.send_boxcount, "box-counting construction",
-                                                    self.send_box_button)
-            # One row, so the wrapping never parts the Send and Replace from what they send.
-            controls.addWidget(_row(self.boxcount_check, self.send_box_button, self.replace_box_button))
-            # Eq. 21 with the fit's own D₀ = -tau(0) in place of d, to compare shapes.
-            self.pin_check = QtWidgets.QCheckBox("pin peak to D₀ of the fit")
-            self.pin_check.setEnabled(has_hd)
-            self.pin_check.toggled.connect(lambda _c: self._update_hist_items())
-            controls.addWidget(self.pin_check)
-            self.send_hist_button = send_button("histogram construction", self.send_histogram)
-            self.send_hist_button.setEnabled(self._hist is not None)
-            self.replace_hist_button = ReplaceButton(self, "histogram", self.send_histogram,
-                                                     "histogram construction", self.send_hist_button,
-                                                     table=SpectrumWindow._pinned_table)
-            self.replace_hist_button.watch(self._table_combo.currentTextChanged, self.pin_check.toggled)
-            # Named, so the histogram's Send never reads as part of the pin's label.
-            controls.addWidget(_row(QtWidgets.QLabel("histogram"), self.send_hist_button, self.replace_hist_button))
-
         for w in (self._table_combo, self._lo_spin, self._hi_spin, self._eta_spin,
                   self._hull_check):
             w.setEnabled(has_hd)
@@ -654,21 +534,6 @@ class SpectrumWindow(QtWidgets.QDialog):
             pen=pg.mkPen(Q_WARM, style=QtCore.Qt.DotLine, width=1.6), symbol="o", symbolSize=3,
             symbolPen=None, symbolBrush=Q_WARM, connect="finite")
         self._plot.addItem(self._local_curve)
-        self._hist_err = pg.ErrorBarItem(pen=pg.mkPen(Q_COLD), beam=0.0)
-        self._plot.addItem(self._hist_err)
-        # The histogram's bins as points, the way the paper draws them.
-        self._hist_curve = pg.PlotDataItem(pen=None, symbol="o", symbolSize=4, symbolPen=None,
-                                           symbolBrush=Q_COLD)
-        self._plot.addItem(self._hist_curve)
-        self._scale_curves: list = []
-        self._gh_curve = pg.PlotDataItem(pen=None, symbol="d", symbolSize=5, symbolPen=None,
-                                         symbolBrush=current().amber)
-        self._plot.addItem(self._gh_curve)
-        self._box_err = pg.ErrorBarItem(pen=pg.mkPen(Q_WARM), beam=0.0)
-        self._plot.addItem(self._box_err)
-        self._box_curve = pg.PlotDataItem(pen=None, symbol="s", symbolSize=4, symbolPen=None,
-                                          symbolBrush=Q_WARM)
-        self._plot.addItem(self._box_curve)
         self._dom_curve = pg.PlotDataItem(pen=pg.mkPen(Q_WARM, width=1.2), connect="finite")
         self._non_curve = pg.PlotDataItem(pen=pg.mkPen(Q_COLD, width=1.2), connect="finite")
         self._plot.addItem(self._dom_curve)
@@ -679,12 +544,8 @@ class SpectrumWindow(QtWidgets.QDialog):
             (self._canon_curve, lambda n=self._source: n),           # no self: no cycle
             (self._hull_curve, lambda: "D**(h): concave envelope of fitted τ(q)"),
             (self._local_curve, lambda: "Legendre of fitted τ(q), local cubic (xsmurf legendre2)"),
-            (self._hist_curve, weak_method(self._hist_curve_name)),
-            (self._gh_curve, lambda: "gradient histogram (GH)"),
-            (self._box_curve, lambda: "box-counting across r (eq. 20)"),
             (self._dom_curve, lambda: "dominant chains"),
             (self._non_curve, lambda: "non-dominant chains")]
-        self._update_hist_items()
         self._peak_text = pg.TextItem(color=current().ink, anchor=(0.5, 1.2))
         self._plot.addItem(self._peak_text)
 
@@ -692,55 +553,6 @@ class SpectrumWindow(QtWidgets.QDialog):
 
         fit_to_screen(self, 950, 700)
         remember_geometry(self, "spectrum")
-
-    # -- the histogram construction ---------------------------------------------------------
-    def _r0_rel(self) -> "float | None":
-        """The resolution eq. 21 divides by: the paper's 1/sqrt(N), or the finest scale over
-        the field's extent."""
-        from dynamix.core.microcanonical import relative_scale
-
-        if self._r0_choice == "r_min/L" and self._scales is not None and self._scales.size:
-            r = relative_scale(float(self._scales[0]), self._h_map.shape)
-            return r if 0.0 < r < 1.0 else None
-        return None
-
-    def _compute_hist(self) -> None:
-        from dynamix.core.microcanonical import dh_histogram_errors
-
-        h, D, dD, _counts = dh_histogram_errors(self._h_map, r0_rel=self._r0_rel(),
-                                                n_bins=self._bins)
-        self._hist = (h, D) if h.size else None
-        self._hist_dD = dD if h.size else None
-
-    def _pin_shift(self) -> float:
-        """Eq. 21 pinned to the fit's D₀ = -tau(0) instead of d: a constant shift of the
-        histogram curve; 0 when the pin is off or the fit has no q = 0."""
-        if self.pin_check is None or not self.pin_check.isChecked() or self._fit is None:
-            return 0.0
-        q = np.asarray(self._fit["q_list"], dtype=np.float64)
-        at0 = np.flatnonzero(q == 0.0)
-        if at0.size == 0:
-            return 0.0
-        tau0 = float(np.asarray(self._fit["tau"])[at0[0]])
-        return (-tau0 - 2.0) if np.isfinite(tau0) else 0.0
-
-    def _update_hist_items(self) -> None:
-        if not hasattr(self, "_hist_curve"):
-            return
-        if self._hist is None:
-            self._hist_curve.setData([], [])
-            self._hist_err.setData(x=np.zeros(0), y=np.zeros(0), height=np.zeros(0))
-            return
-        h, D = self._hist
-        shift = self._pin_shift()
-        self._hist_curve.setData(h, D + shift)
-        height = np.where(np.isfinite(self._hist_dD), 2.0 * self._hist_dD, 0.0)
-        self._hist_err.setData(x=h, y=np.where(np.isfinite(D), D + shift, 0.0), height=height)
-        self._sync_legend()
-
-    def _hist_curve_name(self) -> str:
-        shift = self._pin_shift()
-        return self._hist_label + (f" — pinned to D₀ = {2.0 + shift:.2f}" if shift else "")
 
     @staticmethod
     def _drawn(item) -> bool:
@@ -756,9 +568,7 @@ class SpectrumWindow(QtWidgets.QDialog):
         construction's own histogram keeps its eq. 39 bars)."""
         if not hasattr(self, "_legend"):
             return
-        entries = list(self._legend_entries) + [
-            (curve, lambda r=r_rel: f"histogram at r = {r:.3g} L")
-            for curve, (r_rel, _h, _D) in zip(self._scale_curves, self._dh_curves)]
+        entries = list(self._legend_entries)
         wanted = [(item, name_of()) for item, name_of in entries if self._drawn(item)]
         if wanted != self._in_legend.get("order"):
             self._legend.clear()
@@ -766,70 +576,6 @@ class SpectrumWindow(QtWidgets.QDialog):
                 self._legend.addItem(item, name)
             self._in_legend = {"order": wanted}
 
-    def _on_boxcount_toggled(self, checked: bool) -> None:
-        if not checked:
-            self._box_curve.setData([], [])
-            self._box_err.setData(x=np.zeros(0), y=np.zeros(0), height=np.zeros(0))
-            self._sync_legend()
-            return
-        h, D, dD = self._boxcount()
-        self._box_curve.setData(h, D)
-        self._box_err.setData(x=h, y=np.where(np.isfinite(D), D, 0.0),
-                              height=np.where(np.isfinite(dD), 2.0 * dD, 0.0))
-        self._sync_legend()
-
-    def _on_hist_controls_changed(self) -> None:
-        self._bins = int(self.bins_spin.value())
-        self._r0_choice = self.r0_combo.currentText()
-        self._compute_hist()
-        self._update_hist_items()
-        self.send_hist_button.setEnabled(self._hist is not None)
-        if self.gh_check is not None and self.gh_check.isChecked():
-            self._on_gh_toggled(True)
-        if self.boxcount_check is not None and self.boxcount_check.isChecked():
-            self._on_boxcount_toggled(True)
-
-    def _on_per_scale_toggled(self, checked: bool) -> None:
-        """The construction at every resolution of the stack (Turiel 2008 test ii): on a
-        multifractal the curves coincide."""
-        if checked and not self._scale_curves:
-            n = max(len(self._dh_curves), 1)
-            for i, (r_rel, h, D) in enumerate(self._dh_curves):
-                colour = pg.mkColor(Q_COLD)
-                colour.setAlpha(70 + int(150 * i / n))
-                curve = pg.PlotDataItem(h, D, pen=pg.mkPen(colour, width=1.0), connect="finite")
-                self._plot.addItem(curve)
-                self._scale_curves.append(curve)
-        for curve in self._scale_curves:
-            curve.setVisible(bool(checked) and self._hist_shown())
-        self._sync_legend()
-
-    def _hist_shown(self) -> bool:
-        return self.hist_check is None or self.hist_check.isChecked()
-
-    def _on_hist_toggled(self, checked: bool) -> None:
-        """The histogram construction on D(h): its points, bars, peak label and per-scale curves."""
-        for item in (self._hist_curve, self._hist_err, self._peak_text):
-            item.setVisible(bool(checked))
-        per_scale = self.per_scale_check is not None and self.per_scale_check.isChecked()
-        for curve in self._scale_curves:
-            curve.setVisible(bool(checked) and per_scale)
-        self._sync_legend()
-
-    def _on_gh_toggled(self, checked: bool) -> None:
-        """Turiel 2006's gradient histogram, the crude fast construction from the field."""
-        if not checked or self._gh_field is None:
-            self._gh_curve.setData([], [])
-            self._sync_legend()
-            return
-        from dynamix.core.microcanonical import gradient_histogram_spectrum
-
-        h, D, _dD = gradient_histogram_spectrum(self._gh_field, r0_rel=self._r0_rel(),
-                                                n_bins=self._bins)
-        self._gh_curve.setData(h, D)
-        self._sync_legend()
-
-    # -- recompute --------------------------------------------------------------------------
     def _recompute(self) -> None:
         hd = self._current_hd()
         if hd is not None:
@@ -882,7 +628,6 @@ class SpectrumWindow(QtWidgets.QDialog):
         self._update_tangent()
         self._update_kink_geometry()
         self._update_grouping()
-        self._update_hist_items()
         self._update_kinks()
         self._sync_legend()
         self.fitChanged.emit(self._fit)

@@ -101,7 +101,10 @@ def test_every_sample_set_chooser_says_what_each_set_holds(win, qtbot):
 
 
 def test_each_click_opens_the_tool_on_the_active_result_and_a_sent_fit_reaches_the_construction_window(win, qtbot):
-    win._active_result = _leaders_result()
+    from test_multifractal_window import _pair
+
+    std, cmax = _pair()
+    win._active_result = {**_leaders_result(), "hd_std": std, "hd_cmax": cmax}
     win._refresh_samples_buttons()
     win._refresh_dh_button()
     win._on_structure_button_clicked()
@@ -150,16 +153,17 @@ def test_each_click_opens_the_tool_on_the_active_result_and_a_sent_fit_reaches_t
     assert win._structure_window is not sf
 
 
-def test_a_leaders_result_opens_the_construction_window_with_the_gmwlp_label(win, qtbot):
+def test_a_leaders_result_opens_the_microcanonical_window_with_the_gmwlp_label(win, qtbot):
     result = _leaders_result()
     result["record"]["method"] = "wavelet_leaders"
     win._active_result = result
     win._refresh_samples_buttons()
     win._refresh_dh_button()
-    win._on_dh_button_clicked()
-    cw = win._spectrum_construction_window
-    qtbot.addWidget(cw)
-    assert cw._hist_label.startswith("GMWLP histogram")
+    assert not win._dh_button.isEnabled() and win._microcanonical_button.isEnabled()   # an h-map, no tables
+    win._on_microcanonical_button_clicked()
+    mw = win._microcanonical_window
+    qtbot.addWidget(mw)
+    assert mw._hist_label.startswith("GMWLP histogram")
 
 
 def test_a_landing_marks_the_layer_s_live_rows_stale_and_closes_its_stale_tools(win, qtbot):
@@ -280,9 +284,9 @@ def test_a_sent_adaptive_large_deviation_fit_reaches_an_open_construction_window
 
 
 def test_the_histogram_windows_count_only_the_full_chain_cells_of_a_leaders_h_map(win, qtbot):
-    """The Partition functions and construction windows build the GMWLP histogram and the box
-    counting over the cells whose chain spans every fitted level; the edge cells fitted over the
-    finer levels alone are left out of both."""
+    """The Partition functions and Microcanonical spectra windows build the GMWLP histogram and
+    the box counting over the cells whose chain spans every fitted level; the edge cells fitted
+    over the finer levels alone are left out of both."""
     result = _leaders_result()
     result["record"]["method"] = "wavelet_leaders"
     levels = np.full((64, 64), 3.0, dtype=np.float32)
@@ -293,10 +297,10 @@ def test_the_histogram_windows_count_only_the_full_chain_cells_of_a_leaders_h_ma
     win._active_result = result
     win._refresh_samples_buttons()
     win._refresh_dh_button()
-    win._on_dh_button_clicked()
-    cw = win._spectrum_construction_window
-    qtbot.addWidget(cw)
-    assert np.isfinite(cw._h_map).sum() == 32 * 32
+    win._on_microcanonical_button_clicked()
+    mw = win._microcanonical_window
+    qtbot.addWidget(mw)
+    assert np.isfinite(mw._h_map).sum() == 32 * 32
     win._refresh_spectrum_button()
     win._on_spectrum_button_clicked()
     mw = win._multifractal_window

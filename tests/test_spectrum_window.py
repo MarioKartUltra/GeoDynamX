@@ -34,34 +34,17 @@ def _chains(scales):
 
 # ------------------------------------------------------------------------------ construction
 
-def test_builds_with_tables_only_h_map_only_and_refuses_neither(qtbot):
-    window = SpectrumWindow(*_pair())
-    qtbot.addWidget(window)
-    assert window.windowTitle() == "Singularity spectrum — construction"
-    assert window.current_fit() is not None
-
-    hist_only = SpectrumWindow(h_map=_h_map())
-    qtbot.addWidget(hist_only)
-    assert hist_only.current_fit() is None
-    assert not hist_only._table_combo.isEnabled()          # no tables -> canonical controls off
-
-    with pytest.raises(ValueError):
-        SpectrumWindow()
-
-
-# ------------------------------------------------------------------------------ engine truth
-
-def test_canonical_points_are_exactly_the_core_fit(qtbot):
+def test_builds_with_tables_and_refuses_without(qtbot):
+    """The construction needs the partition tables; the histogram and box-counting constructions
+    live in the Microcanonical spectra window (spec 48)."""
     hd_std, hd_cmax = _pair()
     window = SpectrumWindow(hd_std, hd_cmax)
     qtbot.addWidget(window)
-    window._table_combo.setCurrentText("sup (cmax)")       # this test reads the sup table
-    lo, hi = window._lo_spin.value(), window._hi_spin.value()
-    expect = spectra.fit_spectra(hd_cmax, lo, hi)          # the sup table, picked above
-    x, y = window._canon_curve.getData()
-    finite = np.isfinite(expect["h"]) & np.isfinite(expect["D"])
-    np.testing.assert_allclose(x, np.asarray(expect["h"])[finite], rtol=1e-12)
-    np.testing.assert_allclose(y, np.asarray(expect["D"])[finite], rtol=1e-12)
+    assert window.current_fit() is not None and window.send_button.isEnabled()
+    with pytest.raises(ValueError, match="Microcanonical spectra"):
+        SpectrumWindow(None, None)
+    with pytest.raises(ValueError):
+        SpectrumWindow(hd_std, None)
 
 
 def test_hull_overlay_is_the_core_legendre_transform_and_is_optional(qtbot):
@@ -77,20 +60,6 @@ def test_hull_overlay_is_the_core_legendre_transform_and_is_optional(qtbot):
     np.testing.assert_allclose(y, hull["D"], rtol=1e-12)
 
 
-def test_microcanonical_histogram_rides_with_the_pont_caveat(qtbot):
-    from dynamix.core.microcanonical import dh_histogram
-
-    h_map = _h_map()
-    window = SpectrumWindow(h_map=h_map, h_map_estimator="punctual")
-    qtbot.addWidget(window)
-    h_ref, D_ref = dh_histogram(h_map)
-    np.testing.assert_allclose(window._hist[0], h_ref)
-    np.testing.assert_allclose(window._hist[1], D_ref, equal_nan=True)
-    assert "right limb unreliable (punctual estimator)" in window._hist_label
-
-    plain = SpectrumWindow(h_map=h_map, h_map_estimator="regression")
-    qtbot.addWidget(plain)
-    assert "unreliable" not in plain._hist_label
 
 
 def test_scale_window_coupling_channel_refits(qtbot):
@@ -190,64 +159,8 @@ def test_filtered_tables_carry_their_note_and_a_switch_to_all_chains(qtbot):
     assert "filtered" not in plain.windowTitle() and plain.all_chains_check is None
 
 
-def test_the_histogram_construction_has_bars_bins_resolution_per_scale_curves_and_gh(qtbot):
-    from dynamix.core import microcanonical as mc
-
-    rng = np.random.default_rng(0)
-    h_map = rng.normal(0.4, 0.1, (64, 64))
-    field = np.cumsum(np.cumsum(rng.normal(size=(64, 64)), axis=0), axis=1)
-    scales = np.array([1.0, 2.0, 4.0])
-    T = np.stack([np.exp(rng.normal(0.0, 0.3, (64, 64))) * r ** 0.5 for r in scales])
-    curves = mc.per_scale_histograms(T, scales, n_bins=30)
-    window = SpectrumWindow(h_map=h_map, scales=scales, dh_curves=curves, gh_field=field)
-    qtbot.addWidget(window)
-    assert window.bins_spin.value() == 80 and window.r0_combo.currentText() == "1/√N"
-    h, D, dD, _counts = mc.dh_histogram_errors(h_map, n_bins=80)
-    x, y = window._hist_curve.getData()
-    np.testing.assert_allclose(x, h)
-    np.testing.assert_allclose(y, D, equal_nan=True)
-    np.testing.assert_allclose(window._hist_err.opts["height"], np.where(np.isfinite(dD), 2 * dD, 0.0))
-    window.bins_spin.setValue(40)
-    assert window._hist_curve.getData()[0].size == 40
-    window.r0_combo.setCurrentText("r_min/L")
-    _h2, D2, _dD2, _ = mc.dh_histogram_errors(h_map, n_bins=40,
-                                              r0_rel=mc.relative_scale(1.0, (64, 64)))
-    np.testing.assert_allclose(window._hist_curve.getData()[1], D2, equal_nan=True)
-    assert not window.per_scale_check.isChecked() and len(window._scale_curves) == 0
-    window.per_scale_check.setChecked(True)
-    assert len(window._scale_curves) == 3 and all(c.isVisible() for c in window._scale_curves)
-    window.per_scale_check.setChecked(False)
-    assert not any(c.isVisible() for c in window._scale_curves)
-    assert not window.gh_check.isChecked()
-    window.gh_check.setChecked(True)
-    _gh_h, gh_D, _gh_dD = mc.gradient_histogram_spectrum(field, n_bins=40)
-    np.testing.assert_allclose(window._gh_curve.getData()[1], gh_D, equal_nan=True)
 
 
-def test_box_counting_and_pin_to_d0_in_the_construction_window(qtbot):
-    from dynamix.core import microcanonical as mc
-
-    rng = np.random.default_rng(1)
-    h_map = rng.normal(0.4, 0.1, (64, 64))
-    hd_std, hd_cmax = _pair()
-    window = SpectrumWindow(hd_std, hd_cmax, h_map=h_map, log2_L=6.0)
-    qtbot.addWidget(window)
-    assert not window.boxcount_check.isChecked() and window._box_curve.getData()[0] is None
-    window.boxcount_check.setChecked(True)
-    hb, Db, _dDb = mc.box_counting_spectrum(h_map, n_bins=20)       # coarser bins than the histogram
-    x, y = window._box_curve.getData()
-    np.testing.assert_allclose(x, hb)
-    np.testing.assert_allclose(y, Db, equal_nan=True)
-    h, D, _dD, _c = mc.dh_histogram_errors(h_map, n_bins=80)
-    assert not window.pin_check.isChecked()
-    window.pin_check.setChecked(True)
-    fit = window.current_fit()
-    d0 = -float(np.asarray(fit["tau"])[list(fit["q_list"]).index(0.0)])
-    np.testing.assert_allclose(window._hist_curve.getData()[1], D + (d0 - 2.0), equal_nan=True)
-    assert any("D₀" in label.text for _sample, label in window._plot.legend.items)
-    hist_only = SpectrumWindow(h_map=h_map)
-    qtbot.addWidget(hist_only)
-    assert not hist_only.pin_check.isEnabled()
 
 
 def _legend_names(plot):
@@ -256,27 +169,19 @@ def _legend_names(plot):
 
 def test_the_legend_lists_only_what_is_drawn_and_names_the_source(qtbot):
 
-    rng = np.random.default_rng(1)
-    h_map = rng.normal(0.4, 0.1, (64, 64))
-    field = np.cumsum(np.cumsum(rng.normal(size=(64, 64)), axis=0), axis=1)
     hd_std, hd_cmax = _pair()
-    window = SpectrumWindow(hd_std, hd_cmax, h_map=h_map, gh_field=field,
-                            source="moments over the projections (Turiel 2006, M method)")
+    window = SpectrumWindow(hd_std, hd_cmax, source="moments over the projections (Turiel 2006, M method)")
     qtbot.addWidget(window)
     names = _legend_names(window._plot)
     assert names[0] == "moments over the projections (Turiel 2006, M method)"
-    assert "microcanonical histogram (eq. 21)" in names
-    for absent in ("gradient histogram (GH)", "box-counting across r (eq. 20)",
-                   "dominant chains", "non-dominant chains", "D**(h): concave envelope of fitted τ(q)"):
+    for absent in ("microcanonical histogram (eq. 21)", "gradient histogram (GH)",
+                   "box-counting across r (eq. 20)", "dominant chains", "non-dominant chains",
+                   "D**(h): concave envelope of fitted τ(q)"):
         assert absent not in names
-    window.gh_check.setChecked(True)
-    assert "gradient histogram (GH)" in _legend_names(window._plot)
-    window.gh_check.setChecked(False)
-    assert "gradient histogram (GH)" not in _legend_names(window._plot)
     window._hull_check.setChecked(True)
     assert "D**(h): concave envelope of fitted τ(q)" in _legend_names(window._plot)
-    # the histogram as points, the way the paper draws it
-    assert window._hist_curve.opts["symbol"] == "o" and window._hist_curve.opts["pen"] is None
+    window._hull_check.setChecked(False)
+    assert "D**(h): concave envelope of fitted τ(q)" not in _legend_names(window._plot)
 
 
 
@@ -365,9 +270,6 @@ def test_kink_bands_shade_the_jump_in_h_and_clear(qtbot):
         assert band.getRegion() == pytest.approx((k["h_lo"], k["h_hi"]))
     window.kink_check.setChecked(False)
     assert window._kink_bands == []
-    bare = SpectrumWindow(h_map=_h_map())                   # no tables: no kinks
-    qtbot.addWidget(bare)
-    assert bare.kink_check is None
 
 
 def test_the_main_window_seeds_gamma_from_a_leaders_result():
@@ -392,19 +294,6 @@ def test_named_tables_fill_the_construction_windows_choice(qtbot):
 
 
 
-
-
-def test_a_leaders_h_map_is_the_gmwlp_and_its_histogram_says_so(qtbot):
-    """The eq-21 histogram of a leaders device's h-map is Cardo & Corvalán's GMWLP, Turiel's
-    single-resolution density formula on extrapolated exponents: the label names it and its r₀;
-    a projection device's h-map keeps the microcanonical label."""
-    h_map = np.random.default_rng(0).normal(0.5, 0.1, (64, 64)).astype(np.float32)
-    window = SpectrumWindow(h_map=h_map, h_map_method="cwt_leaders")
-    qtbot.addWidget(window)
-    assert window._hist_label.startswith("GMWLP histogram (Cardo & Corvalán") and "r₀" in window._hist_label
-    plain = SpectrumWindow(h_map=h_map, h_map_method="holder_map")
-    qtbot.addWidget(plain)
-    assert plain._hist_label.startswith("microcanonical histogram")
 
 
 
@@ -497,16 +386,13 @@ def test_the_kink_geometry_has_its_own_switch(qtbot):
 def test_construction_controls_wrap_inside_the_screen(qtbot):
     from dynamix.shell.window_fit import fit_to_screen
 
-    window = SpectrumWindow(*_pair(), h_map=_h_map(), chains=_chains(np.arange(1, 5)),
-                            scales=np.arange(1, 5), log2_L=6)
+    window = SpectrumWindow(*_pair(), chains=_chains(np.arange(1, 5)), scales=np.arange(1, 5), log2_L=6)
     qtbot.addWidget(window)
     window.show()
     qtbot.waitExposed(window)
     available = window.screen().availableGeometry()
     assert window.width() <= available.width()
     assert window.minimumSizeHint().width() < 750
-    for row in (window.boxcount_check.parentWidget(), window.send_hist_button.parentWidget()):
-        assert row.minimumSizeHint().width() < 400                  # a grouped row fits any strip
     fit_to_screen(window, 720, 700)
     qtbot.wait(10)
     assert window.width() <= min(720, available.width())

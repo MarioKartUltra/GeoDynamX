@@ -47,7 +47,7 @@ def test_the_microcanonical_button_follows_the_h_map_and_its_window_is_a_tool_of
     assert "h-map" in win._microcanonical_button.toolTip()
     win._active_result = {**_leaders_result(), "_landed": {"analysis_key": "wl-1", "filters": None}}
     win._refresh_dh_button()
-    assert win._microcanonical_button.isEnabled() and win._dh_button.isEnabled()
+    assert win._microcanonical_button.isEnabled() and not win._dh_button.isEnabled()   # an h-map, no tables
     win._on_microcanonical_button_clicked()
     micro = win._microcanonical_window
     qtbot.addWidget(micro)

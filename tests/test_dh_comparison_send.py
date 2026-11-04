@@ -14,7 +14,6 @@ from PySide6 import QtTest, QtWidgets
 from dynamix.core import spectra
 from dynamix.shell.multifractal_window import MultifractalWindow
 from dynamix.shell.spectra_board import (
-    EQ39_SIGMAS,
     SpectraBoardModel,
     jackknife_se,
     landed_dialog,
@@ -627,41 +626,26 @@ def test_an_own_refit_re_ranges_to_the_construction_and_a_send_does_not(qtbot, h
 
 
 
-def test_the_construction_sends_its_own_points_histogram_and_box_counting(qtbot, host):
-    """The construction window freezes its own state on the board: the canonical points with
-    the bars D(h) draws (and the tangent at q_c when "with tangent" is ticked), the histogram
-    as drawn with its eq. 39 bars, the box-counting construction with its slopes' errors; the
-    canonical points under a second scale window are a second entry."""
-    from dynamix.core.microcanonical import box_counting_spectrum
-
-    rng = np.random.default_rng(3)
-    window = _construction(qtbot, host, *_broken_pair(), h_map=rng.normal(0.4, 0.1, (64, 64)))
+def test_the_construction_sends_its_own_points(qtbot, host):
+    """The construction window freezes its own state on Spectra: the canonical points with the
+    bars D(h) draws (and the tangent at q_c when "with tangent" is ticked); the canonical points
+    under a second scale window are a second entry."""
+    window = _construction(qtbot, host, *_broken_pair())
     window._table_combo.setCurrentText("sup (cmax)")              # the broken negative branch
     assert window.send_button.text() == "Pin on Spectra"
     window.send_button.click()
-    window.send_hist_button.click()
-    window.send_box_button.click()
-    canon, hist, box = host.spectra_board.entries()
-    assert (canon.kind, hist.kind, box.kind) == ("canonical", "histogram", "boxcount")
+    [canon] = host.spectra_board.entries()
+    assert canon.kind == "canonical"
     fit = window.current_fit()
     for got, key in ((canon.h, "h"), (canon.D, "D"), (canon.dh, "h_err"), (canon.dD, "D_err"), (canon.tau, "tau")):
         np.testing.assert_allclose(got, fit[key])
     assert canon.identity["scale_window"] == list(window._scale_window()) and canon.identity["table"] == "cmax"
     assert canon.tangent is None                                   # "with tangent" is off by default
-    h, D = window._hist_curve.getData()
-    np.testing.assert_allclose(hist.h, h)
-    np.testing.assert_allclose(hist.D, D)
-    np.testing.assert_allclose(hist.dD, window._hist_dD / EQ39_SIGMAS)
-    assert EQ39_SIGMAS == 3.0
-    assert (canon.err_kind, hist.err_kind, box.err_kind) == (
-        "fit SE (propagated per-scale σ over the fitted window)", "binomial 1σ (from the 99 % band)", "fit SE")
-    expect = box_counting_spectrum(window._h_map, n_bins=max(8, window._bins // 4))
-    for got, want in zip((box.h, box.D, box.dD), expect):
-        np.testing.assert_allclose(got, want)
+    assert canon.err_kind == "fit SE (propagated per-scale σ over the fitted window)"
 
     window.with_tangent_check.setChecked(True)
     window.send_primary()
-    assert len(host.spectra_board) == 3                            # one identity: replaced
+    assert len(host.spectra_board) == 1                            # one identity: replaced
     assert window._tangent_now() is not None
     assert host.spectra_board.entries()[0].tangent == pytest.approx(window._tangent_now())
     window.tangent_check.setChecked(False)                         # the tangent off: none to send
@@ -681,59 +665,6 @@ def test_the_construction_sends_its_own_points_histogram_and_box_counting(qtbot,
     np.testing.assert_allclose(second.D, window.current_fit()["D"])
 
 
-def test_the_pinned_histogram_goes_under_its_legend_name_and_its_send_follows_the_controls(qtbot, host,
-                                                                                         monkeypatch):
-    """Pinned, the histogram is sent under the name its legend shows (with "pinned to D₀"); its
-    Send greys out when a bins or r₀ change leaves no histogram and comes back with one; the
-    Send and Replace follow a "histogram" label on a row of their own after the pin box, and the
-    box-counting Send and Replace sit on one row with their box."""
-    import dynamix.core.microcanonical as micro
-
-    rng = np.random.default_rng(3)
-    window = _construction(qtbot, host, *_pair(), h_map=rng.normal(0.4, 0.1, (64, 64)))
-    window.pin_check.setChecked(True)
-    assert "pinned to D₀" in window._hist_curve_name()
-    window.send_hist_button.click()
-    [hist] = host.spectra_board.entries()
-    lo, hi = (round(v, 1) for v in window._scale_window())
-    assert hist.full_name.startswith(window._hist_curve_name() + " · log2 a ")
-    assert hist.name == f"WTMM (histogram) · a {lo:g}–{hi:g}"
-    order = [window.layout().itemAt(0).layout().itemAt(i).widget()
-             for i in range(window.layout().itemAt(0).layout().count())]
-    row = window.send_hist_button.parentWidget()
-    assert order.index(row) == order.index(window.pin_check) + 1
-    box = row.layout()
-    assert [box.itemAt(i).widget() for i in range(box.count())][1:] == [window.send_hist_button,
-                                                                       window.replace_hist_button]
-    assert box.itemAt(0).widget().text() == "histogram"
-    box_row = window.boxcount_check.parentWidget()
-    assert box_row in order and box_row is window.send_box_button.parentWidget() is \
-        window.replace_box_button.parentWidget()
-    window.show()
-    qtbot.waitExposed(window)
-    tops = {w.mapTo(window, w.rect().center()).y() for w in (window.boxcount_check, window.send_box_button,
-                                                              window.replace_box_button)}
-    assert max(tops) - min(tops) <= 1                           # one line, however the strip wraps
-    real = micro.dh_histogram_errors
-    monkeypatch.setattr(micro, "dh_histogram_errors", lambda *a, **k: tuple(np.zeros(0) for _ in range(4)))
-    window.bins_spin.setValue(window.bins_spin.value() + 10)
-    assert not window.send_hist_button.isEnabled()
-    monkeypatch.setattr(micro, "dh_histogram_errors", real)
-    window.r0_combo.setCurrentIndex(window.r0_combo.count() - 1)
-    window.bins_spin.setValue(window.bins_spin.value() - 10)
-    assert window.send_hist_button.isEnabled()
-
-
-def test_a_construction_without_tables_or_an_h_map_has_nothing_of_that_to_send(qtbot, host):
-    tables_only = _construction(qtbot, host)
-    assert tables_only.send_hist_button is None and tables_only.send_box_button is None
-    assert not tables_only.send_histogram() and host.status[-1] == "no histogram construction to send"
-    rng = np.random.default_rng(4)
-    hist_only = SpectrumWindow(h_map=rng.normal(0.4, 0.1, (64, 64)), parent=host)
-    qtbot.addWidget(hist_only)
-    assert not hist_only.send_button.isEnabled() and not hist_only.with_tangent_check.isEnabled()
-    assert not hist_only.send_primary() and host.status[-1] == "no canonical points to pin"
-    assert len(host.spectra_board) == 0
 
 
 def test_the_construction_window_sends_the_landed_results_under_its_own_fit(qtbot, host, monkeypatch):
@@ -764,18 +695,16 @@ def test_send_adds_an_entry_per_window_updates_an_identical_one_and_replace_swap
     Replace is greyed while the board holds nothing of this window's kind, enabled after a Send,
     and swaps the most recent such entry for the current fit, keeping its key, place, colour and
     a given name; the status line names what it replaced. Each kind replaces its own."""
-    rng = np.random.default_rng(3)
-    window = _construction(qtbot, host, *_broken_pair(), h_map=rng.normal(0.4, 0.1, (64, 64)))
+    window = _construction(qtbot, host, *_broken_pair())
     window.show()
     qtbot.waitExposed(window)
     board = host.spectra_board
     assert window.replace_button.text() == "Replace"
-    assert not window.replace_button.isEnabled() and not window.replace_hist_button.isEnabled()
+    assert not window.replace_button.isEnabled()
     window.send_button.click()
     window.send_button.click()                                    # exactly identical: updated in place
     assert len(board) == 1
     assert window.replace_button.isEnabled()
-    assert not window.replace_hist_button.isEnabled() and not window.replace_box_button.isEnabled()
     lo = window._lo_spin.value()
     window._lo_spin.setValue(lo + 1.0)
     window.send_button.click()                                    # a second window: a second entry
@@ -798,17 +727,6 @@ def test_send_adds_an_entry_per_window_updates_an_identical_one_and_replace_swap
     window.replace_button.click()
     lo_text = f"{round(lo + 0.2, 1):g}"
     assert board.get(second.key).name.startswith(f"WTMM (sup) · a {lo_text}–")   # a default name recomputed
-
-    window.send_hist_button.click()
-    assert window.replace_hist_button.isEnabled() and not window.replace_box_button.isEnabled()
-    hist = board.entries()[-1].key
-    window.bins_spin.setValue(window.bins_spin.value() + 10)
-    window.replace_hist_button.click()
-    assert len(board) == 3 and board.entries()[-1].key == hist
-    assert board.get(hist).identity["settings"]["bins"] == window.bins_spin.value()
-    assert [e.kind for e in board.entries()] == ["canonical", "canonical", "histogram"]
-    board.remove(hist)
-    assert not window.replace_hist_button.isEnabled()
 
 
 def test_replace_matches_the_table_and_reads_the_kind_when_judged(qtbot, host):
