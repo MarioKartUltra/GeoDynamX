@@ -1689,8 +1689,6 @@ class MainWindow(QtWidgets.QMainWindow):
         #: The D(h) comparison: the spectra the fitting windows sent, for this session only.
         self.spectra_board = SpectraBoardModel(self)
         self.spectra_board.sent.connect(self._on_spectrum_sent)
-        #: The latest fit each fitting window published, by its name.
-        self._published_fits: dict = {}
         spectrum_lay.addWidget(self._structure_button)
         spectrum_lay.addWidget(self._cumulants_button)
         spectrum_lay.addWidget(self._ld_button)
@@ -3585,9 +3583,7 @@ both ``Canvas`` signals report the
         window._method = method_of(result)
         self._multifractal_window = window
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
-        window.fitChanged.connect(self._on_fit_published)
         window.attach_shared_range(self._shared_range)
-        self._on_fit_published(window.published_fit())
         self._watch_producer(window)
         # The controller forwards fitter changes to the current construction window.
         window.scaleWindowChanged.connect(self._on_partition_range_changed)
@@ -3938,14 +3934,12 @@ both ``Canvas`` signals report the
                      levels=_seed_levels(result),
                      source=self._samples_source(), parent=self, physical_of_log2a=self._physical_of_log2a(),
                      **extra)
-        window.fitChanged.connect(self._on_fit_published)
         window.attach_shared_range(self._shared_range)
         window._opened_on = self._tool_identity(result)
         window._method = method_of(result)
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
         self._restore_tool_state(window)
-        self._on_fit_published(window.current_fit())
         self._watch_producer(window)
         window.show()
         window.raise_()
@@ -3980,14 +3974,12 @@ both ``Canvas`` signals report the
             source = self._samples_source()
         window = cls(sets, levels=_seed_levels(result), source=source,
                      parent=self, physical_of_log2a=self._physical_of_log2a(), **extra)
-        window.fitChanged.connect(self._on_fit_published)
         window.attach_shared_range(self._shared_range)
         window._opened_on = self._tool_identity(result)
         window._method = method_of(result)
         setattr(self, attr, window)
         self._tools_owner = self.layer.layer_id if self.layer is not None else None
         self._restore_tool_state(window)
-        self._on_fit_published(window.current_fit())
         self._watch_producer(window)
         window.show()
         window.raise_()
@@ -4064,25 +4056,11 @@ both ``Canvas`` signals report the
         window.restore_tool_state(state.settings, stale=state.stale)
         return True
 
-    def _on_fit_published(self, fit) -> None:
-        """A fitting window's fit, kept by name (the latest of each) under the layer it was
-        fitted on. The construction window draws only what is sent to the D(h) comparison."""
-        if not fit:
-            return
-        if fit.get("valid") is False:
-            self._published_fits.pop(fit["name"], None)
-        else:
-            fit["layer_id"] = self.layer.layer_id if self.layer is not None else None
-            self._published_fits[fit["name"]] = fit
-
     def _forget_layer_tools(self, layer_id) -> None:
-        """A layer landed anew or went: the fits its tools published under the previous result
-        are forgotten (a construction opened next shows the new result only) and the tool
-        windows opened on that result close, since they hold its tables and samples."""
-        stale = [k for k, f in self._published_fits.items() if f.get("layer_id") == layer_id]
-        for k in stale:
-            self._published_fits.pop(k)
-        self.spectra_board.mark_stale(layer_id)           # the live rows stay, marked, until refit
+        """A layer landed anew or went: its tools' live rows on Spectra and their states go stale
+        (kept until a refit), and the tool windows opened on that result close, since they hold
+        its tables and samples."""
+        self.spectra_board.mark_stale(layer_id)
         if getattr(self, "_tools_owner", None) == layer_id:
             for attr in ("_multifractal_window", "_spectrum_construction_window", "_structure_window",
                          "_cumulants_window", "_ld_window", "_generalized_window", "_directional_window",
@@ -4175,7 +4153,7 @@ both ``Canvas`` signals report the
             log2_L=log2_L, parent=self, all_tables=all_tables, filter_note=filter_note,
             dh_curves=result.get("dh_curves"), gh_field=gh_field,
             source=self._tables_source(result, "canonical (Arneodo direct)"),
-            kind=result.get("hd_kind", "partition"), per_scale=sample_sets(result),
+            kind=result.get("hd_kind", "partition"),
             sources=self._spectrum_sources(result))
         window._opened_on = self._tool_identity(result)
         window._method = method_of(result)

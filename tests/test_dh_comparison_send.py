@@ -13,7 +13,12 @@ from PySide6 import QtTest, QtWidgets
 
 from dynamix.core import spectra
 from dynamix.shell.multifractal_window import MultifractalWindow
-from dynamix.shell.spectra_board import EQ39_SIGMAS, SpectraBoardModel, jackknife_se, landed_dialog
+from dynamix.shell.spectra_board import (
+    EQ39_SIGMAS,
+    SpectraBoardModel,
+    jackknife_se,
+    landed_dialog,
+)
 from dynamix.shell.spectrum_window import SpectrumWindow
 from tests.test_multifractal_window import _broken_pair, _pair
 from tests.test_shell_window import stub_devices, window  # noqa: F401
@@ -485,31 +490,7 @@ def test_a_computed_generalized_spectrum_sends_its_converged_points_with_their_b
     assert not np.allclose(entry.dD, fit["band"]["half_width"], equal_nan=True)  # the window draws min–max
 
 
-def test_the_kink_readout_reads_the_converged_estimate_never_the_legendre_reference(qtbot, host):
-    """The construction's kink reading names where the generalized spectrum leaves D**: the
-    converged estimate on the board, never the Legendre (γ = 0) reference sent beside it."""
-    from dynamix.shell.generalized_spectrum_window import GeneralizedSpectrumWindow
-    from tests.test_multifractal_window import _hd_q
-    from tests.test_spectrum_window import _per_scale_set
 
-    q = np.arange(-3.0, 3.01, 0.5)
-    hd = _hd_q(q, np.where(q < 0, 0.8 * q, 0.3 * q))
-    construction = _construction(qtbot, host, hd, hd)
-    construction._hull_check.setChecked(True)
-    sender = GeneralizedSpectrumWindow(_per_scale_set()[0], log2_L=7., source="L1", parent=host)
-    qtbot.addWidget(sender)
-    h = np.linspace(0.2, 0.9, 71)
-    sender._fit = {**_generalized_fit(), "h": h, "boundary": np.zeros(h.size, bool),
-                   "D": np.where((h >= 0.4) & (h <= 0.7), -5.0, 5.0),
-                   "legendre": np.where((h >= 0.3) & (h <= 0.5), -5.0, 5.0)}
-    readout = construction._kink_label.toPlainText
-    assert sender.send_to_board("legendre")
-    assert "leaves D**" not in readout()                      # the reference alone: no departure
-    assert sender.send_to_board("converged")
-    assert "the generalized spectrum leaves D** on (0.40, 0.70)" in readout()
-
-
-# --------------------------------------------------------------------------- the comparison
 
 def _entry(name, kind="large_deviations", shift=0.0, **kw):
     from dynamix.model.spectra_board import SentSpectrum
@@ -534,64 +515,10 @@ def _legend(window):
 TANGENT = {"q_c": -1.0, "h_c": 0.9, "D_c": 1.2, "slope": -1.0, "intercept": 2.1}
 
 
-def test_the_construction_draws_its_own_points_and_exactly_the_visible_entries(qtbot, host):
-    window = _construction(qtbot, host)
-    d_plot, tau_plot = window._plot, window.method_plots["tau"]
-    assert _drawn_curves(d_plot) == [window._canon_curve]        # empty until something is sent
-    assert len(_drawn_curves(tau_plot)) == 1
-    board = host.spectra_board
-    a = board.add(_entry("A"))
-    b = board.add(_entry("B", shift=-0.2, q=np.arange(9.0), tau=np.arange(9.0) - 2.0))
-    assert len(_drawn_curves(d_plot)) == 3
-    assert len(_drawn_curves(tau_plot)) == 2                     # the construction's τ and B's
-    board.set_visible(a, False)
-    assert len(_drawn_curves(d_plot)) == 2
-    curve = window._board_legend[0][0]
-    np.testing.assert_allclose(curve.yData, board.get(b).D)
-    assert curve.opts["pen"].color().name() == board.get(b).colour
-    assert window._canon_err.opts["height"] is not None          # the primary keeps its bars
-    board.remove(b)
-    board.set_visible(a, True)
-    assert len(_drawn_curves(d_plot)) == 2 and window._board_legend[0][1] == "A"
-    board.remove(a)
-    assert _drawn_curves(d_plot) == [window._canon_curve]
 
 
-def test_a_construction_draws_as_points_and_a_fit_as_a_line(qtbot, host):
-    window = _construction(qtbot, host)
-    host.spectra_board.add(_entry("hist", kind="histogram"))
-    host.spectra_board.add(_entry("fit", kind="canonical", shift=-0.1))
-    (hist, _n, _f), (fit, _m, _g) = window._board_legend
-    assert hist.opts["pen"] is None and hist.opts["symbol"] == "o"
-    assert fit.opts["pen"] is not None
 
 
-def test_an_entry_draws_its_bars_and_its_tangent_in_its_colour_while_shown(qtbot, host):
-    import pyqtgraph as pg
-
-    window = _construction(qtbot, host)
-    d_plot = window._plot
-    key = host.spectra_board.add(_entry("A", kind="canonical", dD=np.full(9, 0.05), tangent=TANGENT))
-    colour = host.spectra_board.get(key).colour
-    bars = [i for _p, i in window._board_items if isinstance(i, pg.ErrorBarItem)]
-    assert len(bars) == 1 and bars[0].opts["pen"].color().name() == colour
-    np.testing.assert_allclose(bars[0].opts["height"], 0.1)
-    [(line, carried)] = window._board_tangents
-    assert line.opts["pen"].style() == pg.QtCore.Qt.PenStyle.DashLine
-    assert line.opts["pen"].color().name() == colour
-    x, y = line.getData()
-    np.testing.assert_allclose(x, d_plot.getViewBox().viewRange()[0])
-    np.testing.assert_allclose(y, 2.1 - x)
-    d_plot.setXRange(-1.0, 3.0, padding=0.0)                    # the view moves: so does the line
-    np.testing.assert_allclose(line.getData()[0], [-1.0, 3.0])
-    host.spectra_board.set_show_errors(key, False)
-    host.spectra_board.set_show_tangent(key, False)              # the tangent off: none drawn
-    assert not any(isinstance(i, pg.ErrorBarItem) for _p, i in window._board_items)
-    assert window._board_tangents == []
-    dashed = [i for i in _drawn_curves(d_plot) if i.opts["pen"] is not None
-              and pg.mkPen(i.opts["pen"]).color().name() == colour and pg.mkPen(i.opts["pen"]).style()
-              == pg.QtCore.Qt.PenStyle.DashLine]
-    assert dashed == []
 
 
 def test_the_construction_s_own_tangent_can_be_switched_off(qtbot, host):
@@ -692,97 +619,12 @@ def test_an_own_refit_re_ranges_to_the_construction_and_a_send_does_not(qtbot, h
     assert not np.allclose(view.viewRange(), opening, atol=0.03)            # it moved to the refit
 
 
-def test_view_all_and_the_auto_range_button_take_in_the_board_s_entries(qtbot, host):
-    """A send leaves the view where it is; View All (``autoRange``) then covers a far entry with
-    its bars on D(h) and its τ(q) on the τ panel, and so does the auto-range button, as View All
-    (an auto-range keeps to the construction's own items); a send after that leaves the view
-    again. With the board empty the button turns auto-range on, as pyqtgraph's own."""
-    window = _construction(qtbot, host)
-    _shown(qtbot, window)
-    plot, view = window._plot, window._plot.getViewBox()
-    tau_view = window.method_plots["tau"].getViewBox()
-    opening, tau_opening = _settled(view), _settled(tau_view)
-    _far(host)
-    np.testing.assert_allclose(_settled(view), opening, atol=0.03)          # unchanged by the send
-    np.testing.assert_allclose(_settled(tau_view), tau_opening, atol=0.03)
-    assert tau_opening[1][1] < 20.0
-    view.autoRange()                                                        # View All
-    (x0, x1), (y0, y1) = view.viewRange()
-    assert x0 <= opening[0][0] + 0.03 and x1 >= 3.5 and y1 >= 6.2          # the far entry and its bar
-    tau_view.autoRange()                                                    # View All on τ(q)
-    assert tau_view.viewRange()[1][1] >= 60.0                               # the sent τ(q) reached
-    plot.setRange(xRange=opening[0], yRange=opening[1], padding=0)
-    assert not any(view.autoRangeEnabled())
-    plot.autoBtn.clicked.emit(plot.autoBtn)                                 # the auto-range button
-    (x0, x1), (y0, y1) = _settled(view)
-    assert x1 >= 3.5 and y1 >= 6.2
-    before = view.viewRange()
-    host.spectra_board.add(_entry("low", shift=-6.0))
-    np.testing.assert_allclose(_settled(view), before, atol=0.03)          # a later send: still put
-    assert view.viewRange()[1][0] > -3.0
-    tau_plot = window.method_plots["tau"]
-    tau_plot.setRange(yRange=tau_opening[1], padding=0)
-    tau_plot.autoBtn.clicked.emit(tau_plot.autoBtn)                         # τ(q)'s auto-range button
-    assert _settled(tau_view)[1][1] >= 60.0
-    for key in [e.key for e in host.spectra_board.entries()]:
-        host.spectra_board.remove(key)
-    plot.setRange(xRange=(5.0, 6.0), padding=0)
-    plot.autoBtn.clicked.emit(plot.autoBtn)                                 # the board empty
-    assert all(view.autoRangeEnabled()) and _settled(view)[0][1] < 2.5
 
 
-def test_the_legend_says_bars_one_sigma_once_and_each_entry_names_its_kind(qtbot, host):
-    """While any entry draws bars the legend carries one "board bars: ±1σ" row after the entries,
-    which says it leaves the construction's own histogram's eq. 39 bars alone; an entry's tooltip,
-    in the legend and in the inspector, adds its bars' kind and method."""
-    window = _construction(qtbot, host, h_map=np.random.default_rng(3).normal(0.4, 0.1, (64, 64)))
-    board = host.spectra_board
-    a = board.add(_entry("A", kind="histogram", dD=np.full(9, 0.05), err_kind="binomial 1σ (from the 99 % band)",
-                         err_method="eq. 39 over three."))
-    board.add(_entry("B", kind="canonical", dD=np.full(9, 0.02), err_kind="fit SE", err_method="slope SE."))
-    board.add(_entry("C"))
-    names = [name for name, _tip in _legend(window)]
-    assert "bars: ±1σ" not in names
-    assert names.count("board bars: ±1σ") == 1 and names[-4:] == ["A", "B", "C", "board bars: ±1σ"]
-    note = window._plot.legend.items[names.index("board bars: ±1σ")][0].item
-    assert note.opts["pen"] is None and note.opts["symbol"] is None              # a label alone, no sample
-    tips = dict(_legend(window))
-    assert "eq. 39" in tips["board bars: ±1σ"]
-    own = [n for n in names[:-4] if "histogram" in n]                            # the window's own histogram
-    assert own and names.index(own[0]) < names.index("A")                        # above the board, its own bars
-    assert tips["A"] == "A · a long provenance name\nbars ±1σ: binomial 1σ (from the 99 % band)\neq. 39 over three."
-    assert tips["C"] == "C · a long provenance name"
-    table = _rows(window, qtbot)
-    assert table.item(0, window.board_inspector.NAME).toolTip() == tips["A"]
-    record = window.drawn_spectra()[0]
-    assert (record["bars"], record["err_kind"], record["err_method"]) == (
-        "±1σ", "binomial 1σ (from the 99 % band)", "eq. 39 over three.")
-    for key in [e.key for e in board.entries()][:2]:
-        board.set_show_errors(key, False)
-    assert "board bars: ±1σ" not in [name for name, _tip in _legend(window)]
-    board.set_show_errors(a, True)
-    assert [name for name, _tip in _legend(window)][-1] == "board bars: ±1σ"
 
 
-def test_the_legend_shows_the_display_names_with_the_full_names_as_tooltips(qtbot, host):
-    window = _construction(qtbot, host)
-    key = host.spectra_board.add(_entry("A"))
-    legend = _legend(window)
-    assert legend[0][0] == "canonical (Arneodo direct)" and legend[-1] == ("A", "A · a long provenance name")
-    host.spectra_board.rename(key, "mine")
-    assert _legend(window)[-1] == ("mine", "A · a long provenance name")
-    host.spectra_board.remove(key)
-    assert [name for name, _tip in _legend(window)] == ["canonical (Arneodo direct)"]
 
 
-def test_a_closed_window_stops_drawing_and_a_reopened_one_catches_up(qtbot, host):
-    window = _construction(qtbot, host)
-    window.show()
-    window.hide()
-    host.spectra_board.add(_entry("A"))
-    assert window._board_legend == []
-    window.show()
-    assert [n for _c, n, _f in window._board_legend] == ["A"]
 
 
 def test_the_construction_sends_its_own_points_histogram_and_box_counting(qtbot, host):
@@ -903,7 +745,7 @@ def test_the_construction_window_sends_the_landed_results_under_its_own_fit(qtbo
     window = _construction(qtbot, host, hd_a, hd_a, sources=sources)
     window._lo_spin.setValue(1.0)
     window._hi_spin.setValue(5.0)
-    assert window.send_landed_button.isEnabled() and window._board_legend == []
+    assert window.send_landed_button.isEnabled()
     monkeypatch.setattr(QtWidgets.QDialog, "exec", _choose(0))
     window.send_landed_button.click()
     [entry] = host.spectra_board.entries()
@@ -913,7 +755,6 @@ def test_the_construction_window_sends_the_landed_results_under_its_own_fit(qtbo
     np.testing.assert_allclose(entry.D, fit["D"])
     np.testing.assert_allclose(entry.dD, fit["D_err"])
     assert entry.identity["tool"] == sources[0]["identity"] and entry.identity["scale_window"] == [1.0, 5.0]
-    assert [n for _c, n, _f in window._board_legend] == ["GMWP – measure (Moments) · B · a 1–5"]
     assert window.send_landed_results(["dyadic leaders · C"]) == 1
     assert host.spectra_board.entries()[-1].kind == "dwt_leaders"
 
@@ -1084,154 +925,12 @@ def _rows(window, qtbot):
     return inspector.table
 
 
-def test_the_inspector_lists_the_entries_and_edits_them(qtbot, host, monkeypatch):
-    from PySide6 import QtCore, QtGui
-
-    window = _construction(qtbot, host)
-    I = window.board_inspector
-    assert I is not window.spectra_inspector                     # the published fits' list is another
-    assert not I.isVisibleTo(window)                             # empty: nothing to inspect
-    board = host.spectra_board
-    a = board.add(_entry("A", kind="canonical", dD=np.full(9, 0.05), tangent=TANGENT))
-    b = board.add(_entry("B"))
-    table = _rows(window, qtbot)
-    assert I.isVisibleTo(window)
-    # a tool window in front of the construction, the table its focus proxy; never in the layout
-    assert I.isWindow() and I.parent() is window and I.windowTitle() == "D(h) comparison"
-    assert window.layout().indexOf(I) == -1 and I.focusProxy() is I.table
-    assert window.comparison_button.isVisible() or not window.isVisible()
-    assert [table.item(r, I.NAME).text() for r in range(2)] == ["A", "B"]
-    assert all(table.item(1, c).toolTip() == "B · a long provenance name" for c in range(5))
-    flags = QtCore.Qt.ItemFlag.ItemIsEnabled
-    assert table.item(0, I.ERRORS).flags() & flags and table.item(0, I.TANGENT).flags() & flags
-    assert not table.item(1, I.ERRORS).flags() & flags            # B has no bars, no tangent
-    assert not table.item(1, I.TANGENT).flags() & flags
-    table.item(0, I.SHOWN).setCheckState(QtCore.Qt.CheckState.Unchecked)
-    assert not board.get(a).visible and [n for _c, n, _f in window._board_legend] == ["B"]
-    table.item(0, I.SHOWN).setCheckState(QtCore.Qt.CheckState.Checked)
-    table.item(0, I.ERRORS).setCheckState(QtCore.Qt.CheckState.Unchecked)
-    table.item(0, I.TANGENT).setCheckState(QtCore.Qt.CheckState.Unchecked)
-    assert not board.get(a).show_errors and not board.get(a).show_tangent
-    assert window._board_tangents == []
-    table.item(1, I.NAME).setText("mine")                         # an edit committed
-    assert board.get(b).name == "mine" and board.get(b).full_name == "B · a long provenance name"
-    assert _legend(window)[-1] == ("mine", "B · a long provenance name")
-    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", lambda *a, **k: QtGui.QColor("#102030"))
-    table.cellClicked.emit(0, I.COLOUR)
-    assert board.get(a).colour == "#102030"
-    qtbot.waitUntil(lambda: table.item(0, I.COLOUR).background().color().name() == "#102030")
-    table.cellWidget(1, 5).click()                                # B up
-    assert [e.key for e in board.entries()] == [b, a]
-    assert [n for _c, n, _f in window._board_legend] == ["mine", "A"]
-    table = _rows(window, qtbot)
-    qtbot.waitUntil(lambda: table.item(0, I.NAME).text() == "mine")
-    table.cellWidget(0, 6).click()                                # and down again
-    assert [e.key for e in board.entries()] == [a, b]
-    qtbot.waitUntil(lambda: table.item(0, I.NAME).text() == "A")
-    table.cellWidget(0, 7).click()                                # remove A
-    assert [e.key for e in board.entries()] == [b]
-    assert _rows(window, qtbot).rowCount() == 1
-    assert [n for _c, n, _f in window._board_legend] == ["mine"]
-    table.cellWidget(0, 7).click()                                # and B: the inspector goes
-    assert not I.isVisibleTo(window)
 
 
-def test_a_name_edit_commits_on_enter_and_reverts_on_escape(qtbot, host):
-    from PySide6 import QtCore
-
-    window = _construction(qtbot, host)
-    window.show()
-    qtbot.waitExposed(window)
-    key = host.spectra_board.add(_entry("A"))
-    table = _rows(window, qtbot)
-    item = table.item(0, window.board_inspector.NAME)
-
-    def edit(text, key_):
-        table.editItem(item)
-        [editor] = [e for e in table.viewport().findChildren(QtWidgets.QLineEdit) if e.isVisible()]
-        editor.setText(text)
-        qtbot.keyClick(editor, key_)
-        qtbot.wait(10)                                            # the closed editor goes
-
-    edit("dropped", QtCore.Qt.Key.Key_Escape)
-    assert host.spectra_board.get(key).name == "A"
-    edit("kept", QtCore.Qt.Key.Key_Return)
-    assert host.spectra_board.get(key).name == "kept"
 
 
-def test_r_and_the_context_menu_rename_the_selected_row_and_the_legend_follows(qtbot, host):
-    """R on the selected row opens its name for editing, as the row's context-menu "Rename…"
-    does; the committed name shows in the legend; an empty name restores the producer's."""
-    from PySide6 import QtCore
-
-    window = _construction(qtbot, host)
-    window.show()
-    qtbot.waitExposed(window)
-    board = host.spectra_board
-    a, b = board.add(_entry("A")), board.add(_entry("B"))
-    table = _rows(window, qtbot)
-    I = window.board_inspector
-
-    def commit(text):
-        [editor] = [e for e in table.viewport().findChildren(QtWidgets.QLineEdit) if e.isVisible()]
-        editor.setText(text)
-        qtbot.keyClick(editor, QtCore.Qt.Key.Key_Return)
-        qtbot.wait(10)
-
-    table.selectRow(1)
-    table.setFocus()
-    qtbot.keyClick(table, QtCore.Qt.Key.Key_R)
-    assert table.state() == QtWidgets.QAbstractItemView.State.EditingState
-    assert table.currentRow() == 1 and table.currentColumn() == I.NAME
-    commit("by R")
-    assert board.get(b).name == "by R" and board.get(b).renamed
-    assert _legend(window)[-1] == ("by R", "B · a long provenance name")
-
-    table = _rows(window, qtbot)
-    assert table.rowAt(table.visualItemRect(table.item(0, I.NAME)).center().y()) == 0
-    [action] = [x for x in I.row_menu(0).actions() if x.text() == "Rename…"]
-    action.trigger()
-    assert table.state() == QtWidgets.QAbstractItemView.State.EditingState and table.currentRow() == 0
-    commit("by menu")
-    assert board.get(a).name == "by menu"
-    assert [label for label, _tip in _legend(window)][-2:] == ["by menu", "by R"]
-    table = _rows(window, qtbot)
-    I.rename_row(1)
-    commit("")                                                    # empty: the producer's name again
-    assert board.get(b).name == "B" and not board.get(b).renamed
-    assert _legend(window)[-1] == ("B", "B · a long provenance name")
 
 
-def test_delete_backspace_and_the_context_menu_remove_the_selected_row(qtbot, host):
-    """Beside the row's ×, Delete and Backspace on the selected row remove its entry, as the
-    row's context-menu "Remove" does; with no row selected the keys remove nothing."""
-    from PySide6 import QtCore
-
-    window = _construction(qtbot, host)
-    window.show()
-    qtbot.waitExposed(window)
-    board = host.spectra_board
-    a, b, c = board.add(_entry("A")), board.add(_entry("B")), board.add(_entry("C"))
-    table = _rows(window, qtbot)
-    I = window.board_inspector
-    table.setFocus()
-    table.setCurrentCell(-1, -1)
-    qtbot.keyClick(table, QtCore.Qt.Key.Key_Delete)
-    assert len(board) == 3                                        # nothing selected: nothing removed
-    table.selectRow(1)
-    qtbot.keyClick(table, QtCore.Qt.Key.Key_Delete)
-    assert [e.key for e in board.entries()] == [a, c]
-    table = _rows(window, qtbot)
-    table.selectRow(1)
-    qtbot.keyClick(table, QtCore.Qt.Key.Key_Backspace)
-    assert [e.key for e in board.entries()] == [a]
-    table = _rows(window, qtbot)
-    menu = I.row_menu(0)
-    assert [x.text() for x in menu.actions()] == ["Rename…", "Remove"]
-    [remove] = [x for x in menu.actions() if x.text() == "Remove"]
-    remove.trigger()
-    assert len(board) == 0 and not window._board_legend and not I.isVisibleTo(window)
-    assert b not in [e.key for e in board.entries()]
 
 
 def test_the_main_window_owns_the_board_and_names_a_send_on_its_status_line(qtbot, window):

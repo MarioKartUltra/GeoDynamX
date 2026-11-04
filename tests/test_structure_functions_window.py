@@ -210,8 +210,9 @@ def test_gamma_and_delta_turn_the_table_into_the_generalized_structure_functions
 def _landed_tools(qtbot):
     """The main window with a leaders result landed, its Structure functions window and a shown
     construction window, wired as the app wires them."""
-    from dynamix.shell.main_window import MainWindow
     from test_fitting_tools_shell import _leaders_result
+
+    from dynamix.shell.main_window import MainWindow
 
     win = MainWindow(steps=())
     qtbot.addWidget(win)
@@ -239,32 +240,33 @@ def test_a_gamma_sweep_replaces_the_one_published_fit_and_keeps_the_table_cache_
     sf.send_button.click()                                       # γ = 0, sent before the sweep
     [before] = board.board.entries("pinned")
     assert before.full_name == f"{name}{window}"
+    live = lambda: [e for e in board.board.entries("live") if e.kind == "structure_functions"]   # noqa: E731
     for gamma in np.arange(1, 101) * 0.05:
         sf.gamma_spin.setValue(gamma)
-        assert len(sf._tables) <= 8 and list(win._published_fits) == [name] and cw._fit_items == {}
+        assert len(sf._tables) <= 8 and len(live()) == 1           # one live row, refreshed
         assert board.board.entries("pinned") == [before]         # a refit never pins anything
     assert sf.gamma_spin.value() == 5.0
     fresh = leaders.generalized_table(_samples(), "leaders", sf._q_list(), 5.0, 0.0, length_px=64.0)
     expect = leaders.structure_fit(fresh, 2.0, 5.0, d=2)
-    np.testing.assert_allclose(win._published_fits[name]["tau"], expect["tau"], equal_nan=True)
+    np.testing.assert_allclose(live()[0].tau, expect["tau"], equal_nan=True)
     assert sf.replace_button.isEnabled()
     sf.replace_button.click()                                    # Replace: the one pinned row, swapped
     [entry] = board.board.entries("pinned")
     assert entry.key == before.key and entry is not before
     np.testing.assert_allclose(entry.tau, expect["tau"], equal_nan=True)
-    fulls = [tip.splitlines()[0] for _c, _n, tip in cw._board_legend]      # the full name, then its bars
+    fulls = [e.full_name for e in board.board.entries("pinned")]
     assert fulls == [f"{name}, γ = 5 δ = 0{window}"] and not any("γ = 4.95" in text for text in fulls)
-    assert [n for _c, n, _f in cw._board_legend] == ["WLSF · WL (dwt) · a 2–5"]
+    assert [e.name for e in board.board.entries("pinned")] == ["WLSF · WL (dwt) · a 2–5"]
     sf.send_button.click()                                       # identical: updated in place
     assert [e.key for e in board.board.entries("pinned")] == [before.key]
     sf.delta_spin.setValue(0.5)
     sf.qstep_spin.setValue(1.0)
-    assert len(sf._tables) <= 8 and list(win._published_fits) == [name] and cw._fit_items == {}
-    assert list(win._published_fits[name]["q"]) == list(np.arange(-3.0, 6.01, 1.0))
+    assert len(sf._tables) <= 8 and len(live()) == 1
+    assert list(live()[0].q) == list(np.arange(-3.0, 6.01, 1.0))
     assert len(board.board.entries("pinned")) == 1
     sf.send_button.click()                                       # a new δ and q grid: a second pin
     assert len(board.board.entries("pinned")) == 2
-    assert [tip.splitlines()[0] for _c, _n, tip in cw._board_legend][-1] == f"{name}, γ = 5 δ = 0.5{window}"
+    assert board.board.entries("pinned")[-1].full_name == f"{name}, γ = 5 δ = 0.5{window}"
 
 
 def test_another_set_publishes_its_own_fit_beside_the_first(qtbot, clean_registry):
@@ -272,18 +274,17 @@ def test_another_set_publishes_its_own_fit_beside_the_first(qtbot, clean_registr
     first, both sent are drawn in the construction, and a γ change on the new set leaves the first
     as it was sent."""
     win, sf, cw = _landed_tools(qtbot)
-    first = "layer · DWT sym4 · leaders, WLSF"
-    tau = np.array(win._published_fits[first]["tau"])
+    live = lambda: [e for e in win.spectra_board.board.entries("live") if e.kind == "structure_functions"]  # noqa: E731
+    tau = np.array(live()[0].tau)
     sf.send_button.click()
     sf.set_combo.setCurrentText("p-leaders")
-    second = "layer · DWT sym4 · p-leaders, p-leader structure functions"
     sf.gamma_spin.setValue(1.0)
     sf.send_button.click()
-    assert list(win._published_fits) == [first, second] and cw._fit_items == {}
+    assert len(live()) == 2                                      # a set is part of the identity: two live rows
     one, two = win.spectra_board.board.entries("pinned")
-    assert len(cw._board_legend) == 2 and two.identity["table"] != one.identity["table"]
+    assert two.identity["table"] != one.identity["table"]
     np.testing.assert_allclose(one.tau, tau, equal_nan=True)
-    assert win._published_fits[second]["generalized"] == {"gamma": 1.0, "delta": 0.0}
+    assert live()[1].settings["generalized"] == {"gamma": 1.0, "delta": 0.0}
 
 
 def test_the_family_is_the_true_structure_function_and_a_leaders_fit_is_named_wlsf(qtbot):

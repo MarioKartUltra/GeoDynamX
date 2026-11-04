@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from test_structure_functions_window import _samples
 
 
@@ -61,7 +60,8 @@ def test_the_large_deviations_tool_opens_on_the_wtmm_s_maxima_too(win, qtbot):
     assert ldw._log2_L == 7.0
     fit = ldw.current_fit()
     assert fit is not None and fit["name"] == "layer · WTMMM (chains w/sup), large deviations" and "q" in fit
-    assert list(win._published_fits) == ["layer · WTMMM (chains w/sup), log-cumulants", fit["name"]]
+    live = win.spectra_board.board.entries("live")
+    assert [e.kind for e in live] == ["cumulant", "large_deviations"]     # each tool's live row on Spectra
 
 
 def test_every_sample_set_chooser_says_what_each_set_holds(win, qtbot):
@@ -110,44 +110,42 @@ def test_each_click_opens_the_tool_on_the_active_result_and_a_sent_fit_reaches_t
     assert sf.windowTitle() == "Wavelet leader structure functions — layer · DWT sym4" and tuple(sf._region.getRegion()) == (2.0, 5.0)
     assert sf._log2_L == 6.0 and sf.fit_combo.isEnabled()                   # the field extent reaches the focus modes
     sf_name = "layer · DWT sym4 · leaders, WLSF"
-    assert list(win._published_fits) == [sf_name]
+    board = win.spectra_board.board
+    live = lambda: board.entries("live")                                     # noqa: E731
+    pinned = lambda: board.entries("pinned")                                 # noqa: E731
+    assert [e.kind for e in live()] == ["structure_functions"]               # the tool's live row on Spectra
     win._on_cumulants_button_clicked()
     lc = win._cumulants_window
     qtbot.addWidget(lc)
     assert lc.windowTitle() == "Log-cumulants — layer · DWT sym4" and lc.ranges() == [(2.0, 5.0)] * 4
     lc_name = "layer · DWT sym4 · leaders, log-cumulants"
-    assert list(win._published_fits) == [sf_name, lc_name]                  # one entry per tool and set
+    assert [e.kind for e in live()] == ["structure_functions", "cumulant"]   # one live row per tool and set
     sf.set_combo.setCurrentText("WSE leaders")
-    wse_name = "layer · DWT sym4 · WSE leaders, WSE-leader structure functions"
-    assert list(win._published_fits) == [sf_name, lc_name, wse_name]
-    sf.set_combo.setCurrentText("leaders")                                   # the same name: the latest wins
-    assert list(win._published_fits) == [sf_name, lc_name, wse_name]
+    assert len(live()) == 3                                                  # another set: its own live row
+    sf.set_combo.setCurrentText("leaders")                                   # the same set: its row, refreshed
+    assert len(live()) == 3
     win._on_dh_button_clicked()                                              # nothing arrives by itself
     cw = win._spectrum_construction_window
     qtbot.addWidget(cw)
     cw.show()
-    assert cw._fit_items == {} and cw._board_legend == [] and not cw.show_button.isVisibleTo(cw)
-    assert win.spectra_board.board.entries("pinned") == []                   # published is not pinned
-    assert all(not e.visible for e in win.spectra_board.entries())           # live rows listed, not drawn
-    lc.send_button.click()                                                   # the tool's Send: drawn
+    assert pinned() == []                                                    # published is not pinned
+    assert all(not e.visible for e in live())                                # live rows listed, not drawn
+    lc.send_button.click()                                                   # the tool's Pin
     window = " · log2 a 2–5"
-    assert [(n, full) for _c, n, full in cw._board_legend] == [("LC · WL (dwt) · a 2–5", lc_name + window)]
-    lc.set_combo.setCurrentText("WSE leaders")                               # a new fit stays in its tool
-    assert [full for _c, _n, full in cw._board_legend] == [lc_name + window]
-    lc.send_button.click()                                                   # until it is sent too
+    assert [(e.name, e.full_name) for e in pinned()] == [("LC · WL (dwt) · a 2–5", lc_name + window)]
+    lc.set_combo.setCurrentText("WSE leaders")                               # a new fit stays live
+    assert [e.full_name for e in pinned()] == [lc_name + window]
+    lc.send_button.click()                                                   # until it is pinned too
     new_name = "layer · DWT sym4 · WSE leaders, log-cumulants"
-    assert [(n, full) for _c, n, full in cw._board_legend] == \
+    assert [(e.name, e.full_name) for e in pinned()] == \
         [("LC · WL (dwt) · a 2–5", lc_name + window), ("LC · wse-L (dwt) · a 2–5", new_name + window)]
-    np.testing.assert_allclose(win.spectra_board.entries()[-1].tau, lc.current_fit()["tau"])
-    sf.send_button.click()                                                   # another tool's Send: a third entry
-    sf_tip = [tip for _c, _n, tip in cw._board_legend][-1]                  # the full name, then its bars
-    assert sf_tip.splitlines()[:2] == [sf_name + window, "bars ±1σ: fit SE (propagated)"]
-    win._on_dh_button_clicked()                                              # opened again: the board as it stands
+    np.testing.assert_allclose(pinned()[-1].tau, lc.current_fit()["tau"])
+    sf.send_button.click()                                                   # another tool's Pin: a third row
+    assert pinned()[-1].tooltip().splitlines()[:2] == [sf_name + window, "bars ±1σ: fit SE (propagated)"]
+    win._on_dh_button_clicked()                                              # opened again: Spectra as it stands
     fresh = win._spectrum_construction_window
     qtbot.addWidget(fresh)
-    assert fresh._fit_items == {}
-    assert [tip.splitlines()[0] for _c, _n, tip in fresh._board_legend] == \
-        [lc_name + window, new_name + window, sf_name + window]
+    assert [e.full_name for e in pinned()] == [lc_name + window, new_name + window, sf_name + window]
     win._on_structure_button_clicked()                                       # a fresh window replaces the old
     assert win._structure_window is not sf
 
@@ -164,19 +162,17 @@ def test_a_leaders_result_opens_the_construction_window_with_the_gmwlp_label(win
     assert cw._hist_label.startswith("GMWLP histogram")
 
 
-def test_a_landing_forgets_the_layer_s_published_fits_and_closes_its_stale_tools(win, qtbot):
-    """A fit is published under the layer it was fitted on; when that layer lands anew the fit
-    is forgotten and the tool windows opened on the previous result close, so a construction
-    opened next shows the new result only."""
+def test_a_landing_marks_the_layer_s_live_rows_stale_and_closes_its_stale_tools(win, qtbot):
+    """A tool's live row sits under the layer it was fitted on; when that layer lands anew the
+    row goes stale (kept until a refit) and the tool windows opened on the previous result close."""
     win._active_result = _leaders_result()
     win._refresh_samples_buttons()
     win._on_structure_button_clicked()
     qtbot.addWidget(win._structure_window)
-    name = "layer · DWT sym4 · leaders, WLSF"
-    assert list(win._published_fits) == [name] and win._published_fits[name]["layer_id"] is None
-    win._published_fits["other"] = {"name": "other", "layer_id": 7}
+    [row] = win.spectra_board.board.entries("live")
+    assert row.kind == "structure_functions" and row.layer_id is None and not row.stale
     win._forget_layer_tools(None)
-    assert list(win._published_fits) == ["other"] and win._structure_window is None
+    assert win.spectra_board.get(row.key).stale and win._structure_window is None
 
 
 def test_replaced_construction_stops_following_partition_range(win, qtbot, monkeypatch):
@@ -216,9 +212,14 @@ def test_closed_partition_cannot_republish_an_old_table(win, qtbot):
     fresh._table_combo.setCurrentIndex(1 - fresh._table_combo.currentIndex())
     current_name = fresh.published_fit()["name"]
     assert current_name != old_name
+    canonical = lambda: [e for e in win.spectra_board.board.entries("live") if e.kind == "canonical"]  # noqa: E731
+    old_row = [e for e in canonical() if e.table != fresh._table_key()]
+    before = [(e.table, e.scale_window) for e in old_row]
     for lo in (1., 1.5, 2.):
         fresh.set_scale_window(lo, 4.)
-        assert list(win._published_fits) == [current_name]
+        current = [e for e in canonical() if e.table == fresh._table_key()]
+        assert [(e.table, e.scale_window) for e in current] == [(fresh._table_key(), [lo, 4.0])]
+        assert [(e.table, e.scale_window) for e in old_row] == before      # the closed window is silent
 
 
 @pytest.mark.parametrize("opener, attr", [
@@ -268,14 +269,13 @@ def test_a_sent_adaptive_large_deviation_fit_reaches_an_open_construction_window
     qtbot.addWidget(win._ld_window)
     fit = win._ld_window.current_fit()
     assert fit.get("q") is not None and "tau" not in fit
-    assert cw._fit_items == {} and cw._board_legend == [] and win.spectra_board.board.entries("pinned") == []
-    win._ld_window.send_button.click()                                       # the window's Send
-    [(curve, name, full)] = cw._board_legend
-    lo, hi = (round(float(v), 2) for v in fit["window"])
-    assert full == f"{fit['name']} · log2 a {lo:g}–{hi:g}" and name.startswith("LD · WTMMM (chains w/sup) · a ")
-    np.testing.assert_allclose(curve.getData()[1], fit["D"])
-    assert not [i for p, i in cw._board_items if p is cw.method_plots["tau"]]
+    assert win.spectra_board.board.entries("pinned") == []
+    win._ld_window.send_button.click()                                       # the window's Pin
     [entry] = win.spectra_board.board.entries("pinned")                   # beside the tools' live rows
+    lo, hi = (round(float(v), 2) for v in fit["window"])
+    assert entry.full_name == f"{fit['name']} · log2 a {lo:g}–{hi:g}"
+    assert entry.name.startswith("LD · WTMMM (chains w/sup) · a ")
+    np.testing.assert_allclose(entry.D, fit["D"])
     assert entry.tau is None and entry.q is None                             # no τ(q) row to carry
 
 

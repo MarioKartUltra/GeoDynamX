@@ -37,34 +37,26 @@ at construction. The scale window can also be DRIVEN by an open MultifractalWind
 (``set_scale_window`` -- main_window connects the fitter's ``scaleWindowChanged``), the
 workbook's cell-49-inherits-cell-47 coupling.
 
-**The D(h) comparison.** Every spectrum sent to the D(h) comparison
-(:mod:`dynamix.shell.spectra_board`: each fitting window's Send to D(h) comparison, this
-window's own Send buttons for its canonical points, with the tangent at q_c when asked, its
-histogram and its box-counting construction, so a state of the construction can be frozen and
-compared with a later one, and its "Send landed results…" for the other layers' landed tables)
-draws on D(h) beside this window's own construction, its τ(q) on the τ panel, named in the legend by its display name with
-the full name as tooltip; the board's inspector is a tool window in front of this one, shown while
-the board holds entries and by the Comparison… button. Nothing arrives by itself: the comparison shows what was sent. Three panels, τ(q), h(q)
-and c(q), sit beside D(h); ``set_fits`` draws fits handed to it on all four panels in their own
-hues, with a Show menu and a Spectra… list while it holds any.
+**Spectra (spec 48).** The construction compares nothing of its own: its canonical points are its
+live row on the Spectra window, pinned there by its Pin button (with the tangent at q_c when asked), and
+"Send landed results…" fits the other layers' landed tables under this window's settings and pins them.
+Three panels, τ(q), h(q) and c(q), sit beside D(h) as the construction's own view of its tables.
 
 **Lifecycle** is main_window's, the SkeletonDialog pattern: fresh window per click, previous
 one closed first, parented to the main window.
 """
 from __future__ import annotations
 
-from functools import partial
-
 import numpy as np
 import pyqtgraph as pg
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from dynamix.core import chain_groups, spectra
 from dynamix.model.spectra_board import plain
 from dynamix.shell.gc_guard import weak_method
-from dynamix.shell.multifractal_window import (LEADERS_METHODS, _SOURCE_HUES, Q_COLD, Q_WARM, TABLE_CHOICES,
-                                                WheelAxisViewBox, add_zero_lines, tip_sample_sets)
-from dynamix.shell.spectra_board import (BoardComparison, ReplaceButton, ancestor_with, board_of, dh_view_range,
+from dynamix.shell.multifractal_window import (LEADERS_METHODS, Q_COLD, Q_WARM, TABLE_CHOICES,
+                                                WheelAxisViewBox, add_zero_lines)
+from dynamix.shell.spectra_board import (ReplaceButton, ancestor_with, dh_view_range,
                                          from_fit, kind_of_method, send, send_button, send_landed)
 from dynamix.shell.theme import current
 from dynamix.shell.window_fit import WrappingLayout, TOOL_WINDOW, show_while_inactive
@@ -96,49 +88,7 @@ def _row(*widgets) -> QtWidgets.QWidget:
     return row
 
 
-class SpectraInspector(QtWidgets.QWidget):
-    """The construction's published spectra, one checkable row each in its colour, kept in front
-    of the construction: a row shows or hides its spectrum on every panel, in step with the Show
-    menu."""
-
-    def __init__(self, window):
-        super().__init__(window, TOOL_WINDOW | QtCore.Qt.WindowType.WindowStaysOnTopHint)
-        show_while_inactive(self)
-        self.setWindowTitle("Spectra")
-        self.list = QtWidgets.QListWidget()
-        QtWidgets.QVBoxLayout(self).addWidget(self.list)
-        self.list.itemChanged.connect(self._on_item_changed)
-        self.resize(320, 260)
-
-    def refresh(self, rows) -> None:
-        """``rows``: ``(name, label, shown, colour)`` per spectrum, in drawing order; the list is
-        rebuilt when the spectra change and only re-checked otherwise."""
-        role = QtCore.Qt.ItemDataRole.UserRole
-        names = [r[0] for r in rows]
-        self.list.blockSignals(True)
-        if [self.list.item(i).data(role) for i in range(self.list.count())] != names:
-            self.list.clear()
-            for name, label, _shown, colour in rows:
-                item = QtWidgets.QListWidgetItem(label)
-                item.setData(role, name)
-                item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
-                swatch = QtGui.QPixmap(12, 12)
-                swatch.fill(pg.mkColor(colour))
-                item.setIcon(QtGui.QIcon(swatch))
-                self.list.addItem(item)
-        for i, (_name, label, shown, _colour) in enumerate(rows):
-            item = self.list.item(i)
-            item.setText(label)
-            item.setCheckState(QtCore.Qt.CheckState.Checked if shown else QtCore.Qt.CheckState.Unchecked)
-        self.list.blockSignals(False)
-
-    def _on_item_changed(self, item) -> None:
-        action = self.parentWidget()._show_actions.get(item.data(QtCore.Qt.ItemDataRole.UserRole))
-        if action is not None:
-            action.setChecked(item.checkState() == QtCore.Qt.CheckState.Checked)
-
-
-class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
+class SpectrumWindow(QtWidgets.QDialog):
     """D(h) construction: canonical points, optional Legendre hull, microcanonical histogram,
     the dominant/non-dominant chain-group overlay, and the D(h) comparison."""
 
@@ -154,21 +104,13 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
                  log2_L: "float | None" = None, parent=None, all_tables=None,
                  filter_note: str = "", dh_curves=None, gh_field=None,
                  source: str = "canonical (Arneodo direct)", kind: str = "partition",
-                 per_scale: "dict | None" = None, tables: "dict | None" = None, fits=None,
-                 sources=None):
+                 tables: "dict | None" = None, sources=None):
         super().__init__(parent, TOOL_WINDOW)
         show_while_inactive(self)
         #: Other layers' landed results, each a dict with ``name`` and ``hd_std``/``hd_cmax``
         #: and/or ``dh_hist``: listed by "Send landed results…".
         self._landed = [dict(s) for s in (sources or [])]
         self._h_map_method = str(h_map_method or "")
-        #: The published fits of the methods' fitting tools, by name; their items by name.
-        self._fits: dict = {}
-        self._fit_items: dict = {}
-        #: Per-scale sets of moduli for the Gaussian ensemble:
-        #: name -> {"mods": [per scale], "scales": px, "weights": per-scale count factors or None}.
-        self._per_scale = {k: v for k, v in (per_scale or {}).items()
-                           if v.get("mods") and v.get("scales") is not None}
         #: What the canonical points are: the WTMM's direct construction, or the moment route.
         self._source = str(source)
         self._kind = str(kind or "partition")
@@ -235,104 +177,12 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
 
         self._build_ui(eta_seed, forward_note)
         self._recompute()
-        self.set_fits(fits or [])
-        self.attach_board(board_of(self))
 
     # -- public -----------------------------------------------------------------------------
     def current_fit(self) -> dict | None:
         """The latest full-q :func:`~dynamix.core.spectra.fit_spectra` result (None when the
         window is histogram-only)."""
         return self._fit
-
-    def set_fits(self, fits) -> None:
-        """The methods' published fits to draw on the four panels: each ``{"name", "label"?, "q",
-        "tau", "h", "D", "cq", "hull"?}``, or ``{"name", "h", "D"}`` for a method that constructs
-        D(h) alone; a name already drawn is redrawn, one no longer listed is removed. The name is
-        the fit's identity; the legend reads the label when the tool gives one."""
-        wanted = {f["name"]: f for f in fits}
-        for name in [n for n in self._fit_items if n not in wanted]:
-            self.show_menu.removeAction(self._show_actions.pop(name))
-            self._fit_hues.pop(name, None)
-            gone = self._fit_items.pop(name).values()
-            for item in gone:
-                self._plot.removeItem(item)
-                for plot in self.method_plots.values():
-                    plot.removeItem(item)
-            self._legend_entries = [(it, n) for it, n in self._legend_entries if it not in gone]
-        for i, (name, fit) in enumerate(wanted.items()):
-            if name not in self._fit_items:
-                hue = _SOURCE_HUES[len(self._fit_items) % len(_SOURCE_HUES)]
-                self._fit_hues[name] = hue
-                pen = pg.mkPen(hue, width=1.4)
-                items = {k: pg.PlotDataItem(pen=pen, connect="finite", symbol="o", symbolSize=3,
-                                            symbolPen=None, symbolBrush=hue) for k in ("tau", "h", "cq")}
-                items["D"] = pg.PlotDataItem(pen=pen, connect="finite", symbol="o", symbolSize=3,
-                                             symbolPen=None, symbolBrush=hue)
-                items["hull"] = pg.PlotDataItem(pen=pg.mkPen(hue, width=1.0, style=QtCore.Qt.DashLine),
-                                                connect="finite")
-                # Outside the auto-range: a published fit (a log-cumulant extrapolation past a
-                # phase transition shoots far out) never sets the panels' extent.
-                for k in ("tau", "h", "cq"):
-                    self.method_plots[k].addItem(items[k], ignoreBounds=True)
-                self._plot.addItem(items["D"], ignoreBounds=True)
-                self._plot.addItem(items["hull"], ignoreBounds=True)
-                self._fit_items[name] = items
-                action = self.show_menu.addAction(name)
-                action.setCheckable(True)
-                action.setChecked(True)
-                action.toggled.connect(lambda _on, n=name: self._apply_shown(n))
-                self._show_actions[name] = action
-                label_of = weak_method(self._fit_label)
-                self._legend_entries.append((items["D"], partial(label_of, name)))
-                self._legend_entries.append((items["hull"], partial(label_of, name, " (D**, envelope)")))
-            items = self._fit_items[name]
-            if fit.get("tau") is not None:               # a D(h)-only method (large deviations) has no τ
-                q = np.asarray(fit["q"], dtype=np.float64)
-                items["tau"].setData(q, np.asarray(fit["tau"], dtype=np.float64))
-                items["h"].setData(q, np.asarray(fit["h"], dtype=np.float64))
-                items["cq"].setData(q, np.asarray(fit["cq"], dtype=np.float64))
-            items["D"].setData(np.asarray(fit["h"], dtype=np.float64), np.asarray(fit["D"], dtype=np.float64))
-            hull = fit.get("hull")
-            items["hull"].setData(np.asarray(hull["h"]) if hull else [], np.asarray(hull["D"]) if hull else [])
-            self._apply_shown(name, sync=False)
-        self._fits = wanted
-        for button in (self.show_button, self.spectra_button):
-            button.setVisible(bool(wanted))
-        self._sync_legend()
-        self._refresh_spectra_inspector()
-        if hasattr(self, "_chord"):
-            self._update_kink_geometry()
-
-    def _fit_label(self, name: str, suffix: str = "") -> str:
-        return self._fits[name].get("label", name) + suffix
-
-    def _apply_shown(self, name: str, *, sync: bool = True) -> None:
-        """One published spectrum's items on or off (its Show action), the hull also behind the
-        hull switch."""
-        items = self._fit_items.get(name)
-        action = self._show_actions.get(name)
-        if items is None or action is None:
-            return
-        on = action.isChecked()
-        for k in ("tau", "h", "cq", "D"):
-            items[k].setVisible(on)
-        items["hull"].setVisible(on and self._hull_check.isChecked())
-        if sync:
-            self._sync_legend()
-            self._refresh_spectra_inspector()
-
-    def _open_spectra_inspector(self) -> None:
-        if self.spectra_inspector is None:
-            self.spectra_inspector = SpectraInspector(self)
-        self._refresh_spectra_inspector()
-        self.spectra_inspector.show()
-        self.spectra_inspector.raise_()
-
-    def _refresh_spectra_inspector(self) -> None:
-        if self.spectra_inspector is None:
-            return
-        self.spectra_inspector.refresh([(name, self._fit_label(name), action.isChecked(), self._fit_hues.get(name, "w"))
-                                        for name, action in self._show_actions.items() if name in self._fits])
 
     def fit_mode(self) -> str:
         """The fit mode as :func:`dynamix.core.spectra.fit_spectra` names it."""
@@ -433,7 +283,7 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
         """What an exported figure of this window records: the D(h) range on show, the
         construction's own canonical fit and every spectrum drawn from the D(h) comparison."""
         return {"view": "D(h) construction", "view_range": dh_view_range(self._plot),
-                "fit": self.drawn_fit(), "spectra": self.drawn_spectra()}
+                "fit": self.drawn_fit()}
 
     def current_grouping(self) -> "np.ndarray | None":
         """The latest dominant/non-dominant membership, or None without chains."""
@@ -594,38 +444,9 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
         self.send_landed_button.clicked.connect(lambda _c=False: self.send_landed_results())
         controls.addWidget(self.send_landed_button)
         self.export_button = QtWidgets.QPushButton("Export figure…")
-        self.export_button.setToolTip("These plots as a PNG, with a record naming the construction and every "
-                                      "spectrum drawn from the D(h) comparison")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the construction")
         self.export_button.clicked.connect(lambda _c=False: self._export_figure())
         controls.addWidget(self.export_button)
-        # Show: each published spectrum on or off, on every panel.
-        self.show_button = QtWidgets.QToolButton()
-        self.show_button.setText("Show")
-        self.show_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.show_menu = QtWidgets.QMenu(self.show_button)
-        self.show_button.setMenu(self.show_menu)
-        self._show_actions: dict = {}
-        controls.addWidget(self.show_button)
-        # The same choice as a small window kept in front, one row per spectrum.
-        self.spectra_button = QtWidgets.QPushButton("Spectra…")
-        self.spectra_button.setToolTip("A list of the published spectra to show or hide, kept in front")
-        self.spectra_button.clicked.connect(self._open_spectra_inspector)
-        self.spectra_inspector = None
-        self._fit_hues: dict = {}
-        controls.addWidget(self.spectra_button)
-        # The D(h) comparison's inspector, the same kind of window: it opens by itself when a
-        # spectrum is sent; this brings it back.
-        self.comparison_button = QtWidgets.QPushButton("Comparison…")
-        self.comparison_button.setToolTip("The spectra sent to the D(h) comparison: rename (R), recolour, reorder, "
-                                          "remove; a window kept in front")
-        self.comparison_button.clicked.connect(self.show_board_inspector)
-        controls.addWidget(self.comparison_button)
-        # The construction's own series on D(h) can step aside for the comparison.
-        self.points_check = QtWidgets.QCheckBox("own points")
-        self.points_check.setChecked(True)
-        self.points_check.setToolTip("The construction's own canonical points and their bars on D(h)")
-        self.points_check.toggled.connect(self._on_points_toggled)
-        controls.addWidget(self.points_check)
         self.hist_check = None
 
         # The histogram construction's own controls, with an h-map to build it from.
@@ -751,54 +572,20 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
             self.select_views_check.toggled.connect(lambda _c: self.broadcast_grouping())
             self._group_controls = [self._gscale_spin]
 
-        # Beyond the hull (spec 15): the Gaussian ensemble's points with their γ over a
-        # per-scale set, and the kink shading of τ(q). The large-deviation spectrum has its own
-        # tool (large_deviations_window) and arrives here as a published fit.
-        self.gaussian_check = self.gamma_max_spin = self.gamma_steps_spin = None
+        # Beyond the hull (spec 15): the kink shading of τ(q). The Gaussian ensemble lives in
+        # the Generalized spectrum tool (spec 48).
         self.kink_check = None
-        self._gamma_readout = QtWidgets.QLabel("")
-        self._gamma_readout.setWordWrap(True)
-        self._gamma_readout.setStyleSheet(f"color: {current().ink_muted};")
-        if self._per_scale or has_hd:
+        if has_hd:
             beyond = _WrappingLayout()
-            if self._per_scale:
-                # The ensemble's set, kept off the layout: a hidden child of the window, deleted
-                # with it together with its connection.
-                self.ld_source_combo = QtWidgets.QComboBox(self)
-                self.ld_source_combo.hide()
-                self.ld_source_combo.addItems(list(self._per_scale))
-                tip_sample_sets(self.ld_source_combo)
-                self.ld_source_combo.currentTextChanged.connect(lambda _t: self._recompute())
-                self.gaussian_check = QtWidgets.QCheckBox("Ensemble candidates γ")
-                self.gaussian_check.setToolTip("Weighted-mean candidates can include mixed populations. Use the separate Generalized spectrum tool for Touchette–Beck inversion.")
-                self.gaussian_check.setEnabled(has_hd)
-                self.gaussian_check.toggled.connect(lambda _c: self._recompute())
-                beyond.addWidget(self.gaussian_check)
-                beyond.addWidget(QtWidgets.QLabel("γ max"))
-                self.gamma_max_spin = QtWidgets.QDoubleSpinBox()
-                self.gamma_max_spin.setRange(0.25, 64.0)
-                self.gamma_max_spin.setValue(8.0)
-                self.gamma_max_spin.setSingleStep(1.0)
-                self.gamma_max_spin.valueChanged.connect(lambda _v: self._recompute())
-                beyond.addWidget(self.gamma_max_spin)
-                beyond.addWidget(QtWidgets.QLabel("steps"))
-                self.gamma_steps_spin = QtWidgets.QSpinBox()
-                self.gamma_steps_spin.setRange(1, 12)
-                self.gamma_steps_spin.setValue(5)
-                self.gamma_steps_spin.valueChanged.connect(lambda _v: self._recompute())
-                beyond.addWidget(self.gamma_steps_spin)
-                beyond.addWidget(self._gamma_readout)
-            if has_hd:
-                self.kink_check = QtWidgets.QCheckBox("kinks")
-                self.kink_check.toggled.connect(lambda _c: self._recompute())
-                beyond.addWidget(self.kink_check)
+            self.kink_check = QtWidgets.QCheckBox("kinks")
+            self.kink_check.toggled.connect(lambda _c: self._recompute())
+            beyond.addWidget(self.kink_check)
             layout.addLayout(beyond)
 
         self._glw = pg.GraphicsLayoutWidget()
         self._glw.setBackground(current().ground)
         layout.addWidget(self._glw, 1)
-        # Four panels: τ(q) top left, D(h) top right, h(q) bottom left, c(q) bottom right; the
-        # methods' published fits draw on all four (set_fits).
+        # Four panels: τ(q) top left, D(h) top right, h(q) bottom left, c(q) bottom right.
         self._plot = self._glw.addPlot(row=0, col=1, viewBox=WheelAxisViewBox())   # wheel: x; Shift: y
         self._plot.setLabel("bottom", "h")
         self._plot.setLabel("left", "D(h)")
@@ -827,7 +614,6 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
             # ends would make it span a larger view, without end.
             self._plot.addItem(item, ignoreBounds=True)
         self._plot.getViewBox().sigXRangeChanged.connect(lambda *_a: self._update_tangent())
-        self._build_board(self._plot, self.method_plots["tau"])  # its inspector is a tool window, in front
         # The window's own fit on the method panels, in the ink, under the published ones.
         self._own_items = {k: pg.PlotDataItem(pen=pg.mkPen(current().ink, width=1.6), connect="finite")
                            for k in ("tau", "h", "cq")}
@@ -887,12 +673,7 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
         self._non_curve = pg.PlotDataItem(pen=pg.mkPen(Q_COLD, width=1.2), connect="finite")
         self._plot.addItem(self._dom_curve)
         self._plot.addItem(self._non_curve)
-        # The Gaussian ensemble's points carrying (q, γ), and the kink bands.
-        self._gaussian_points = pg.ScatterPlotItem(size=5, pen=None, hoverable=True)
-        self._gaussian_points.sigClicked.connect(self._on_gaussian_point)
-        self._gaussian_points.sigHovered.connect(self._on_gaussian_point)
-        self._plot.addItem(self._gaussian_points)
-        self._gaussian_name = ""
+        # The kink bands.
         self._kink_bands: list = []
         self._legend_entries = [
             (self._canon_curve, lambda n=self._source: n),           # no self: no cycle
@@ -901,7 +682,6 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
             (self._hist_curve, weak_method(self._hist_curve_name)),
             (self._gh_curve, lambda: "gradient histogram (GH)"),
             (self._box_curve, lambda: "box-counting across r (eq. 20)"),
-            (self._gaussian_points, weak_method(self._gaussian_curve_name)),
             (self._dom_curve, lambda: "dominant chains"),
             (self._non_curve, lambda: "non-dominant chains")]
         self._update_hist_items()
@@ -980,25 +760,11 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
             (curve, lambda r=r_rel: f"histogram at r = {r:.3g} L")
             for curve, (r_rel, _h, _D) in zip(self._scale_curves, self._dh_curves)]
         wanted = [(item, name_of()) for item, name_of in entries if self._drawn(item)]
-        board = [(curve, name) for curve, name, _tip in self._board_legend if self._drawn(curve)]
-        tips = {curve: tip for curve, _name, tip in self._board_legend}
-        wanted += board
-        if board and self._board_bars:
-            wanted.append((self._board_bars_note, "board bars: ±1σ"))
-            tips[self._board_bars_note] = ("Every error bar drawn from the D(h) comparison spans ±1σ; "
-                                           "each entry's tooltip names its kind. The construction's own "
-                                           "histogram keeps its eq. 39 bars.")
         if wanted != self._in_legend.get("order"):
             self._legend.clear()
             for item, name in wanted:
                 self._legend.addItem(item, name)
-                if item in tips:
-                    self._legend.items[-1][1].setToolTip(tips[item])
             self._in_legend = {"order": wanted}
-
-    def _on_board_drawn(self) -> None:
-        self._sync_legend()
-        self._update_kink_geometry()
 
     def _on_boxcount_toggled(self, checked: bool) -> None:
         if not checked:
@@ -1036,12 +802,6 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
                 self._scale_curves.append(curve)
         for curve in self._scale_curves:
             curve.setVisible(bool(checked) and self._hist_shown())
-        self._sync_legend()
-
-    def _on_points_toggled(self, checked: bool) -> None:
-        """The construction's own canonical points and their bars on D(h), shown or stepped aside."""
-        for item in (self._canon_curve, self._canon_err):
-            item.setVisible(bool(checked))
         self._sync_legend()
 
     def _hist_shown(self) -> bool:
@@ -1119,13 +879,10 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
                 self._local_curve.setData(local["h"], local["D"])
             else:
                 self._local_curve.setData([], [])
-        for name in self._fit_items:                            # every hull follows the one switch
-            self._apply_shown(name, sync=False)
         self._update_tangent()
         self._update_kink_geometry()
         self._update_grouping()
         self._update_hist_items()
-        self._update_ensemble()
         self._update_kinks()
         self._sync_legend()
         self.fitChanged.emit(self._fit)
@@ -1133,67 +890,6 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
     # -- beyond the hull: the Gaussian ensemble, the kinks ------------------------------------
     def _scale_window(self) -> tuple:
         return float(self._lo_spin.value()), float(self._hi_spin.value())
-
-    def _length_px(self, scales) -> float:
-        """The integral scale the per-scale exponents are measured against: the field's extent,
-        else four times the largest scale (the Gaussian ensemble's own fallback)."""
-        return 2.0 ** self._log2_L if self._log2_L is not None else 4.0 * float(np.max(scales))
-
-    def _gaussian_curve_name(self) -> str:
-        return self._gaussian_name
-
-    def _gammas(self) -> np.ndarray:
-        """γ max and the steps below it by halving: 8 and 5 steps give ½, 1, 2, 4, 8."""
-        top, n = float(self.gamma_max_spin.value()), int(self.gamma_steps_spin.value())
-        return top / 2.0 ** np.arange(n - 1, -1, -1)
-
-    def _update_ensemble(self) -> None:
-        """The Gaussian ensemble's D(h) points over the fit window from the chosen per-scale
-        set (spec 15), the q grid widened with γ so the saddles reach inside a dip; each point
-        carries its (q, γ) for the readout, and its brush darkens with γ."""
-        on = (self.gaussian_check is not None and self.gaussian_check.isChecked()
-              and self._fit is not None)
-        self._gaussian_points.setVisible(on)
-        if not on:
-            self._gaussian_points.setData([], [])
-            self._gamma_readout.setText("")
-            return
-        from dynamix.core.nonconcave import gaussian_ensemble
-
-        name = self.ld_source_combo.currentText()
-        entry = self._per_scale[name]
-        scales = np.asarray(entry["scales"], dtype=np.float64)
-        gammas = self._gammas()
-        q = np.asarray(self._fit["q_list"], dtype=np.float64)
-        grid = np.linspace(q.min() - 2.0 * gammas.max(), q.max() + 2.0 * gammas.max(), 81)
-        lo, hi = self._scale_window()
-        try:
-            g = gaussian_ensemble(entry["mods"], scales, grid, gammas, lo, hi,
-                                  length_px=self._length_px(scales))
-        except ValueError as exc:
-            self._gaussian_points.setData([], [])
-            self._gamma_readout.setText(str(exc))
-            return
-        keep = np.isfinite(g["h"]) & np.isfinite(g["D"]) & (g["D"] >= 0.0)     # a dimension
-        qi, gi = np.nonzero(keep)
-        spots = []
-        for i, j in zip(qi, gi):
-            colour = pg.mkColor(*Q_WARM)
-            colour.setAlpha(int(90 + 160 * (j + 1) / gammas.size))
-            spots.append({"pos": (float(g["h"][i, j]), float(g["D"][i, j])),
-                          "brush": pg.mkBrush(colour), "data": (float(grid[i]), float(gammas[j]))})
-        self._gaussian_points.setData(spots)
-        self._gaussian_name = f"Ensemble candidates ({name}, γ ≤ {gammas.max():g})"
-        self._gamma_readout.setText(f"{len(spots)} points · click or hover one for its γ")
-
-    def _on_gaussian_point(self, _item, points, *_rest) -> None:
-        """The per-point readout: the (q, γ) a clicked or hovered ensemble point came from."""
-        if len(points) == 0:
-            return
-        pt = points[0]
-        q, gamma = pt.data()
-        pos = pt.pos()
-        self._gamma_readout.setText(f"γ = {gamma:g}, q = {q:.2f}: h = {pos.x():.3f}, D = {pos.y():.3f}")
 
     def _update_kinks(self) -> None:
         """The kink check on τ(q) (spec 15): the h interval the Legendre spectrum bridges at
@@ -1217,8 +913,7 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
 
     def _update_kink_geometry(self) -> None:
         """The two one-sided tangents at q_c on τ(q), the envelope's chord across (h_l, h_h) on
-        D(h) when D** is drawn, and the reading, with where a published generalized spectrum (on
-        the board, its converged estimate) leaves the envelope by the other route."""
+        D(h) when D** is drawn, and the reading."""
         fit = getattr(self, "_fit", None)
         wanted = fit is not None and self._geometry_check.isChecked()
         got = spectra.kink_interval(fit["q_list"], fit["tau"]) if wanted else None
@@ -1237,16 +932,6 @@ class SpectrumWindow(BoardComparison, QtWidgets.QDialog):
             self._chord.setData(ends, np.interp(ends, hull["h"], hull["D"]))
         else:
             self._chord.setVisible(False)
-        generalized = [(f["h"], f["D"]) for f in self._fits.values()
-                       if f.get("kind") == "generalized spectrum" and f.get("h") is not None and f.get("D") is not None]
-        # The converged estimate alone: the Legendre (γ = 0) reference sent beside it is the
-        # concave spectrum of the same τ table, the envelope it is read against.
-        generalized += [(e.h, e.D) for e in self._board_drawn if e.kind == "generalized"
-                        and e.identity.get("settings", {}).get("curve") != "legendre"]
-        if generalized:
-            left = spectra.envelope_departure(hull["h"], hull["D"], *generalized[0])
-            if left is not None:
-                text += f" · the generalized spectrum leaves D** on ({left[0]:.2f}, {left[1]:.2f})"
         self._kink_label.setText(text)
         self._kink_label.setPos(got["q_c"], got["tau_c"])
 

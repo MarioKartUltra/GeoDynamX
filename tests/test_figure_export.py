@@ -323,6 +323,17 @@ def test_a_figure_from_the_construction_window_lists_the_spectra_drawn_with_thei
     fit = figure["fit"]
     assert fit["name"] == "canonical (Arneodo direct)" and fit["kind"] == "canonical" and fit["errors"] is True
     assert fit["table"] == "cmax" and fit["fit_mode"] == "naive"     # the sup table, the default
+    assert "spectra" not in figure                              # the construction records its own fit alone
+    from dynamix.shell.spectra_window import SpectraWindow
+
+    spectra_window = SpectraWindow(board, parent=w)             # the comparison lists what it draws
+    qtbot.addWidget(spectra_window)
+    spectra_window.show()
+    qtbot.waitExposed(spectra_window)
+    png, offered = _export_window(spectra_window, monkeypatch, tmp_path / "spectra.png")
+    assert offered == f"{w.layer.name}_spectra.png"
+    figure = _record(png)
+    assert figure["window"] == "spectra" and figure["panels"] == ["D(h)", "tau"]
     a, b = figure["spectra"]                                   # the hidden entry is not drawn
     assert (a["name"], a["full_name"]) == ("cmax, full window", first.full_name)
     assert a["kind"] == "canonical" and a["table"] == "cmax" and a["fit_mode"] == "naive"
@@ -339,8 +350,7 @@ def test_a_figure_with_log_cumulants_records_their_sign(qtbot, window, tmp_path,
     from dynamix.core import spectra
     from dynamix.model.spectra_board import SentSpectrum
     from dynamix.shell.multifractal_window import MultifractalWindow
-    from dynamix.shell.spectrum_window import SpectrumWindow
-    from tests.test_multifractal_window import _broken_pair, _hd_q
+    from tests.test_multifractal_window import _hd_q
 
     w = _signed(qtbot, window)
     q = np.linspace(-3.0, 3.0, 25)
@@ -363,9 +373,11 @@ def test_a_figure_with_log_cumulants_records_their_sign(qtbot, window, tmp_path,
     h = np.linspace(0.2, 0.8, 7)
     w.spectra_board.add(SentSpectrum(name="LC · leaders", full_name="leaders, log-cumulants", kind="cumulant",
                                      h=h, D=2.0 - 4.0 * (h - 0.5) ** 2))
-    construction = SpectrumWindow(*_broken_pair(), parent=w)
-    qtbot.addWidget(construction)
-    construction.show()
-    qtbot.waitExposed(construction)
-    (entry,) = _record(_export_window(construction, monkeypatch, tmp_path / "dh.png")[0])["spectra"]
+    from dynamix.shell.spectra_window import SpectraWindow
+
+    spectra_window = SpectraWindow(w.spectra_board, parent=w)
+    qtbot.addWidget(spectra_window)
+    spectra_window.show()
+    qtbot.waitExposed(spectra_window)
+    (entry,) = _record(_export_window(spectra_window, monkeypatch, tmp_path / "spectra.png")[0])["spectra"]
     assert entry["kind"] == "cumulant" and entry["cumulant_sign"] == spectra.CUMULANT_SIGN

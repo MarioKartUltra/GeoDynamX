@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from test_multifractal_window import _hd, _pair
 
 from dynamix.core import chain_groups, spectra
 from dynamix.shell.spectrum_window import SpectrumWindow
-from test_multifractal_window import _hd, _pair
 
 
 def _h_map():
@@ -226,7 +226,6 @@ def test_the_histogram_construction_has_bars_bins_resolution_per_scale_curves_an
 
 def test_box_counting_and_pin_to_d0_in_the_construction_window(qtbot):
     from dynamix.core import microcanonical as mc
-    from dynamix.core import spectra
 
     rng = np.random.default_rng(1)
     h_map = rng.normal(0.4, 0.1, (64, 64))
@@ -256,7 +255,6 @@ def _legend_names(plot):
 
 
 def test_the_legend_lists_only_what_is_drawn_and_names_the_source(qtbot):
-    from dynamix.core import microcanonical as mc
 
     rng = np.random.default_rng(1)
     h_map = rng.normal(0.4, 0.1, (64, 64))
@@ -281,36 +279,6 @@ def test_the_legend_lists_only_what_is_drawn_and_names_the_source(qtbot):
     assert window._hist_curve.opts["symbol"] == "o" and window._hist_curve.opts["pen"] is None
 
 
-def test_the_construction_s_own_points_and_histogram_can_step_aside(qtbot):
-    rng = np.random.default_rng(2)
-    h_map = rng.normal(0.4, 0.1, (64, 64))
-    h = np.linspace(0.1, 0.9, 9)
-    curves = [(0.1, h, np.full(9, 1.5)), (0.2, h, np.full(9, 1.6))]
-    hd_std, hd_cmax = _pair()
-    window = SpectrumWindow(hd_std, hd_cmax, h_map=h_map, dh_curves=curves, source="the fit")
-    qtbot.addWidget(window)
-    names = _legend_names(window._plot)
-    assert "the fit" in names and "microcanonical histogram (eq. 21)" in names
-    window.points_check.setChecked(False)
-    assert not window._canon_curve.isVisible() and not window._canon_err.isVisible()
-    assert "the fit" not in _legend_names(window._plot)
-    window.per_scale_check.setChecked(True)
-    assert all(c.isVisible() for c in window._scale_curves)
-    window.hist_check.setChecked(False)
-    for item in (window._hist_curve, window._hist_err, window._peak_text, *window._scale_curves):
-        assert not item.isVisible()
-    assert "microcanonical histogram (eq. 21)" not in _legend_names(window._plot)
-    window.per_scale_check.setChecked(False)
-    window.per_scale_check.setChecked(True)                      # stays aside while the histogram is
-    assert not any(c.isVisible() for c in window._scale_curves)
-    window.hist_check.setChecked(True)
-    window.points_check.setChecked(True)
-    assert all(c.isVisible() for c in window._scale_curves)
-    names = _legend_names(window._plot)
-    assert "the fit" in names and "microcanonical histogram (eq. 21)" in names
-    bare = SpectrumWindow(*_pair())                              # no h-map: no histogram, no switch for it
-    qtbot.addWidget(bare)
-    assert bare.hist_check is None and bare.points_check.isChecked()
 
 
 def test_the_construction_plot_zooms_per_axis_has_zero_lines_and_draws_the_tangent_across_the_view(qtbot):
@@ -318,9 +286,9 @@ def test_the_construction_plot_zooms_per_axis_has_zero_lines_and_draws_the_tange
     sit at h = 0 and D = 0; the tangent at the phase transition off the current fit spans the
     view and follows it, hidden while the negative branch is concave."""
     from pyqtgraph import InfiniteLine
+    from test_multifractal_window import _broken_pair
 
     from dynamix.shell.multifractal_window import WheelAxisViewBox
-    from test_multifractal_window import _broken_pair
 
     window = SpectrumWindow(*_pair())
     qtbot.addWidget(window)
@@ -368,59 +336,17 @@ def _per_scale_set(L=128.0, scales=(2.0, 4.0, 8.0, 16.0, 32.0)):
     return {"synthetic": {"mods": mods, "scales": np.asarray(scales), "weights": None}}, h, D
 
 
-def test_the_gaussian_ensemble_has_a_gamma_knob_and_a_per_point_readout(qtbot):
-    from dynamix.core.nonconcave import gaussian_ensemble
-
-    sets, _h, _D = _per_scale_set()
-    hd_std, hd_cmax = _pair()
-    window = SpectrumWindow(hd_std, hd_cmax, log2_L=7.0, per_scale=sets)
-    qtbot.addWidget(window)
-    assert window.gaussian_check.isEnabled() and not window.gaussian_check.isChecked()
-    assert window.gamma_max_spin.value() == 8.0 and window.gamma_steps_spin.value() == 5
-    assert list(window._gammas()) == [0.5, 1.0, 2.0, 4.0, 8.0]
-    window.gaussian_check.setChecked(True)
-    pts = window._gaussian_points
-    assert len(pts.data) > 0 and "Ensemble candidates (synthetic, γ ≤ 8)" in _legend_names(window._plot)
-    assert window._gamma_readout.text() == f"{len(pts.data)} points · click or hover one for its γ"
-    q = hd_std["q_list"]
-    lo, hi = window._scale_window()
-    grid = np.linspace(q.min() - 16.0, q.max() + 16.0, 81)
-    g = gaussian_ensemble(sets["synthetic"]["mods"], sets["synthetic"]["scales"], grid,
-                          window._gammas(), lo, hi, length_px=128.0)
-    keep = np.isfinite(g["h"]) & np.isfinite(g["D"]) & (g["D"] >= 0.0)
-    assert len(pts.data) == int(keep.sum())
-    assert all(isinstance(spot.data(), tuple) and len(spot.data()) == 2 for spot in pts.points()[:5])
-    window.gamma_max_spin.setValue(4.0)
-    window.gamma_steps_spin.setValue(3)
-    assert list(window._gammas()) == [1.0, 2.0, 4.0]
-    assert "Ensemble candidates (synthetic, γ ≤ 4)" in _legend_names(window._plot)
-    point = pts.points()[0]
-    window._on_gaussian_point(pts, [point])
-    q0, gamma0 = point.data()
-    assert window._gamma_readout.text().startswith(f"γ = {gamma0:g}, q = {q0:.2f}: h = ")
-    window.gaussian_check.setChecked(False)
-    assert len(pts.data) == 0 and window._gamma_readout.text() == ""
 
 
-def test_the_sup_is_the_default_table_and_the_ensemble_s_default_set(qtbot):
+def test_the_sup_is_the_default_table(qtbot):
     """A WTMM result's construction window opens on the sup: the Table lists sup (cmax) first and
-    fits it, and the hidden chooser of the ensemble's set reads the sup chains first; no-sup stays
-    one pick away."""
-    from test_samples import _line
-
-    from dynamix.model.samples import CHAINS, CHAINS_SUP, sample_sets
-
+    fits it; no-sup stays one pick away."""
     hd_std, hd_cmax = _pair()
-    scales = np.array([2.0, 4.0, 8.0, 16.0])
-    sets = sample_sets({"scales": scales, "chains": _chains(scales), "params": {},
-                        "extrema": [_line([1.0, 3.0, 2.0, 2.5, 1.0, 0.5]) for _ in scales]})
-    window = SpectrumWindow(hd_std, hd_cmax, log2_L=7.0, per_scale=sets)
+    window = SpectrumWindow(hd_std, hd_cmax, log2_L=7.0)
     qtbot.addWidget(window)
     combo = window._table_combo
     assert [combo.itemText(i) for i in range(combo.count())] == ["sup (cmax)", "no-sup (std)"]
     assert window._current_hd() is hd_cmax and window.drawn_fit()["table"] == "cmax"
-    assert window.ld_source_combo.currentText() == CHAINS_SUP
-    assert window.ld_source_combo.itemText(1) == CHAINS
     combo.setCurrentText("no-sup (std)")
     assert window._current_hd() is hd_std and window.drawn_fit()["table"] == "std"
 
@@ -439,9 +365,9 @@ def test_kink_bands_shade_the_jump_in_h_and_clear(qtbot):
         assert band.getRegion() == pytest.approx((k["h_lo"], k["h_hi"]))
     window.kink_check.setChecked(False)
     assert window._kink_bands == []
-    bare = SpectrumWindow(h_map=_h_map())                   # no tables: no kinks, no ensemble
+    bare = SpectrumWindow(h_map=_h_map())                   # no tables: no kinks
     qtbot.addWidget(bare)
-    assert bare.kink_check is None and bare.gaussian_check is None
+    assert bare.kink_check is None
 
 
 def test_the_main_window_seeds_gamma_from_a_leaders_result():
@@ -464,69 +390,8 @@ def test_named_tables_fill_the_construction_windows_choice(qtbot):
     assert lone._one_table
 
 
-def test_the_methods_published_fits_are_drawn_on_the_four_panels_and_named(qtbot):
-    """A fit a method's tool publishes lands on τ(q), h(q), c(q) and D(h) (points and the
-    Legendre hull) in its own hue, named in the legend; a redraw replaces it, dropping the name
-    removes it."""
-    q = np.arange(-2.0, 4.01, 0.5)
-    fit = {"name": "L1 · leaders", "kind": "structure functions", "q": q, "tau": 0.5 * q - 2,
-           "h": np.full(q.size, 0.5), "D": np.full(q.size, 2.0), "cq": np.zeros(q.size),
-           "hull": {"h": np.array([0.5, 0.5]), "D": np.array([2.0, 2.0])}}
-    window = SpectrumWindow(h_map=_h_map(), fits=[fit])
-    qtbot.addWidget(window)
-    assert set(window.method_plots) == {"tau", "h", "cq"}
-    items = window._fit_items["L1 · leaders"]
-    np.testing.assert_allclose(items["tau"].getData()[1], 0.5 * q - 2)
-    np.testing.assert_allclose(items["D"].getData()[0], 0.5)
-    assert items["tau"] in window.method_plots["tau"].listDataItems() and items["D"] in window._plot.listDataItems()
-    names = [name for _item, name in window._in_legend["order"]]
-    assert "L1 · leaders" in names and "L1 · leaders (D**, envelope)" not in names   # hulls wait for the switch
-    window._hull_check.setChecked(True)
-    assert "L1 · leaders (D**, envelope)" in [name for _item, name in window._in_legend["order"]]
-    other = {**fit, "name": "L1 · log-cumulants", "tau": 0.4 * q - 2, "hull": None}
-    window.set_fits([{**fit, "tau": 0.6 * q - 2}, other])
-    np.testing.assert_allclose(window._fit_items["L1 · leaders"]["tau"].getData()[1], 0.6 * q - 2)
-    assert len(window._fit_items) == 2 and window._fit_items["L1 · log-cumulants"]["hull"].getData()[0] is None \
-        or len(window._fit_items["L1 · log-cumulants"]["hull"].getData()[0]) == 0
-    window.set_fits([other])
-    assert list(window._fit_items) == ["L1 · log-cumulants"]
-    assert "L1 · leaders" not in [name for _item, name in window._in_legend["order"]]
 
 
-def test_a_published_fit_draws_nothing_here_and_the_construction_stays(qtbot, clean_registry):
-    """The construction window draws only what is sent to the D(h) comparison: a fit a tool
-    publishes is kept by the main window and never drawn here, whether the window was open or
-    opens after; the canonical points with their bars stay the primary, and the Show menu and the
-    Spectra… list, which only list fits handed to the window, are hidden."""
-    from dynamix.shell.main_window import MainWindow
-    from test_fitting_tools_shell import _leaders_result
-
-    win = MainWindow(steps=())
-    qtbot.addWidget(win)
-    std, cmax = _pair()
-    win._active_result = {**_leaders_result(), "hd_std": std, "hd_cmax": cmax}
-    win._on_dh_button_clicked()
-    cw = win._spectrum_construction_window
-    qtbot.addWidget(cw)
-    cw.show()
-    q = np.arange(-2.0, 4.01, 0.5)
-    win._on_fit_published({"name": "L1 · leaders", "q": q, "tau": 0.5 * q - 2, "h": np.full(q.size, 0.5),
-                           "D": np.full(q.size, 2.0), "cq": np.zeros(q.size)})
-    assert "L1 · leaders" in win._published_fits and cw._fit_items == {}
-    assert not cw.show_button.isVisibleTo(cw) and not cw.spectra_button.isVisibleTo(cw)
-    fit = cw.current_fit()
-    finite = np.isfinite(fit["h"]) & np.isfinite(fit["D"])
-    np.testing.assert_allclose(cw._canon_curve.getData()[1], fit["D"][finite])
-    np.testing.assert_allclose(cw._canon_err.opts["height"], 2.0 * np.nan_to_num(fit["D_err"][finite]))
-    names = _legend_names(cw._plot)
-    assert names[0] == "canonical (Arneodo direct)" and "L1 · leaders" not in names
-    win._on_dh_button_clicked()                                      # opened again: still nothing
-    again = win._spectrum_construction_window
-    qtbot.addWidget(again)
-    assert again._fit_items == {} and _legend_names(again._plot) == names
-    again.set_fits([{"name": "handed", "q": q, "tau": 0.5 * q - 2, "h": np.full(q.size, 0.5),
-                     "D": np.full(q.size, 2.0), "cq": np.zeros(q.size)}])
-    assert again.show_button.isVisibleTo(again) and again.spectra_button.isVisibleTo(again)
 
 
 def test_a_leaders_h_map_is_the_gmwlp_and_its_histogram_says_so(qtbot):
@@ -542,22 +407,6 @@ def test_a_leaders_h_map_is_the_gmwlp_and_its_histogram_says_so(qtbot):
     assert plain._hist_label.startswith("microcanonical histogram")
 
 
-def test_published_hulls_follow_the_hull_checkbox(qtbot):
-    """A published fit's Legendre hull draws only while the construction's own hull is asked
-    for: the checkbox rules every hull on the panel."""
-    from dynamix.core import spectra
-    window = SpectrumWindow(*_pair())
-    qtbot.addWidget(window)
-    fit = window.current_fit()
-    q = np.asarray(fit["q_list"], dtype=np.float64)
-    window.set_fits([{"name": "other · std", "q": q, "tau": fit["tau"], "h": fit["h"], "D": fit["D"],
-                      "cq": spectra.specific_heat(q, fit["tau"]), "hull": spectra.legendre_dh(q, fit["tau"])}])
-    item = window._fit_items["other · std"]["hull"]
-    assert not item.isVisible()
-    window._hull_check.setChecked(True)
-    assert item.isVisible()
-    window._hull_check.setChecked(False)
-    assert not item.isVisible()
 
 
 def test_the_four_panels_sit_in_a_two_by_two_grid(qtbot):
@@ -584,42 +433,14 @@ def test_the_frame_switch_reads_the_exponents_in_the_integrated_frame(qtbot):
     assert window._frame_combo.currentText() == "original"
 
 
-def test_published_fits_never_set_the_panels_extent(qtbot):
-    """A method's published fit (a log-cumulant extrapolation past a phase transition shoots far
-    out) draws without widening the view: the window's own curves set the range."""
-    window = SpectrumWindow(*_pair())
-    qtbot.addWidget(window)
-    q = np.arange(-2.0, 4.01, 0.5)
-    window.set_fits([{"name": "far", "q": q, "tau": 1e3 * q, "h": 1e3 * np.ones(q.size), "D": 1e3 * np.ones(q.size),
-                      "cq": 1e3 * np.ones(q.size), "hull": None}])
-    for plot in (window._plot, *window.method_plots.values()):
-        bounds = plot.getViewBox().childrenBounds()
-        assert bounds[1] is None or bounds[1][1] < 100
 
 
-def test_the_show_menu_hides_a_published_spectrum(qtbot):
-    window = SpectrumWindow(*_pair())
-    qtbot.addWidget(window)
-    q = np.arange(-2.0, 4.01, 0.5)
-    fit = {"name": "L1 · leaders", "q": q, "tau": 0.5 * q - 2, "h": np.full(q.size, 0.5), "D": np.full(q.size, 2.0),
-           "cq": np.zeros(q.size), "hull": {"h": np.array([0.4, 0.6]), "D": np.array([2.0, 2.0])}}
-    window.set_fits([fit])
-    window._hull_check.setChecked(True)
-    action = next(a for a in window.show_menu.actions() if a.text() == "L1 · leaders")
-    items = window._fit_items["L1 · leaders"]
-    assert action.isChecked() and all(items[k].isVisible() for k in ("tau", "h", "cq", "D", "hull"))
-    action.setChecked(False)
-    assert not any(items[k].isVisible() for k in ("tau", "h", "cq", "D", "hull"))
-    assert "L1 · leaders" not in [name for _item, name in window._in_legend["order"]]
-    action.setChecked(True)
-    assert items["D"].isVisible() and items["hull"].isVisible()
-    window.set_fits([])
-    assert not [a for a in window.show_menu.actions() if a.text() == "L1 · leaders"]
 
 
 def test_the_local_cubic_legendre_draws_on_its_switch(qtbot):
-    from dynamix.core import spectra
     from test_multifractal_window import _hd_q
+
+    from dynamix.core import spectra
     q = np.arange(-2.0, 2.01, 0.5)                        # nine orders: five-point windows exist
     hd = _hd_q(q, 0.5 * q - 0.1 * q * q)
     window = SpectrumWindow(hd, hd)
@@ -635,11 +456,10 @@ def test_the_local_cubic_legendre_draws_on_its_switch(qtbot):
     assert window._local_curve.getData()[0] is None or window._local_curve.getData()[0].size == 0
 
 
-def test_the_kink_geometry_draws_the_tangents_and_the_chord_and_reads_the_departure(qtbot):
+def test_the_kink_geometry_draws_the_tangents_and_the_chord(qtbot):
     """Touchette & Beck 2006 Figs. 2 and 3 on the construction: the window's own τ(q), h(q) and
     c(q) sit on the method panels, the two one-sided tangents at q_c on τ(q), the envelope's
-    chord across (h_l, h_h) on D(h) once D** is asked for, and a published generalized spectrum
-    is read against the envelope for where it leaves it."""
+    chord across (h_l, h_h) on D(h) once D** is asked for."""
     from test_multifractal_window import _hd_q
     q = np.arange(-3.0, 3.01, 0.5)
     hd = _hd_q(q, np.where(q < 0, 0.8 * q, 0.3 * q))
@@ -657,10 +477,6 @@ def test_the_kink_geometry_draws_the_tangents_and_the_chord_and_reads_the_depart
     assert window._chord.isVisible()
     np.testing.assert_allclose(window._chord.getData()[0], [0.3, 0.8], atol=1e-6)
     assert "h_l = 0.300" in window._kink_label.toPlainText() and "h_h = 0.800" in window._kink_label.toPlainText()
-    h = np.linspace(0.2, 0.9, 71)
-    window.set_fits([{"name": "gen", "kind": "generalized spectrum", "h": h,
-                      "D": np.where((h >= 0.4) & (h <= 0.7), -5.0, 5.0)}])
-    assert "leaves D** on (0.40, 0.70)" in window._kink_label.toPlainText()
 
 
 def test_the_kink_geometry_has_its_own_switch(qtbot):
@@ -679,7 +495,6 @@ def test_the_kink_geometry_has_its_own_switch(qtbot):
 
 
 def test_construction_controls_wrap_inside_the_screen(qtbot):
-    from PySide6 import QtCore
     from dynamix.shell.window_fit import fit_to_screen
 
     window = SpectrumWindow(*_pair(), h_map=_h_map(), chains=_chains(np.arange(1, 5)),
@@ -698,30 +513,3 @@ def test_construction_controls_wrap_inside_the_screen(qtbot):
     controls = window.layout().itemAt(0).layout()
     assert controls.heightForWidth(600) > controls.heightForWidth(1200)
 
-
-def test_the_spectra_inspector_lists_the_published_spectra_and_shows_or_hides_them(qtbot):
-    """The Spectra button opens a small window kept in front of the construction, one checkable
-    row per published spectrum; a row and the spectrum's Show action follow each other."""
-    from PySide6 import QtCore
-
-    window = SpectrumWindow(*_pair())
-    qtbot.addWidget(window)
-    q = np.arange(-2.0, 4.01, 0.5)
-    fits = [{"name": n, "q": q, "tau": 0.5 * q - 2, "h": np.full(q.size, 0.5), "D": np.full(q.size, 2.0),
-             "cq": np.zeros(q.size)} for n in ("L1 · leaders", "L1 · p-leaders")]
-    window.set_fits(fits)
-    window.spectra_button.click()
-    inspector = window.spectra_inspector
-    flags = inspector.windowFlags()
-    assert flags & QtCore.Qt.WindowType.WindowType_Mask == QtCore.Qt.WindowType.Tool
-    assert flags & QtCore.Qt.WindowType.WindowStaysOnTopHint and inspector.parentWidget() is window
-    rows = [inspector.list.item(i) for i in range(inspector.list.count())]
-    assert [r.text() for r in rows] == ["L1 · leaders", "L1 · p-leaders"]
-    assert all(r.checkState() == QtCore.Qt.CheckState.Checked for r in rows)
-    rows[0].setCheckState(QtCore.Qt.CheckState.Unchecked)
-    assert not window._fit_items["L1 · leaders"]["D"].isVisible()
-    assert not next(a for a in window.show_menu.actions() if a.text() == "L1 · leaders").isChecked()
-    next(a for a in window.show_menu.actions() if a.text() == "L1 · leaders").setChecked(True)
-    assert inspector.list.item(0).checkState() == QtCore.Qt.CheckState.Checked
-    window.set_fits(fits[1:])
-    assert [inspector.list.item(i).text() for i in range(inspector.list.count())] == ["L1 · p-leaders"]

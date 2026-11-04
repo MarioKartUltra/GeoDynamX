@@ -127,7 +127,7 @@ def _census(win) -> dict:
         "tool objects": sum(isinstance(o, tools) for o in objects),
         "shared-range subscriptions": shared.receivers(QtCore.SIGNAL("changed(double,double,PyObject)")),
         "connections on the long-lived objects": _receivers(win) + _receivers(shared) + _receivers(app),
-        "registered fits": len(win._published_fits),
+        "rows on Spectra": len(win.spectra_board),
         "running jobs": QtCore.QThreadPool.globalInstance().activeThreadCount(),
         "python objects": len(objects),
     }
@@ -161,7 +161,7 @@ def _round(qtbot, win, wtmm, leaders, k: int) -> None:
     QtCore.QThreadPool.globalInstance().waitForDone(30000)
     qtbot.wait(1)
     assert generalized.current_fit() is None
-    assert not any(f.get("kind") == "generalized spectrum" for f in win._published_fits.values())
+    assert not any(e.kind == "generalized" for e in win.spectra_board.board.entries("live"))
     win._on_generalized_button_clicked()            # released below by the layer switch, mid-compute
     win._generalized_window.apply_button.click()
     win._cumulants_window.hide()
@@ -179,7 +179,7 @@ def test_a_session_of_fitting_tools_returns_to_its_baseline_every_round(qtbot, s
     _round(qtbot, win, wtmm, leaders, 0)           # the first round also fills the caches
     baseline = _census(win)
     baseline.pop("python objects")
-    assert baseline["tool objects"] == 0 and baseline["registered fits"] == 0
+    assert baseline["tool objects"] == 0                      # the live rows on Spectra are session state, one per producer, steady below
     assert baseline["running jobs"] == 0 and baseline["shared-range subscriptions"] == 0
     counts = []
     for k in range(1, ROUNDS):

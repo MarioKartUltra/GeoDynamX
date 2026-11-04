@@ -766,7 +766,7 @@ def test_the_fitter_lists_the_other_layers_landed_methods_to_send(geo_window, qt
     win._on_dh_button_clicked()
     construction = win._spectrum_construction_window
     assert [s["name"] for s in construction._landed] == [sources[0]["name"]]
-    assert [n for _c, n, _f in construction._board_legend] == [sent.name]
+    assert [e.name for e in win.spectra_board.board.entries("pinned")] == [sent.name]
 
 
 def test_show_v_chains_and_the_layers_v_chains_row_are_one_switch(geo_window, qtbot):
