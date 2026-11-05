@@ -82,7 +82,8 @@ def test_record_and_saved_round_trip_through_json():
     rec = json.loads(json.dumps(s.record()))
     assert rec["kind"] == "canonical" and rec["type"] == "function" and rec["state"] == "live"
     assert rec["symbology"] == {"colour": "#aabbcc", "marker": "s", "marker_size": 6.0, "line": "dashed",
-                                "line_width": 2.0, "bars": True, "tangent": True}
+                                "line_width": 2.0, "tangent_line": "dashed", "tangent_width": 1.2,
+                                "tangent_label": "value", "tangent_label_pos": None, "bars": True, "tangent": True}
     assert rec["tangent_origin"] == "chosen" and "origin" not in rec["tangent"] and rec["scale_window"] == [1.0, 5.0]
     back = Spectrum.from_saved(json.loads(json.dumps(s.saved())))
     assert back.state == "pinned" and back.key == s.key and back.same_fit_as(s)
@@ -158,7 +159,13 @@ def test_partition_functions_validate_and_record():
 
 
 def test_symbology_validates():
-    assert Symbology().as_dict() == {"marker": "o", "marker_size": 4.0, "line": "solid", "line_width": 1.4}
+    assert Symbology().as_dict() == {"marker": "o", "marker_size": 4.0, "line": "solid", "line_width": 1.4,
+                                     "tangent_line": "dashed", "tangent_width": 1.2, "tangent_label": "value",
+                                     "tangent_label_pos": None}
+    moved = Symbology(tangent_label="full", tangent_label_pos=(0.5, 1))
+    assert moved.tangent_label_pos == [0.5, 1.0] and moved.tangent_label == "full"
+    with pytest.raises(ValueError):
+        Symbology(tangent_label="sometimes")
     with pytest.raises(ValueError):
         Symbology(marker="star")
     with pytest.raises(ValueError):

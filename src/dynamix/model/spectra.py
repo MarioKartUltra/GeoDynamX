@@ -85,26 +85,44 @@ def _identity_text(identity: dict) -> str:
 
 @dataclass
 class Symbology:
-    """How a row draws beyond its colour: the marker and its size, the line and its width."""
+    """How a row draws beyond its colour: the marker and its size, the line and its width, the
+    tangent's line and width, its label (off, the intercept's value alone, or the full statement)
+    and where the label was dragged to (None: at the intercept, x = 0)."""
 
     marker: str = "o"
     marker_size: float = 4.0
     line: str = "solid"
     line_width: float = 1.4
+    tangent_line: str = "dashed"
+    tangent_width: float = 1.2
+    tangent_label: str = "value"
+    tangent_label_pos: "list | None" = None
 
     MARKERS = ("o", "s", "t", "d", "x", "none")
     LINES = ("none", "solid", "dashed", "dotted")
+    TANGENT_LINES = ("solid", "dashed", "dotted")
+    LABELS = ("off", "value", "full")
 
     def __post_init__(self) -> None:
         if self.marker not in self.MARKERS:
             raise ValueError(f"unknown marker {self.marker!r}; expected one of {self.MARKERS}")
         if self.line not in self.LINES:
             raise ValueError(f"unknown line {self.line!r}; expected one of {self.LINES}")
+        if self.tangent_line not in self.TANGENT_LINES:
+            raise ValueError(f"unknown tangent line {self.tangent_line!r}; expected one of {self.TANGENT_LINES}")
+        if self.tangent_label not in self.LABELS:
+            raise ValueError(f"unknown tangent label {self.tangent_label!r}; expected one of {self.LABELS}")
         self.marker_size, self.line_width = float(self.marker_size), float(self.line_width)
+        self.tangent_width = float(self.tangent_width)
+        if self.tangent_label_pos is not None:
+            x, y = self.tangent_label_pos
+            self.tangent_label_pos = [float(x), float(y)]
 
     def as_dict(self) -> dict:
         return {"marker": self.marker, "marker_size": self.marker_size, "line": self.line,
-                "line_width": self.line_width}
+                "line_width": self.line_width, "tangent_line": self.tangent_line,
+                "tangent_width": self.tangent_width, "tangent_label": self.tangent_label,
+                "tangent_label_pos": self.tangent_label_pos}
 
 
 @dataclass(eq=False)

@@ -243,3 +243,70 @@ def test_an_export_chooses_panels_and_rows_and_puts_them_back(qtbot, host):
         assert record["panels"] == ["D(h)"] and [r["name"] for r in record["spectra"]] == ["generalized"]
     assert window.shown_panels() == ("D(h)", "tau") and [r["name"] for r in window.drawn_spectra()] == [
         "canonical · A", "generalized"]
+
+
+def test_rows_draw_top_first_and_move_by_drop(qtbot, host):
+    board = host.spectra_board
+    a = board.add(_canonical())
+    b = board.add(_generalized())
+    window = _window(qtbot, host)
+    z_of = {}
+    for plot, item in window._items:
+        if plot is window.plots["D(h)"] and isinstance(item, pg.ScatterPlotItem):
+            z_of.setdefault(round(item.zValue()), item)
+    assert sorted(z_of) == [1, 2]                                   # the top row (a) in front of the second
+    window.move_rows([b], 0)
+    assert [e.key for e in board.entries()] == [b, a]
+    assert window.model.key_at(0) == b
+    window.select_keys([a])
+    window._drop_selected_at(0)
+    assert [e.key for e in board.entries()] == [a, b]
+
+
+def test_the_tangent_label_is_the_intercept_s_number_and_can_be_moved_or_hidden(qtbot, host):
+    from dynamix.model.spectra import Symbology
+
+    board = host.spectra_board
+    k = board.add(_canonical())
+    window = _window(qtbot, host)
+    window.set_tangent_at(k, 2.0)
+    t = board.get(k).tangent
+    labels = [it for p, it in window._items if p is window.plots["D(h)"] and isinstance(it, pg.TextItem)]
+    assert len(labels) == 1 and labels[0].toPlainText() == f"{t['intercept']:.3g}"
+    assert (labels[0].pos().x(), labels[0].pos().y()) == (0.0, t["intercept"])     # at h = 0
+    window._on_label_moved(k, 0.5, 1.25)                              # dragged: kept on the row
+    assert board.get(k).symbology.tangent_label_pos == [0.5, 1.25]
+    labels = [it for p, it in window._items if p is window.plots["D(h)"] and isinstance(it, pg.TextItem)]
+    assert (labels[0].pos().x(), labels[0].pos().y()) == (0.5, 1.25)
+    board.set_symbology(k, Symbology(tangent_label="full", tangent_line="dotted", tangent_width=2.5))
+    labels = [it for p, it in window._items if p is window.plots["D(h)"] and isinstance(it, pg.TextItem)]
+    assert labels[0].toPlainText().startswith("q = 2:") and (labels[0].pos().x(), labels[0].pos().y()) == (0.0, t["intercept"])
+    line = window._tangents[0][0]
+    assert line.opts["pen"].style() == QtCore.Qt.PenStyle.DotLine and line.opts["pen"].widthF() == 2.5
+    board.set_symbology(k, Symbology(tangent_label="off"))
+    assert not [it for p, it in window._items if p is window.plots["D(h)"] and isinstance(it, pg.TextItem)]
+    assert len(window._tangents) == 1                                 # the line stays, the label goes
+    assert board.get(k).record()["symbology"]["tangent_label"] == "off"
+
+
+def test_reference_lines_paper_background_and_the_floating_list(qtbot, host):
+    from dynamix.shell.theme import current
+
+    board = host.spectra_board
+    board.add(_canonical())
+    window = _window(qtbot, host)
+    lines = [(line.angle, float(line.value())) for line, _d in window._reference_lines
+             if line.scene() is window.plots["D(h)"].scene()]
+    assert sorted(lines) == [(0, 0.0), (0, 2.0), (90, 0.0)]            # D = 0, D = 2 and h = 0
+    assert not window.paper
+    window.paper_check.setChecked(True)
+    assert window.paper and window.plots["D(h)"].backgroundBrush().color().name() == current().ink
+    assert window.plots["D(h)"].getAxis("left").textPen().color().name() == current().ground
+    window.paper_check.setChecked(False)
+    assert window.plots["D(h)"].backgroundBrush().color().name() == current().ground
+    assert window.splitter.widget(0) is window.left and not window.left.isWindow()
+    window.set_list_floating(True)
+    assert window.left.isWindow() and window.float_check.isChecked() and window.left.isVisible()
+    assert window.model.rowCount() == 1                               # the list still works afloat
+    window.set_list_floating(False)
+    assert not window.left.isWindow() and window.splitter.widget(0) is window.left
