@@ -1422,6 +1422,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.roi_panel.roiActivated.connect(self._on_roi_activated)
         self.roi_panel.childRequested.connect(self._on_roi_child_create)
         self.roi_panel.placeRequested.connect(self._on_roi_place_arm)
+        self.roi_panel.drawRequested.connect(self._on_roi_draw_arm)
         self.roi_panel.placementSizeEdited.connect(self._on_roi_size_edited)
         self.roi_panel.valuesEdited.connect(self._on_roi_values_edited)
         self.roi_panel.closeRequested.connect(self._on_roi_panel_closed)
@@ -7616,6 +7617,15 @@ both ``Canvas`` signals report the
         spec = self.roi_panel.values()
         if spec is not None:
             self._on_roi_values_edited(spec)
+
+    def _on_roi_draw_arm(self) -> None:
+        """The panel's "Draw box": the next plain drag on the raster draws the ROI box, through
+        the ⌘-drag's own path, and the panel shows what it drew."""
+        if self.field is None:
+            return
+        self.canvas.disarm_roi_placement()
+        self.canvas.arm_roi_drawing()
+        self._notify("drag a box on the raster", "status")
 
     def _on_roi_place_arm(self, h: int, w: int) -> None:
         """The panel's "Place box": arm the same hover ghost the wtmm2d_roi drop uses, but in

@@ -68,6 +68,8 @@ class RoiPanel(QtWidgets.QFrame):
     #: Arm the hover-ghost placement for the panel's current (h, w) -- the click repositions
     #: row/col in these fields (never creates anything by itself).
     placeRequested = QtCore.Signal(int, int)
+    #: "Draw box": the next plain drag on the raster draws the box and fills these fields.
+    drawRequested = QtCore.Signal()
     placementSizeEdited = QtCore.Signal(int, int)
 
     #: The fields currently describe a legal ROI (same dict shape as ``createRequested``).
@@ -183,6 +185,13 @@ class RoiPanel(QtWidgets.QFrame):
         # "Place box": arm a hover ghost of the current h x w on the canvas (the
         # armed-placement gesture the wtmm2d_roi drop already has); the click sets
         # row/col in these fields -- it never creates anything by itself.
+        # "Draw box": arm the canvas so the next plain drag draws the box (the ⌘-drag without the
+        # key); the four fields take what was drawn, nothing is created.
+        self.draw_button = QtWidgets.QPushButton("Draw box")
+        self.draw_button.setToolTip("Drag a box on the raster; these fields take what you drew (the same as a "
+                                    "⌘-drag). Nothing runs until Save.")
+        self.draw_button.clicked.connect(lambda _c=False: self.drawRequested.emit())
+        column.addWidget(self.draw_button)
         self.place_button = QtWidgets.QPushButton("Place box")
         self.place_button.clicked.connect(self._on_place_clicked)
         column.addWidget(self.place_button)

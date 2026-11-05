@@ -774,6 +774,9 @@ class Canvas(pg.GraphicsLayoutWidget):
     #: ``(row, col, h, w)`` in image pixels, same shape as ``roiDrawn``.
     roiPlaced = QtCore.Signal(int, int, int, int)
     _roi_place = None            # (h, w) while placement is armed; class default = off
+    #: The panel's "Draw box" armed the next plain left drag to draw the ROI box, the ⌘-drag's
+    #: own press and release path with no modifier; it disarms when that drag ends.
+    _roi_draw_armed = False
 
     #: A plain click or shift-click finished -- the picked chain
     #: INDEX into :meth:`set_pick_chains`'s own list, or ``None`` on a miss, plus whether Shift
@@ -1258,7 +1261,7 @@ class Canvas(pg.GraphicsLayoutWidget):
 
     def _roi_modifier_held(self, event) -> bool:
         return (event.button() == QtCore.Qt.MouseButton.LeftButton
-                and bool(event.modifiers() & ROI_MODIFIER)
+                and (bool(event.modifiers() & ROI_MODIFIER) or self._roi_draw_armed)
                 and self._field is not None)
 
     def _data_xy(self, event) -> tuple[float, float]:
@@ -2051,6 +2054,14 @@ a bounded gather of at most :attr:`draw_cap` chains per
     def disarm_roi_placement(self) -> None:
         self._roi_place = None
 
+    def arm_roi_drawing(self) -> None:
+        """The panel's "Draw box": the next plain left drag draws the ROI box exactly as a ⌘-drag
+        does and disarms itself when it ends."""
+        self._roi_draw_armed = True
+
+    def disarm_roi_drawing(self) -> None:
+        self._roi_draw_armed = False
+
     def _roi_place_origin(self, xy, h: int, w: int) -> tuple[int, int]:
         """Top-left of an ``h``x``w`` box centred on data-space ``xy``, clamped inside the field."""
         x, y = self._roi_index(xy)             # pin-in-place: the cursor is file-absolute
@@ -2591,6 +2602,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         """
         if self._roi_press is not None:
             press, self._roi_press = self._roi_press, None
+            self._roi_draw_armed = False           # an armed Draw box is spent by its drag
             row, col, h, w = roi_from_corners(self._roi_index(press),
                                               self._roi_index(self._data_xy(event)),
                                               self._field_shape())

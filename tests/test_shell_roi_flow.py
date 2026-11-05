@@ -1468,3 +1468,52 @@ def test_roi_place_origin_centers_the_box_on_the_cursor(qtbot):
     canvas.set_field(np.zeros((32, 32), dtype=np.float32))
     row, col = canvas._roi_place_origin((10.0, 10.0), 3, 3)
     assert (row, col) == (9, 9)                    # pixels 9,10,11 centred on 10
+
+
+def test_an_armed_draw_box_makes_a_plain_drag_the_roi_gesture_once(qtbot, canvas):
+    """The panel's "Draw box": armed, the next plain drag draws the box through the ⌘-drag's own
+    path, emits the same rectangle and disarms itself; a plain drag before or after it emits
+    nothing."""
+    from dynamix.shell.canvas import ROI_MODIFIER
+
+    none = QtCore.Qt.KeyboardModifier.NoModifier
+    start, end = (140.0, 160.0), (300.0, 280.0)
+
+    def home():                                                        # a plain drag pans: undo it
+        canvas.view.setRange(xRange=(0, _FIELD_SHAPE[1]), yRange=(0, _FIELD_SHAPE[0]), padding=0)
+
+    with qtbot.waitSignal(canvas.roiDrawn, timeout=1000) as cmd:
+        _drag(canvas, start, end, ROI_MODIFIER)
+    canvas.arm_roi_drawing()
+    assert canvas._roi_draw_armed
+    with qtbot.waitSignal(canvas.roiDrawn, timeout=1000) as plain:
+        _drag(canvas, start, end, none)
+    assert plain.args == cmd.args and not canvas._roi_draw_armed
+    with qtbot.assertNotEmitted(canvas.roiDrawn):                      # spent: the next drag pans
+        _drag(canvas, start, end, none)
+    home()
+    canvas.arm_roi_drawing()
+    canvas.disarm_roi_drawing()
+    with qtbot.assertNotEmitted(canvas.roiDrawn):
+        _drag(canvas, start, end, none)
+    home()
+    with qtbot.waitSignal(canvas.roiDrawn, timeout=1000) as again:    # the ⌘-drag is untouched
+        _drag(canvas, start, end, ROI_MODIFIER)
+    assert again.args == cmd.args
+
+
+def test_the_panel_s_draw_box_arms_the_canvas_through_the_main_window(qtbot, clean_registry):
+    from dynamix.shell.main_window import MainWindow
+
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    assert win.roi_panel.draw_button.text() == "Draw box"
+    win.field = None
+    win.roi_panel.draw_button.click()
+    assert not win.canvas._roi_draw_armed                           # no raster: nothing to draw on
+    from test_shell_window import _bare_field
+
+    win.field = _bare_field()
+    win.canvas.set_field(np.asarray(win.field.values, dtype=np.float32))
+    win.roi_panel.draw_button.click()
+    assert win.canvas._roi_draw_armed
