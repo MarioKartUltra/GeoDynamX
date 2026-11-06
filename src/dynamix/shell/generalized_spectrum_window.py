@@ -82,7 +82,14 @@ class _Job(QtCore.QRunnable):
             e, s = self.entry, self.settings
             counts = ([np.full(np.size(m), w) for m, w in zip(e["mods"], e["weights"])]
                       if e.get("weights") is not None else None)
-            g = gaussian_ensemble(e["mods"], e["scales"], s["q"], s["gamma"], s["lo"], s["hi"],
+            mods = e["mods"]
+            if s.get("frame") == "original" and s.get("lift"):
+                # The original frame: the lift a^η comes off every coefficient before the ensemble,
+                # since the quadratic weight reads each coefficient's own exponent (a shift of τ
+                # and h after the fit, the linear fits' conversion, would miss the γ(h − δ)² term).
+                mods = [np.asarray(m, dtype=np.float64) / float(a) ** float(s["lift"])
+                        for m, a in zip(mods, e["scales"])]
+            g = gaussian_ensemble(mods, e["scales"], s["q"], s["gamma"], s["lo"], s["hi"],
                                   counts_per_scale=counts, length_px=s["L"],
                                   reference_amplitude=s["amplitude"], delta_list=s["delta"],
                                   cancel=self.cancel.is_set)
@@ -99,12 +106,14 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
     fitChanged = QtCore.Signal(object)
 
     def __init__(self, sets, *, log2_L=None, levels=None, source="", parent=None,
-                 physical_of_log2a=None):
+                 physical_of_log2a=None, gamma=0.0):
         super().__init__(parent, TOOL_WINDOW)
         show_while_inactive(self)
         self.setModal(False)
         self.setWindowTitle(f"Generalized spectrum — {source}")
         self._sets, self._source = sets, source
+        #: The coefficient lift η the transform applied; the original frame takes it off first.
+        self._gamma = float(gamma or 0.0)
         self._fit, self._generation, self._jobs = None, 0, {}
         self._last_name = None
         #: The last Compute's diagnosed result, replayed by :meth:`restore_tool_state` with no job.
@@ -129,6 +138,14 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
                                              "per-scale mean of ln|T| on ln(a/L) (Leonarduzzi et al. 2019), or the "
                                              "log₂ reference spin when off")
         row.addWidget(self.auto_amplitude_check)
+        row.addWidget(QtWidgets.QLabel("Frame"))
+        self.frame_combo = QtWidgets.QComboBox()
+        self.frame_combo.addItems(["original", "integrated"])
+        self.frame_combo.setEnabled(bool(self._gamma))
+        self.frame_combo.setToolTip(f"lift η = {self._gamma:g}: the original frame divides every coefficient by a^η "
+                                    "before the ensemble" if self._gamma else "lift η = 0: both frames coincide")
+        self.frame_combo.currentIndexChanged.connect(lambda _i: self._retract())
+        row.addWidget(self.frame_combo)
         layout.addLayout(row)
         self.spins = {}
         a = np.asarray(next(iter(sets.values()))["scales"], float)
@@ -502,7 +519,8 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         settings = {"q": q, "gamma": g, "h": h, "delta": d, "lo": v["log₂a min"], "hi": v["log₂a max"],
                     "L": 2**v["log₂L"],
                     "amplitude": "auto" if self.auto_amplitude_check.isChecked() else 2**v["log₂ amplitude reference"],
-                    "set": self.source_combo.currentText()}
+                    "set": self.source_combo.currentText(),
+                    "frame": self.frame_combo.currentText(), "lift": self._gamma}
         self._last_name = f"{self._source} · {self.source_combo.currentText()}, generalized spectrum"
         job = _Job(self._generation, self._sets[self.source_combo.currentText()], settings)
         job.signals.done.connect(self._completed)
@@ -554,7 +572,8 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         half = band["half_width"][solid & np.isfinite(band["half_width"])] if band is not None else np.empty(0)
         jackknife = (None if band is None else
                      {"n_refits": int(band["D"].shape[0]), "max_half_width": float(half.max()) if half.size else None})
-        self._fit = {**result, "name": self._last_name, "kind": "generalized spectrum",
+        frame = result["settings"].get("frame", "integrated") if result["settings"].get("lift") else "integrated"
+        self._fit = {**result, "name": self._last_name, "kind": "generalized spectrum", "frame": frame,
                      "valid": bool(np.isfinite(D).any()), "window": (result["settings"]["lo"], result["settings"]["hi"]),
                      "grid_bracketed": bracket,
                      "gamma_converged": {"n": n_conv, "of": n_finite, "tol": float(conv["tol"]), "per": "unit γ"},
@@ -586,7 +605,8 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
             f"{'' if result['settings']['amplitude'] == 'auto' else ' (set by hand)'}\n"
             f"{where} · {n_conv} of {n_finite} h converged in γ (fall under {conv['tol']:.3g} per unit γ at γ max) · "
             f"{int(pinned.sum())} on a q or δ limit (dots), {int(falling.sum())} still falling at γ max (open circles)\n"
-            f"{spread} · {verdict}. Negative values retained; finite-grid bounds do not prove occupied h.")
+            f"{spread} · {verdict}. Negative values retained; finite-grid bounds do not prove occupied h."
+            + (f"\nlift η = {result['settings']['lift']:g}, {frame} frame" if result["settings"].get("lift") else ""))
         self.fitChanged.emit(self._fit)
 
     def closeEvent(self, event):
@@ -601,13 +621,14 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         return {"spins": {label: float(spin.value()) for label, spin in self.spins.items()},
                 "source": self.source_combo.currentText(),
                 "auto_amplitude": bool(self.auto_amplitude_check.isChecked()),
+                "frame": self.frame_combo.currentText(),
                 "follow": bool(self.follow_check.isChecked()) if hasattr(self, "follow_check") else None,
                 "last_name": self._last_name, "result": self._last_result}
 
     def restore_tool_state(self, state: dict, stale: bool = False) -> None:
         """The controls and the last result of :meth:`tool_state`, drawn at once; ``stale`` says
         the layer landed anew since, and the readout asks for a Compute."""
-        widgets = [*self.spins.values(), self.source_combo, self.auto_amplitude_check]
+        widgets = [*self.spins.values(), self.source_combo, self.auto_amplitude_check, self.frame_combo]
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -619,6 +640,8 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
                 self.source_combo.setCurrentText(source)
             if state.get("auto_amplitude") is not None:
                 self.auto_amplitude_check.setChecked(bool(state["auto_amplitude"]))
+            if state.get("frame") in ("original", "integrated"):
+                self.frame_combo.setCurrentText(state["frame"])
         finally:
             for w in widgets:
                 w.blockSignals(False)

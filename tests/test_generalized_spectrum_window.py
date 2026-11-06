@@ -523,3 +523,38 @@ def test_the_jackknife_is_skipped_below_five_scales_and_says_so(qtbot):
     assert "leave-one-scale-out skipped: 4 scales in the window, 5 needed" in w.readout.text()
     assert _points(w.band_lo) == 0
     assert "leave-one-scale-out" not in [label.text for _, label in w.legend.items]
+
+
+def test_the_frame_choice_takes_the_lift_off_the_coefficients_before_the_ensemble(qtbot):
+    """A result computed with a lift η carries η-lifted coefficients; the original frame divides them
+    by a^η before the Gaussian ensemble, so its spectrum is the unlifted field's, and the integrated
+    frame keeps the lift; at η = 0 the choice is disabled; a change of frame retracts the fit."""
+    scales = 2.**np.arange(1, 6)
+    base = {"leaders": {"scales": scales, "mods": [np.array([a**.4, a**.8]) for a in scales]}}
+    lifted = {"leaders": {"scales": scales, "mods": [np.array([a**1.4, a**1.8]) for a in scales]}}
+    plain = GeneralizedSpectrumWindow(base, log2_L=7.)
+    qtbot.addWidget(plain)
+    assert not plain.frame_combo.isEnabled()
+    w = GeneralizedSpectrumWindow(lifted, log2_L=7., gamma=1.0)
+    qtbot.addWidget(w)
+    assert w.frame_combo.isEnabled() and w.frame_combo.currentText() == "original"
+    for win in (plain, w):
+        win.spins["q min"].setValue(-3)
+        win.spins["q max"].setValue(3)
+        win.spins["γ max"].setValue(2)
+        win.auto_amplitude_check.setChecked(False)
+        with qtbot.waitSignal(win.fitChanged, timeout=20000):
+            win.apply_button.click()
+    a, b = plain.current_fit(), w.current_fit()
+    assert b["settings"]["frame"] == "original" and b["frame"] == "original" and a.get("frame") == "integrated"
+    assert np.allclose(np.nan_to_num(a["D"]), np.nan_to_num(b["D"]), atol=1e-6)
+    assert "lift η = 1, original frame" in w.readout.text()
+    assert w.spectrum().full_name.endswith("converged, original frame") or ", original frame" in w.spectrum().full_name
+    with qtbot.waitSignal(w.fitChanged) as emitted:
+        w.frame_combo.setCurrentText("integrated")
+    assert emitted.args[0]["valid"] is False and w.current_fit() is None
+    with qtbot.waitSignal(w.fitChanged, timeout=20000, check_params_cb=lambda f: bool(f.get("valid"))):
+        w.apply_button.click()                                   # Compute retracts first, then completes
+    c = w.current_fit()
+    assert c["frame"] == "integrated" and not np.allclose(np.nan_to_num(a["D"]), np.nan_to_num(c["D"]), atol=1e-3)
+    assert w.tool_state()["frame"] == "integrated"

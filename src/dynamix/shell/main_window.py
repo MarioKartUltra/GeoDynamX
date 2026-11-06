@@ -3995,7 +3995,8 @@ both ``Canvas`` signals report the
         from dynamix.shell.generalized_spectrum_window import GeneralizedSpectrumWindow
 
         result = self._active_result or {}
-        self._open_sets_window("_generalized_window", GeneralizedSpectrumWindow, log2_L=self._log2_extent(result))
+        self._open_sets_window("_generalized_window", GeneralizedSpectrumWindow, log2_L=self._log2_extent(result),
+                               gamma=_eta_note_of(result)[0])
 
     def _on_partition_range_changed(self, lo: float, hi: float) -> None:
         window = self._spectrum_construction_window

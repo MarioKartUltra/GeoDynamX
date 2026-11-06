@@ -456,6 +456,8 @@ def generalized_entry(window, fit: dict, curve: str) -> "SentSpectrum | None":
         finite = np.isfinite(D)
         solid = np.asarray(fit["solid"], bool) if "solid" in fit else ~np.asarray(fit["boundary"], bool) & finite
         name = f"{fit['name']}, converged"
+        if (fit.get("settings") or {}).get("lift"):
+            name += f", {fit.get('frame', 'integrated')} frame"
         band = fit.get("band")
         dD = None if band is None else jackknife_se(band["D"])
     settings = {"curve": curve, **{k: _grid(v) for k, v in (fit.get("settings") or {}).items()
