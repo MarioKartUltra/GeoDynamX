@@ -76,6 +76,9 @@ class CwtLeaders:
         Param("method", ParamKind.CHOICE, default="leaders", choices=("leaders", "p-leaders"),
               choice_labels=("leaders (the cylinder sup)", "p-leaders (the cylinder L^p mean)"), label="Method",
               view=True),
+        Param("paint", ParamKind.CHOICE, default="chains", choices=("chains", "reach"),
+              choice_labels=("the chains (the maxima pixels)", "the reach (every pixel a maximum governs)"),
+              label="Paint", view=True, active_when=("measure", ("wtmm",))),
         Param("energy", ParamKind.FLOAT, default=0.99, min=0.9, max=0.999, label="Energy fraction",
               level="advanced"),
         Param("radius_k", ParamKind.FLOAT, default=1.0, min=0.5, max=2.0, label="Radius × R99", level="advanced"),
@@ -101,7 +104,7 @@ class CwtLeaders:
         "SMOOTHER": tuple(p.name for p in SMOOTHER_PARAMS),
         "LADDER": _LADDER,
         "EDGE": tuple(p.name for p in BOUNDARY_PARAMS),
-        "LEADERS": ("operator", "measure", "p", "method", "energy", "radius_k", "sup_from", "sample_stride"),
+        "LEADERS": ("operator", "measure", "p", "method", "paint", "energy", "radius_k", "sup_from", "sample_stride"),
         "MAXIMA": _MAXIMA,
         "FIT": ("fit_min", "fit_max"),
     }
@@ -312,6 +315,13 @@ class CwtLeaders:
         else:
             h_map, r2_map = _slopes(stack[fit], scales[fit], np.logical_and.reduce([valid[j] for j in fit]))
         fit_range = (float(scales[fit[0]]), float(scales[fit[-1]])) if fit else (float("nan"), float("nan"))
+        # On the maxima measure the dilation spreads each maximum's reading over its disc, so a pixel off
+        # the chains only repeats the nearest chain's value: the h-map paints the chains (the maxima pixels
+        # of the finest scale in the fit range) and keeps the dense map as the reach, a Paint choice.
+        support = np.isfinite(measured) if on_maxima else None
+        h_map_reach, r2_map_reach = h_map, r2_map
+        if on_maxima and fit:
+            h_map, r2_map = _on_chains(h_map, r2_map, support[fit[0]])
 
         sets = {"cwt-leaders": {"values": [leaders[j] for j in range(len(scales))], "valid": valid,
                                 "sup_scale": [sup_scale[j] for j in range(len(scales))]}}
@@ -324,6 +334,7 @@ class CwtLeaders:
             "energy_radius_per_scale": c, "radius_k": float(params["radius_k"]), "radii_px": radii.tolist(),
             "energy": float(params["energy"]), "sup_from_octaves": int(params["sup_from"]),
             "eta": float(params["fracint_alpha"]), "p": p, "h_min": h_min, "eta_p": eta_p, "h_from": method,
+            "paint": (str(params.get("paint", "chains")) if on_maxima else "every pixel"),
             "p_leader": (("(sum over the admitted scales of the sum of M^p over the maxima in the disc, each "
                           "weighted by the area it represents, π R(a')² over the maxima inside its own disc, over "
                           "the disc area and the finite-resolution factor)^(1/p)")
@@ -343,7 +354,7 @@ class CwtLeaders:
             "params": dict(params),
             "samples": samples, "hd_std": hd, "hd_cmax": hd, "hd_source": _HD_SOURCE_OF[method], "hd_kind": "structure",
             "_leaders": leaders, "_p_leaders": p_leaders, "_sup_scale": sup_scale, "_valid": valid, "_radii": radii,
-            "_fit": list(fit),
+            "_fit": list(fit), "_support": support, "_reach": (h_map_reach, r2_map_reach),
             "_frame": getattr(field, "frame", None), "_shape": tuple(values.shape),
             "record": record, "warnings": warnings,
         }
@@ -372,6 +383,9 @@ class CwtLeaders:
         cut = (slice(m, m + h), slice(m, m + w))
         res["_leaders"] = res["_leaders"][:, cut[0], cut[1]]
         res["_sup_scale"] = res["_sup_scale"][:, cut[0], cut[1]]
+        if res.get("_support") is not None:
+            res["_support"] = res["_support"][:, cut[0], cut[1]]
+        res["_reach"] = tuple(m[cut] for m in res["_reach"])
         if res["_p_leaders"] is not None:
             res["_p_leaders"] = res["_p_leaders"][:, cut[0], cut[1]]
         res["_valid"] = [v[cut] for v in res["_valid"]]
@@ -414,8 +428,12 @@ class CwtLeaders:
                              + ((" (p = 0)" if float(params.get("p", 0.0)) == 0.0 else " (no p-leaders in this result)")
                                 if name == "p_leader" else ""))
         idx = int(np.clip(0 if level is None else int(level), 0, len(result["scales"]) - 1))
+        keep = result["_valid"][idx]
+        support = result.get("_support")
+        if support is not None and str(params.get("paint", "chains")) == "chains":
+            keep = keep & support[idx]                       # this scale's own maxima pixels
         with np.errstate(divide="ignore", invalid="ignore"):
-            raster = np.where(result["_valid"][idx], np.log2(stack[idx]), np.nan).astype(np.float32)
+            raster = np.where(keep, np.log2(stack[idx]), np.nan).astype(np.float32)
         return {"raster": raster, "diag": {"level": idx, "scale_px": float(result["scales"][idx]),
                                            "radius_px": float(result["_radii"][idx]),
                                            "n_eff": float(result["record"]["n_eff"][idx])}}
@@ -434,6 +452,8 @@ class CwtLeaders:
             parts.append(f"h_min = {rec['h_min']:.2f}")
         if rec.get("h_from") == "p-leaders":
             parts.append("h-map of the p-leaders")
+        if rec["measure"] == "wtmm":
+            parts.append("painted on the chains" if rec.get("paint") == "chains" else "painted over the reach")
         if rec["p"] > 0:
             parts.append(f"p = {rec['p']:g}")
             if np.isfinite(rec["eta_p"]):
@@ -446,28 +466,46 @@ class CwtLeaders:
         result (the dyadic device's idiom), so a change of method recomputes nothing."""
         if "_leaders" not in result:
             return result
-        method = str(params.get("method", result["params"].get("method", "leaders")))
-        if method == result["params"].get("method", "leaders") or method not in _SET_OF:
+        own = result["params"]
+        method = str(params.get("method", own.get("method", "leaders")))
+        on_maxima = result.get("_support") is not None
+        paint = str(params.get("paint", own.get("paint", "chains"))) if on_maxima else "chains"
+        same_paint = (not on_maxima) or paint == str(own.get("paint", "chains"))
+        if (method == own.get("method", "leaders") and same_paint) or method not in _SET_OF:
             return result
         views = result.setdefault("_views", {})
-        if method not in views:
+        key = (method, paint)
+        if key not in views:
             stack = result["_p_leaders"] if method == "p-leaders" else result["_leaders"]
             if stack is None:
                 return result
             fit = list(result.get("_fit") or ())
             scales = np.asarray(result["scales"], dtype=np.float64)
-            if len(fit) >= 2:
+            if method == own.get("method", "leaders"):
+                h_map, r2_map = result["_reach"]
+            elif len(fit) >= 2:
                 h_map, r2_map = _slopes(stack[fit], scales[fit],
                                         np.logical_and.reduce([result["_valid"][j] for j in fit]))
             else:
                 h_map = np.full(result["h_map"].shape, np.nan, dtype=np.float32)
                 r2_map = h_map.copy()
-            hd = self._structure_table(result["samples"], _SET_OF[method])
-            views[method] = {**result, "h_map": h_map, "r2_map": r2_map, "hd_std": hd, "hd_cmax": hd,
-                             "hd_source": _HD_SOURCE_OF[method],
-                             "record": {**result["record"], "h_from": method},
-                             "params": {**result["params"], "method": method}}
-        return views[method]
+            reach = (h_map, r2_map)
+            if on_maxima and paint == "chains" and fit:
+                h_map, r2_map = _on_chains(h_map, r2_map, result["_support"][fit[0]])
+            hd = result["hd_std"] if method == own.get("method", "leaders") else \
+                self._structure_table(result["samples"], _SET_OF[method])
+            views[key] = {**result, "h_map": h_map, "r2_map": r2_map, "hd_std": hd, "hd_cmax": hd,
+                          "hd_source": _HD_SOURCE_OF[method], "_reach": reach,
+                          "record": {**result["record"], "h_from": method,
+                                     "paint": paint if on_maxima else "every pixel"},
+                          "params": {**result["params"], "method": method, "paint": paint}}
+        return views[key]
+
+
+def _on_chains(h_map, r2_map, support) -> tuple:
+    """The maps restricted to the maxima pixels ``support``: NaN elsewhere."""
+    keep = np.asarray(support, bool)
+    return (np.where(keep, h_map, np.nan).astype(np.float32), np.where(keep, r2_map, np.nan).astype(np.float32))
 
 
 def _slopes(stack, scales, valid) -> tuple:

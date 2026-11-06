@@ -627,3 +627,33 @@ def test_the_per_scale_outputs_are_computed_on_a_region_layer(builtins):
             # the p-leader's finite-resolution factor takes η(p) from the window's own coefficients, a
             # per-scale constant: the region's log2 map is the whole field's up to an offset
             assert np.ptp(r - full[64:160, 64:160]) < 1e-2 and abs(float(np.mean(r - full[64:160, 64:160]))) < 1.0
+
+
+def test_on_the_maxima_measure_the_h_map_paints_the_chains_and_the_reach_is_a_view(dev):
+    """The dilation spreads each maximum's reading over its disc, so off the chains a pixel only repeats
+    the nearest chain's value: the h-map and the per-scale maps paint the maxima pixels (the finest scale
+    in the fit range for the h-map, each scale's own for the per-scale maps); the dense map is the reach,
+    a view-only Paint choice built without a recompute."""
+    p = _params(dev, measure="wtmm", p=0.0)
+    res = dev.compute(_field(fbm2d(128, 0.5, seed=23)), p)
+    fit = res["_fit"]
+    support = res["_support"]
+    assert support is not None and support.shape == res["_leaders"].shape and support.dtype == bool
+    on = support[fit[0]]
+    assert on.sum() > 0 and np.isnan(res["h_map"][~on]).all()
+    reach_h, _reach_r2 = res["_reach"]
+    assert np.array_equal(np.isfinite(res["h_map"]), on & np.isfinite(reach_h))
+    assert np.allclose(res["h_map"][on], reach_h[on], equal_nan=True)
+    assert np.isfinite(reach_h).mean() > 0.9                           # the reach covers the field
+    assert res["record"]["paint"] == "chains" and "painted on the chains" in dev.reading(res, p)
+    v = dev.view(res, {**p, "paint": "reach"})
+    assert v is not res and v["_leaders"] is res["_leaders"] and v["record"]["paint"] == "reach"
+    assert np.allclose(np.nan_to_num(v["h_map"]), np.nan_to_num(reach_h)) and "painted over the reach" in dev.reading(v, v["params"])
+    assert dev.view(res, p) is res and dev.view(res, {**p, "paint": "reach"}) is v
+    out = dev.compute_output("leader", None, res, p, fetch=None, level=2)["raster"]
+    assert np.array_equal(np.isfinite(out), support[2] & res["_valid"][2])
+    dense = dev.compute_output("leader", None, res, {**p, "paint": "reach"}, fetch=None, level=2)["raster"]
+    assert np.isfinite(dense).sum() > np.isfinite(out).sum()
+    every = dev.compute(_field(fbm2d(64, 0.5, seed=24)), _params(dev, p=0.0))
+    assert every["_support"] is None and every["record"]["paint"] == "every pixel"
+    assert dev.view(every, {**_params(dev, p=0.0), "paint": "reach"}) is every   # no maxima: nothing to switch
