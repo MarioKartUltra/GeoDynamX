@@ -306,3 +306,23 @@ def test_the_histogram_windows_count_only_the_full_chain_cells_of_a_leaders_h_ma
     mw = win._multifractal_window
     qtbot.addWidget(mw)
     assert np.isfinite(mw._h_map).sum() == 32 * 32
+
+
+def test_the_grand_canonical_button_needs_the_supremum_scale_and_opens_its_window(win, qtbot):
+    """The button follows a set that carries the scale of the supremum (the CWT leaders); the window
+    opens on the active result's sets."""
+    assert not win._grand_canonical_button.isEnabled()
+    win._active_result = _leaders_result()
+    win._refresh_samples_buttons()
+    assert not win._grand_canonical_button.isEnabled() and "CWT leaders" in win._grand_canonical_button.toolTip()
+    r = _leaders_result()
+    s = r["samples"]
+    s["sets"]["leaders"]["sup_scale"] = [np.full(v.shape, a, dtype=np.float32)
+                                         for v, a in zip(s["sets"]["leaders"]["values"], s["scales"])]
+    win._active_result = r
+    win._refresh_samples_buttons()
+    assert win._grand_canonical_button.isEnabled()
+    win._on_grand_canonical_button_clicked()
+    w = win._grand_canonical_window
+    assert w is not None and w.source_combo.currentText() == "leaders" and w.apply_button.isEnabled()
+    w.close()

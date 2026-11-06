@@ -1684,6 +1684,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._generalized_button = QtWidgets.QPushButton("Generalized spectrum…")
         self._generalized_button.clicked.connect(self._on_generalized_button_clicked)
         self._generalized_window = None
+        # Arnéodo's two-exponent spectrum D(h, β), over a set that carries the supremum's scale.
+        self._grand_canonical_button = QtWidgets.QPushButton("Grand-canonical D(h, β)…")
+        self._grand_canonical_button.clicked.connect(self._on_grand_canonical_button_clicked)
+        self._grand_canonical_window = None
         self._structure_window = self._cumulants_window = self._ld_window = None
         # The hidden shared scale range the fitting windows shake hands over (shared_range).
         self._shared_range = SharedScaleRange(self)
@@ -1694,6 +1698,7 @@ class MainWindow(QtWidgets.QMainWindow):
         spectrum_lay.addWidget(self._cumulants_button)
         spectrum_lay.addWidget(self._ld_button)
         spectrum_lay.addWidget(self._generalized_button)
+        spectrum_lay.addWidget(self._grand_canonical_button)
         spectrum_lay.addWidget(self._spectra_button)
         # WTMMM angle statistics (Arneodo, Decoster & Roux 2000): P_a(A) across scales, the
         # gradient plane, M per angle sector -- pixel frame or bearings.
@@ -3882,6 +3887,13 @@ both ``Canvas`` signals report the
         self._ld_button.setToolTip(
             "The large-deviation spectrum counted on a per-level sample set: the local exponents' histograms "
             "per scale, the adaptive bins or a fixed-ε sweep" if sets else needs)
+        samples = result.get("samples") if isinstance(result, dict) else None
+        gc = isinstance(samples, dict) and any(s.get("sup_scale") is not None for s in samples.get("sets", {}).values())
+        self._grand_canonical_button.setEnabled(bool(gc))
+        self._grand_canonical_button.setToolTip(
+            "D(h, β): the two-parameter spectrum of Arnéodo, Bacry, Jaffard and Muzy over the leaders and the scale "
+            "each supremum sits at; a pinned row is one slice at a β" if gc else
+            "Needs a CWT leaders result (its leaders carry the scale of their supremum)")
 
     def _samples_source(self) -> str:
         """What a fitting window is named for: the layer and the bank."""
@@ -3991,6 +4003,12 @@ both ``Canvas`` signals report the
         result = self._active_result or {}
         self._open_sets_window("_ld_window", LargeDeviationsWindow, log2_L=self._log2_extent(result))
 
+    def _on_grand_canonical_button_clicked(self) -> None:
+        from dynamix.shell.grand_canonical_window import GrandCanonicalWindow
+
+        result = self._active_result or {}
+        self._open_sets_window("_grand_canonical_window", GrandCanonicalWindow, log2_L=self._log2_extent(result))
+
     def _on_generalized_button_clicked(self) -> None:
         from dynamix.shell.generalized_spectrum_window import GeneralizedSpectrumWindow
 
@@ -4086,8 +4104,8 @@ both ``Canvas`` signals report the
         self.spectra_board.mark_stale(layer_id)
         if getattr(self, "_tools_owner", None) == layer_id:
             for attr in ("_multifractal_window", "_spectrum_construction_window", "_structure_window",
-                         "_cumulants_window", "_ld_window", "_generalized_window", "_directional_window",
-                         "_microcanonical_window"):
+                         "_cumulants_window", "_ld_window", "_generalized_window", "_grand_canonical_window",
+                         "_directional_window", "_microcanonical_window"):
                 window = getattr(self, attr, None)
                 if window is not None:
                     window.close()

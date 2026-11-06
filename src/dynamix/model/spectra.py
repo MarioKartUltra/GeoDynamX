@@ -37,7 +37,7 @@ __all__ = ["CURVES", "KINDS", "PF_KINDS", "POINT_CLASSES", "PartitionFunctions",
 #: constructions, the generalized (Touchette-Beck) inversion, large deviations, the log-cumulant
 #: expansion, the structure functions, and the partition fitter over the DWT or CWT leaders' table.
 KINDS = ("canonical", "histogram", "boxcount", "generalized", "large_deviations", "cumulant",
-         "structure_functions", "dwt_leaders", "cwt_leaders")
+         "structure_functions", "dwt_leaders", "cwt_leaders", "grand_canonical")
 #: The kinds of scale-side tables a tool holds.
 PF_KINDS = ("wtmm", "structure_functions", "cumulants", "large_deviations", "generalized")
 #: The curves of q a spectrum may carry.

@@ -39,7 +39,7 @@ DEFAULT_PANELS = ("D(h)", "tau")
 _KIND_LABELS = {"canonical": "canonical", "histogram": "histogram", "boxcount": "box-counting",
                 "generalized": "generalized", "large_deviations": "large deviations", "cumulant": "cumulants",
                 "structure_functions": "structure functions", "dwt_leaders": "DWT leaders",
-                "cwt_leaders": "CWT leaders"}
+                "cwt_leaders": "CWT leaders", "grand_canonical": "grand-canonical"}
 _MARKER_LABELS = (("o", "circle"), ("s", "square"), ("t", "triangle"), ("d", "diamond"), ("x", "cross"),
                   ("none", "none"))
 _LINE_LABELS = (("none", "none"), ("solid", "solid"), ("dashed", "dashed"), ("dotted", "dotted"))

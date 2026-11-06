@@ -42,7 +42,7 @@ def _hex(rgb) -> str:
 #: A producer's hue by the kind of spectrum it makes (spec 48, the author: the producer's hue is
 #: the default, changed at will); a second row of a kind takes the next free hue.
 KIND_HUES = {"canonical": 0, "histogram": 1, "generalized": 2, "large_deviations": 3, "cumulant": 4,
-             "structure_functions": 5, "dwt_leaders": 6, "cwt_leaders": 7, "boxcount": 1}
+             "structure_functions": 5, "dwt_leaders": 6, "cwt_leaders": 7, "boxcount": 1, "grand_canonical": 8}
 
 
 class SpectraBoardModel(QtCore.QObject):
@@ -297,6 +297,12 @@ def short_name(kind: str, identity: dict) -> "str | None":
             return "WTMM (box)"
         base = by_map.get(device)
         return None if base is None else (f"{base[:-1]}, box)" if base.endswith(")") else f"{base} (box)")
+    if kind == "grand_canonical":
+        # the grand-canonical tool's slice at a β, or its projection over β (spec 30 §3.11)
+        curve = str(settings.get("curve") or "slice")
+        beta = settings.get("beta")
+        return f"GC ({cwt}) projection" if curve == "projection" else (
+            f"GC ({cwt}) β = {float(beta):g}" if beta is not None else f"GC ({cwt}) slice")
     if kind == "generalized":
         base = _set_short(settings.get("set"), method)
         return None if base is None else f"{base} ({'Legendre' if settings.get('curve') == 'legendre' else 'gen'})"
