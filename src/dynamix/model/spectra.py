@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from dynamix.core.spectra import CUMULANT_SIGN
+from dynamix.core.spectra import CUMULANT_SIGN, specific_heat
 
 __all__ = ["CURVES", "KINDS", "PF_KINDS", "POINT_CLASSES", "PartitionFunctions", "STATES", "Spectrum",
            "SpectrumRegistry", "Symbology", "TANGENT_KEYS", "TYPES", "ToolState", "plain", "renyi_dq",
@@ -169,6 +169,35 @@ class PartitionFunctions:
                       "identity": self.identity, "settings": self.settings})
 
 
+def _tables(value):
+    """A generalized row's tables as arrays, validated; None stays None."""
+    if value is None:
+        return None
+    t = {k: np.asarray(value[k], dtype=np.float64) for k in ("q", "gamma", "delta", "tau", "h", "D")}
+    shape = (t["q"].size, t["gamma"].size, t["delta"].size)
+    for k in ("tau", "h", "D"):
+        if t[k].ndim == 2:
+            t[k] = t[k][:, :, None]
+        if t[k].shape != shape:
+            raise ValueError(f"tables: {k} has shape {t[k].shape}, expected {shape}")
+    return t
+
+
+def curves_at(tables: dict, gamma: float, delta: float) -> tuple:
+    """The curves of q of a generalized row at the grid pair nearest ``(gamma, delta)``: τ(q), h(q)
+    and D(q) from the tables and c(q) = −q² τ″ from that τ(q). Returns ``(curves, γ, δ)`` with the
+    pair used. At γ = 0 every δ gives the same curves, the Legendre ones."""
+    t = _tables(tables)
+    gi = int(np.argmin(np.abs(t["gamma"] - float(gamma))))
+    di = int(np.argmin(np.abs(t["delta"] - float(delta))))
+    q, tau = t["q"], t["tau"][:, gi, di]
+    curves = {"tau": (q, tau), "h": (q, t["h"][:, gi, di]), "D": (q, t["D"][:, gi, di])}
+    c = specific_heat(q, tau)
+    if np.isfinite(c).any():
+        curves["c"] = (q, c)
+    return curves, float(t["gamma"][gi]), float(t["delta"][di])
+
+
 @dataclass(eq=False)
 class Spectrum:
     """One spectrum: the D(h) points ``h`` and ``D`` with their bars (None without), a class per
@@ -200,6 +229,9 @@ class Spectrum:
     renamed: bool = False
     key: str = field(default_factory=lambda: uuid.uuid4().hex)
     curves: dict = field(default_factory=dict)
+    #: A generalized row's whole (q, γ, δ) tables (``q``, ``gamma``, ``delta`` grids; ``tau``, ``h``,
+    #: ``D`` of shape (n_q, n_γ, n_δ)), so its curves of q can be read at any pair (:func:`curves_at`).
+    tables: "dict | None" = None
     point_class: "np.ndarray | None" = None
     type: str = "function"
     tangent_origin: str = "kink"
@@ -230,6 +262,7 @@ class Spectrum:
             self.curves["tau"] = {"q": self.q, "values": self.tau, "errors": None}
         if "tau" in self.curves and self.q is None:
             self.q, self.tau = self.curves["tau"]["q"], self.curves["tau"]["values"]
+        self.tables = _tables(self.tables)
         if self.point_class is None:
             self.point_class = np.full(self.h.size, "estimate", dtype="<U12")
         else:
@@ -358,6 +391,7 @@ class Spectrum:
                       "identity_full": self.identity, "h": self.h, "D": self.D, "dh": self.dh, "dD": self.dD,
                       "curves": {k: {"q": v["q"], "values": v["values"], "errors": v["errors"]}
                                  for k, v in self.curves.items()},
+                      "tables": self.tables,
                       "tangent_set": self.tangent, "tangent_origin_set": self.tangent_origin})
 
     @classmethod
@@ -374,7 +408,7 @@ class Spectrum:
                    producer=saved.get("producer") or {}, colour=colour, visible=bool(saved.get("visible", True)),
                    show_errors=bool(bars), show_tangent=bool(tangent_on),
                    default_name=saved.get("default_name") or "", renamed=bool(saved.get("renamed", False)),
-                   key=saved.get("key") or uuid.uuid4().hex, curves=curves,
+                   key=saved.get("key") or uuid.uuid4().hex, curves=curves, tables=saved.get("tables"),
                    point_class=saved.get("point_class"), type=saved.get("type") or "function",
                    tangent_origin=saved.get("tangent_origin_set") or "kink",
                    previous=saved.get("previous"), source=saved.get("source"), state="pinned",
@@ -602,6 +636,22 @@ class SpectrumRegistry:
         if type_ not in TYPES:
             raise ValueError(f"unknown spectrum type {type_!r}; expected one of {TYPES}")
         self.get(key).type = type_
+
+    def set_curves_at(self, key: str, gamma: float, delta: float) -> tuple:
+        """A generalized row's curves of q read at the (γ, δ) of its tables nearest the pair asked
+        (the Spectra window's "Curves at γ, δ…"): τ(q), h(q), D(q) and c(q) replaced, the pair
+        recorded in the identity's settings as ``curves_at``, a tangent re-read at its q on the
+        new curves. Returns the pair used. Refused on a row without tables."""
+        entry = self.get(key)
+        if entry.tables is None:
+            raise ValueError(f"{entry.name}: no (q, γ, δ) tables on this row")
+        curves, g, d = curves_at(entry.tables, gamma, delta)
+        entry.curves = {k: entry._curve(k, v) for k, v in curves.items()}
+        entry.q, entry.tau = entry.curves["tau"]["q"], entry.curves["tau"]["values"]
+        entry.identity.setdefault("settings", {})["curves_at"] = {"gamma": g, "delta": d}
+        if entry.tangent is not None and entry.tangent.get("slope") is not None:
+            self.set_tangent(key, tangent_at(entry, float(entry.tangent["slope"])))
+        return g, d
 
     def set_tangent(self, key: str, tangent: "dict | None") -> None:
         """The row's one tangent (None takes it off); the dict as :func:`tangent_at` makes it."""

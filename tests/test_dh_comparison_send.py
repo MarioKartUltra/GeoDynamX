@@ -886,3 +886,59 @@ def test_from_fit_carries_the_curves_of_q_the_fit_has():
     kept = from_fit(window, fit, "canonical", keep=keep)
     assert kept.curves["h"]["q"].size == keep.sum() == kept.h.size == kept.curves["c"]["q"].size
     assert from_fit(window, {"name": "hist", "h": h, "D": q * h - tau}, "histogram").curves == {}
+
+
+def _ensemble_for(fit):
+    """Synthetic (q, γ, δ) tables beside a generalized fit: τ(q, γ, δ) = q²/8 + γ/10 + δ/100 and h, D."""
+    s = fit["settings"]
+    q, g, d = (np.asarray(s[k], dtype=np.float64) for k in ("q", "gamma", "delta"))
+    tau = q[:, None, None] ** 2 / 8.0 + g[None, :, None] / 10.0 + d[None, None, :] / 100.0
+    return {"q": q, "gamma": g, "delta": d, "tau": tau, "h": q[:, None, None] / 4.0 + 0 * tau,
+            "D": 2.0 - tau, "n_scales": 5, "scales": 2.0 ** np.arange(1, 6)}
+
+
+def test_a_generalized_row_carries_its_tables_and_its_curves_at_a_pair(qtbot, host):
+    """A generalized row fills the τ(q), h(q) and c(q) panels too; its curves are
+    read at one (γ, δ) pair, by default γ max and the δ most converged minima took, and "Curves at
+    γ, δ…" reads them at any other pair; the tables travel with the project."""
+    from dynamix.model.spectra import Spectrum, curves_at
+    from dynamix.shell.generalized_spectrum_window import GeneralizedSpectrumWindow
+    from dynamix.shell.spectra_window import SpectraWindow
+    from tests.test_spectrum_window import _per_scale_set
+
+    w = GeneralizedSpectrumWindow(_per_scale_set()[0], log2_L=7., source="L1", parent=host)
+    qtbot.addWidget(w)
+    fit = _generalized_fit()
+    fit["ensemble"] = _ensemble_for(fit)
+    fit["solid"] = ~fit["boundary"]
+    fit["delta_star"] = np.where(fit["boundary"], np.nan, 0.5)
+    w._fit = fit
+    w.send_to_board("converged")
+    [entry] = host.spectra_board.entries()
+    g = fit["ensemble"]
+    assert entry.tables is not None and entry.tables["tau"].shape == (17, 17, 13)
+    assert entry.identity["settings"]["curves_at"] == {"gamma": 16.0, "delta": 0.5}
+    assert set(entry.curves) == {"tau", "h", "D", "c"}
+    np.testing.assert_allclose(entry.curves["tau"]["values"], g["tau"][:, -1, 6])
+    np.testing.assert_allclose(entry.q, g["q"])
+    # the Legendre pair: at γ = 0 every δ is the same curve
+    curves, gam, dl = curves_at(entry.tables, 0.0, 1.0)
+    np.testing.assert_allclose(curves["tau"][1], g["tau"][:, 0, 8])
+    assert (gam, dl) == (0.0, 1.0)
+    window = SpectraWindow(host.spectra_board, parent=host)
+    qtbot.addWidget(window)
+    window.set_tangent_at(entry.key, 1.0)
+    before = dict(entry.tangent)
+    window.set_curves_at(entry.key, 0.0, 0.0)
+    assert entry.identity["settings"]["curves_at"] == {"gamma": 0.0, "delta": 0.0}
+    np.testing.assert_allclose(entry.curves["tau"]["values"], g["tau"][:, 0, 4])
+    assert entry.tangent is not None and entry.tangent["slope"] == 1.0 and entry.tangent != before
+    again = Spectrum.from_saved(entry.saved())
+    np.testing.assert_allclose(again.tables["tau"], entry.tables["tau"])
+    np.testing.assert_allclose(again.curves["h"]["values"], entry.curves["h"]["values"])
+    from dynamix.model.spectra_board import SentSpectrum
+    plain = SentSpectrum(name="x", full_name="x", kind="canonical", h=[0.1, 0.2], D=[1.0, 1.5],
+                         identity={"tool": {}}, producer={})
+    k = host.spectra_board.add(plain)
+    with pytest.raises(ValueError, match="no \\(q, γ, δ\\) tables"):
+        host.spectra_board.set_curves_at(k, 0.0, 0.0)

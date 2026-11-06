@@ -184,8 +184,10 @@ def test_renaming_and_removing_from_the_list_reach_the_board_and_the_legend(qtbo
     assert model.setData(model.index(0, SpectraRowsModel.BARS), QtCore.Qt.CheckState.Unchecked,
                          QtCore.Qt.ItemDataRole.CheckStateRole)
     assert board.get(k).show_errors is False and _items(window, "D(h)", pg.ErrorBarItem) == []
-    window.remove_key(live)                                        # a live row hides
-    assert board.get(live).visible is False and model.rowCount() == 2
+    window.remove_key(live)                                        # a live row goes too
+    assert model.rowCount() == 1 and [e.key for e in board.entries()] == [k]
+    live = board.publish(_generalized())                           # its producer publishes afresh
+    assert [e.key for e in board.entries()] == [k, live]
     window.remove_key(k)                                           # a pinned row goes
     assert model.rowCount() == 1 and [e.key for e in board.entries()] == [live]
     window.select_keys([live])

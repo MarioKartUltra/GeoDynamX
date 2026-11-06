@@ -19,6 +19,7 @@ import weakref
 import numpy as np
 from PySide6 import QtCore, QtWidgets
 
+from dynamix.model import spectra as spectra_model
 from dynamix.core import spectra
 from dynamix.model.samples import CHAINS, CHAINS_SUP, H_CHAINS, RAW
 from dynamix.model.spectra_board import SentSpectrum, SpectraBoard
@@ -127,6 +128,9 @@ class SpectraBoardModel(QtCore.QObject):
 
     def move(self, key: str, step: int) -> None:
         self._changed(self.board.move, key, step)
+
+    def set_curves_at(self, key: str, gamma: float, delta: float) -> None:
+        self._changed(self.board.set_curves_at, key, gamma, delta)
 
     # -- the registry's verbs of spec 48, each a board change ----------------------------
     def publish(self, spectrum) -> str:
@@ -474,6 +478,26 @@ def generalized_entry(window, fit: dict, curve: str) -> "SentSpectrum | None":
         entry.point_class = classes
         if entry.dD is not None:
             entry.dD = np.where(solid, entry.dD, np.nan)
+        g = fit.get("ensemble")
+        if isinstance(g, dict) and g.get("tau") is not None and np.ndim(g["tau"]) in (2, 3):
+            # The row carries the whole (q, γ, δ) tables and its curves of q at one pair: γ max, where a converged value has stopped falling, and the δ most of the
+            # converged minima took (δ_star), so the τ(q), h(q) and c(q) panels fill and the tangent at
+            # a q is exact; "Curves at γ, δ…" on the row reads them at any other pair.
+            entry.tables = {"q": g["q"], "gamma": g["gamma"], "delta": g.get("delta", [0.0]),
+                            "tau": g["tau"], "h": g["h"], "D": g["D"]}
+            deltas = np.asarray(entry.tables["delta"], dtype=np.float64)
+            star = fit.get("delta_star")
+            d0 = float(deltas[np.argmin(np.abs(deltas))])
+            if star is not None:
+                taken = np.asarray(star, dtype=np.float64)[solid] if np.size(star) == h.size else np.asarray(star, float)
+                taken = taken[np.isfinite(taken)]
+                if taken.size:
+                    values, counts = np.unique(taken, return_counts=True)
+                    d0 = float(values[np.argmax(counts)])
+            curves, g0, d0 = spectra_model.curves_at(entry.tables, float(np.max(entry.tables["gamma"])), d0)
+            entry.curves = {k: entry._curve(k, v) for k, v in curves.items()}
+            entry.q, entry.tau = entry.curves["tau"]["q"], entry.curves["tau"]["values"]
+            entry.identity.setdefault("settings", {})["curves_at"] = {"gamma": g0, "delta": d0}
     return entry
 
 

@@ -373,7 +373,8 @@ class SpectraWindow(QtWidgets.QDialog):
         self.pin_button.clicked.connect(lambda _c=False: self._pin_selected())
         bar.addWidget(self.pin_button)
         self.remove_button = QtWidgets.QPushButton("Remove")
-        self.remove_button.setToolTip("Remove the selected pinned row (Delete); a live row is hidden instead")
+        self.remove_button.setToolTip("Remove the selected rows (Delete); a live row goes too, and its tool "
+                                      "publishes a fresh one on its next Compute")
         self.remove_button.clicked.connect(lambda _c=False: self._remove_selected())
         bar.addWidget(self.remove_button)
         self.export_button = QtWidgets.QPushButton("Export figure…")
@@ -810,12 +811,9 @@ class SpectraWindow(QtWidgets.QDialog):
             self.remove_key(key)
 
     def remove_key(self, key: str) -> None:
-        """A pinned row goes; a live row is hidden, since its producer still holds it."""
-        entry = self.board.get(key)
-        if entry.state == "pinned":
-            self.board.remove(key)
-        else:
-            self.board.set_visible(key, False)
+        """The row goes, pinned or live, since a removed spectrum stays gone; a producer whose live
+        row went publishes a fresh one on its next Compute."""
+        self.board.remove(key)
 
     def set_tangent_at_kink(self, key: str) -> bool:
         """The phase-transition tangent of the row's own τ(q), h(q) and D(q); False without a kink."""
@@ -834,6 +832,38 @@ class SpectraWindow(QtWidgets.QDialog):
     def set_tangent_at(self, key: str, q: float) -> None:
         """The tangent of slope ``q``: exact on a row with curves, the supporting line on points."""
         self.board.set_tangent(key, tangent_at(self.board.get(key), float(q)))
+
+    def set_curves_at(self, key: str, gamma: float, delta: float) -> None:
+        """A generalized row's curves of q at the (γ, δ) of its tables nearest the pair."""
+        self.board.set_curves_at(key, gamma, delta)
+
+    def _ask_curves_at(self, key: str) -> None:
+        entry = self.board.get(key)
+        t = entry.tables
+        at = (entry.identity.get("settings") or {}).get("curves_at") or {}
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Curves at γ, δ")
+        form = QtWidgets.QFormLayout(dialog)
+        combos = {}
+        for label, grid, current in (("γ", t["gamma"], at.get("gamma")), ("δ", t["delta"], at.get("delta"))):
+            combo = QtWidgets.QComboBox()
+            combo.addItems([f"{float(x):g}" for x in grid])
+            if current is not None:
+                combo.setCurrentIndex(int(np.argmin(np.abs(np.asarray(grid, dtype=np.float64) - float(current)))))
+            form.addRow(label, combo)
+            combos[label] = combo
+        combos["γ"].setToolTip("Touchette and Beck's ensemble parameter the τ(q), h(q) and c(q) panels are read at; "
+                               "γ max is where a converged value has stopped falling, γ = 0 the Legendre curves")
+        combos["δ"].setToolTip("Leonarduzzi's shift the curves are read at; the default is the δ most converged "
+                               "minima took")
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                             | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            self.set_curves_at(key, float(t["gamma"][combos["γ"].currentIndex()]),
+                               float(t["delta"][combos["δ"].currentIndex()]))
 
     def _ask_tangent_q(self, key: str) -> None:
         q, ok = QtWidgets.QInputDialog.getDouble(self, "Tangent", "q of the tangent (q = 1 reads D₁ = h₁):",
@@ -864,6 +894,8 @@ class SpectraWindow(QtWidgets.QDialog):
         kink = tangent.addAction("at the kink", lambda: self.set_tangent_at_kink(key))
         kink.setEnabled(all(k in entry.curves for k in ("tau", "h", "D")))
         tangent.addAction("at q…", lambda: self._ask_tangent_q(key))
+        if entry.tables is not None:
+            menu.addAction("Curves at γ, δ…", lambda: self._ask_curves_at(key))
         menu.addAction("Symbology…", lambda: SymbologyDialog(self.board, key, self).exec())
         menu.addAction("Remove", lambda: self.remove_key(key))
         menu.addAction("Move up", lambda: self.board.move(key, -1))
