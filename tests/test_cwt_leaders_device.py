@@ -553,3 +553,54 @@ def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(
     fit = (scales >= lo) & (scales <= hi)
     lifted = _increment(np.log2(lead[fit]), scales[fit])
     assert lifted - got["chirp"][0] == pytest.approx(order * 2.0, abs=0.15), (lifted, got)
+
+
+# ------------------------------------------------------- the method choice and the region's per-scale outputs
+
+def test_the_method_chooses_the_h_map_and_the_table_without_a_recompute(dev):
+    """Like the dyadic device's Method: leaders or p-leaders feed the h-map and the Partition functions
+    window's table; the choice is a view, built from the same stacks, so a switch recomputes nothing."""
+    from dynamix.devices.cwt_leaders import _slopes
+    p = _params(dev, p=2.0)
+    res = dev.compute(_field(fbm2d(128, 0.5, seed=21)), p)
+    assert res["record"]["h_from"] == "leaders" and res["hd_std"]["set"] == "cwt-leaders"
+    assert dev.view(res, p) is res
+    v = dev.view(res, {**p, "method": "p-leaders"})
+    assert v is not res and v["_leaders"] is res["_leaders"] and v["params"]["method"] == "p-leaders"
+    assert v["hd_std"]["set"] == "cwt-p-leaders" and v["hd_source"] == "CWT p-leaders"
+    assert v["record"]["h_from"] == "p-leaders" and "h-map of the p-leaders" in dev.reading(v, v["params"])
+    fit = res["_fit"]
+    want, _ = _slopes(res["_p_leaders"][fit], np.asarray(res["scales"])[fit],
+                      np.logical_and.reduce([res["_valid"][j] for j in fit]))
+    assert np.allclose(np.nan_to_num(v["h_map"]), np.nan_to_num(want))
+    assert not np.allclose(np.nan_to_num(v["h_map"]), np.nan_to_num(res["h_map"]))
+    assert dev.view(res, {**p, "method": "p-leaders"}) is v                 # kept with the result
+    with pytest.raises(ValueError, match="p > 0"):
+        dev.check({**_params(dev, p=0.0), "method": "p-leaders"})
+
+
+def test_the_per_scale_outputs_are_computed_on_a_region_layer(builtins):
+    """An ROI layer's per-scale leader and p-leader maps come from the region's own result (its cut
+    stacks), placed by the region's axes, and equal the whole field's maps cut to the region."""
+    from conftest import make_field, make_layer
+    from dynamix.engine.cache import Cache
+    from dynamix.engine.resolve import output_raster, resolve, resolve_output
+    field = make_field(fbm2d(256, 0.5, seed=22))
+    P = {"wavelet": "gaussian", "n_oct": 4, "a_min": 1.0, "edge": "reflect", "p": 2.0}
+    cache = Cache()
+    roi = make_layer(("cwt_leaders", P), window="64,64,96,96")
+    res = resolve(roi, field, cache).result
+    assert res["h_map"].shape == (96, 96)
+    whole = make_layer(("cwt_leaders", P))
+    for name in ("leader", "p_leader"):
+        v = resolve_output(roi, field, cache, name, level=2)
+        r = output_raster(v)
+        assert r.shape == (96, 96) and np.isfinite(r).all() and v.get("roi_axes") is not None
+        assert v["diag"]["scale_px"] == pytest.approx(float(res["scales"][2]))
+        full = output_raster(resolve_output(whole, field, cache, name, level=2))
+        if name == "leader":
+            assert np.allclose(r, full[64:160, 64:160], atol=1e-3)
+        else:
+            # the p-leader's finite-resolution factor takes η(p) from the window's own coefficients, a
+            # per-scale constant: the region's log2 map is the whole field's up to an offset
+            assert np.ptp(r - full[64:160, 64:160]) < 1e-2 and abs(float(np.mean(r - full[64:160, 64:160]))) < 1.0

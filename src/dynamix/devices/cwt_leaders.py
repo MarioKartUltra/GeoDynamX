@@ -24,6 +24,9 @@ from dynamix.model.origin import FIRST_PARTY
 from dynamix.model.param import Param, ParamKind
 
 HD_SOURCE = "CWT leaders"
+#: The sample set and the table source each h-map method reads (the dyadic device's ``method`` idiom).
+_SET_OF = {"leaders": "cwt-leaders", "p-leaders": "cwt-p-leaders"}
+_HD_SOURCE_OF = {"leaders": HD_SOURCE, "p-leaders": "CWT p-leaders"}
 
 _WTMM = {p.name: p for p in WTMM2D.params}
 _LADDER = ("n_oct", "n_voice", "a_min", "fracint_alpha")
@@ -55,6 +58,9 @@ class CwtLeaders:
     produces = (HMAP, SAMPLES)
     capabilities = frozenset({"SelfReporting", "RegionAware", "Viewable", "OutputProducer", "StripExtras"})
     uses_stage_cache = True
+    #: The region result keeps the cut per-scale stacks, so the engine computes the per-scale outputs
+    #: of an ROI layer from it (as the dyadic device's), instead of refusing them.
+    region_outputs_from_result = True
     params = (
         *SMOOTHER_PARAMS,
         _reused("n_oct"), _reused("n_voice", default=1), _reused("a_min"), _reused("fracint_alpha"),
@@ -67,6 +73,9 @@ class CwtLeaders:
         *(dataclasses.replace(_WTMM[n], active_when=("measure", ("wtmm",))) for n in _MAXIMA),
         Param("p", ParamKind.FLOAT, default=2.0, min=0.0, max=8.0, soft_min=0.5, soft_max=4.0,
               label="p (p-leaders; 0 = off)"),
+        Param("method", ParamKind.CHOICE, default="leaders", choices=("leaders", "p-leaders"),
+              choice_labels=("leaders (the cylinder sup)", "p-leaders (the cylinder L^p mean)"), label="Method",
+              view=True),
         Param("energy", ParamKind.FLOAT, default=0.99, min=0.9, max=0.999, label="Energy fraction",
               level="advanced"),
         Param("radius_k", ParamKind.FLOAT, default=1.0, min=0.5, max=2.0, label="Radius × R99", level="advanced"),
@@ -89,7 +98,7 @@ class CwtLeaders:
         "SMOOTHER": tuple(p.name for p in SMOOTHER_PARAMS),
         "LADDER": _LADDER,
         "EDGE": tuple(p.name for p in BOUNDARY_PARAMS),
-        "LEADERS": ("operator", "measure", "p", "energy", "radius_k", "sup_from", "sample_stride"),
+        "LEADERS": ("operator", "measure", "p", "method", "energy", "radius_k", "sup_from", "sample_stride"),
         "MAXIMA": _MAXIMA,
         "FIT": ("fit_min", "fit_max"),
     }
@@ -100,6 +109,8 @@ class CwtLeaders:
         return cache_key(self.name, source_id, keyed_params(self, params))
 
     def check(self, params: dict) -> None:
+        if str(params.get("method", "leaders")) == "p-leaders" and float(params.get("p", 0.0)) <= 0.0:
+            raise ValueError("cwt_leaders: the p-leaders method needs p > 0")
         if int(params["sup_from"]) >= int(params["n_oct"]):
             raise ValueError(f"cwt_leaders: sup_from {params['sup_from']} octaves leaves nothing finer to take "
                              f"the supremum over ({params['n_oct']} octaves)")
@@ -284,12 +295,16 @@ class CwtLeaders:
                and (hi <= 0 or scales[j] <= hi)]
         if lo <= 0 and any(n_eff[j] < 16.0 for j in range(sup_from, len(scales))):
             warnings.append("scales with fewer than 16 independent discs are outside the default fit range")
+        # The h-map and the partition table of the method chosen, a view-only choice: the other
+        # method's view is built from the same stacks without a recompute (``view``).
+        method = str(params.get("method", "leaders"))
+        stack = p_leaders if method == "p-leaders" else leaders
         if len(fit) < 2:
             warnings.append("fewer than two scales in the fit range: no h-map")
             h_map = np.full(values.shape, np.nan, dtype=np.float32)
             r2_map = h_map.copy()
         else:
-            h_map, r2_map = _slopes(leaders[fit], scales[fit], np.logical_and.reduce([valid[j] for j in fit]))
+            h_map, r2_map = _slopes(stack[fit], scales[fit], np.logical_and.reduce([valid[j] for j in fit]))
         fit_range = (float(scales[fit[0]]), float(scales[fit[-1]])) if fit else (float("nan"), float("nan"))
 
         sets = {"cwt-leaders": {"values": [leaders[j] for j in range(len(scales))], "valid": valid}}
@@ -301,7 +316,7 @@ class CwtLeaders:
             "ladder": {k: params[k] for k in ("n_oct", "n_voice", "a_min")}, "scales": scales.tolist(),
             "energy_radius_per_scale": c, "radius_k": float(params["radius_k"]), "radii_px": radii.tolist(),
             "energy": float(params["energy"]), "sup_from_octaves": int(params["sup_from"]),
-            "eta": float(params["fracint_alpha"]), "p": p, "h_min": h_min, "eta_p": eta_p,
+            "eta": float(params["fracint_alpha"]), "p": p, "h_min": h_min, "eta_p": eta_p, "h_from": method,
             "p_leader": (("(sum over the admitted scales of the sum of M^p over the maxima in the disc, each "
                           "weighted by the area it represents, π R(a')² over the maxima inside its own disc, over "
                           "the disc area and the finite-resolution factor)^(1/p)")
@@ -315,12 +330,12 @@ class CwtLeaders:
             "warnings": warnings,
         }
         samples = {"scales": scales, "cells": cells, "d": 2, "fit_range": fit_range, "sets": sets}
-        hd = self._structure_table(samples)
+        hd = self._structure_table(samples, _SET_OF[method])
         return {
             "h_map": h_map, "r2_map": r2_map, "chains": [], "extrema": [], "scales": scales,
             "params": dict(params),
-            "samples": samples, "hd_std": hd, "hd_cmax": hd, "hd_source": HD_SOURCE, "hd_kind": "structure",
-            "_leaders": leaders, "_p_leaders": p_leaders, "_valid": valid, "_radii": radii,
+            "samples": samples, "hd_std": hd, "hd_cmax": hd, "hd_source": _HD_SOURCE_OF[method], "hd_kind": "structure",
+            "_leaders": leaders, "_p_leaders": p_leaders, "_valid": valid, "_radii": radii, "_fit": list(fit),
             "_frame": getattr(field, "frame", None), "_shape": tuple(values.shape),
             "record": record, "warnings": warnings,
         }
@@ -332,13 +347,13 @@ class CwtLeaders:
         return wtmm_profile(params["wavelet"], scale_px, smoother_params(params))
 
     @staticmethod
-    def _structure_table(samples: dict) -> dict:
+    def _structure_table(samples: dict, set_name: str = "cwt-leaders") -> dict:
         """The leaders' structure functions in the partition schema the Partition functions
         window fits (spec 30 §5.7), at the WTMM's default moment orders so a leaders layer and a
         default WTMM run compare on one q grid; the Structure functions window keeps reading the
         samples themselves at its own orders."""
         from dynamix.core.leaders import structure_table
-        return structure_table(samples, "cwt-leaders")
+        return structure_table(samples, set_name)
 
     def compute_roi(self, window, core_rect, params: dict, *, info=None, progress=None, cancel=None,
                     stage_cache=None) -> dict:
@@ -360,7 +375,8 @@ class CwtLeaders:
             sets["cwt-p-leaders"] = {"values": [res["_p_leaders"][j] for j in range(len(res["scales"]))],
                                      "valid": res["_valid"]}
         res["samples"] = dict(res["samples"], cells=cells, sets=sets)
-        res["hd_std"] = res["hd_cmax"] = self._structure_table(res["samples"])
+        res["hd_std"] = res["hd_cmax"] = self._structure_table(res["samples"], _SET_OF[res["record"]["h_from"]])
+        res.pop("_views", None)
         res["record"] = dict(res["record"], n_eff=n_eff, cells=cells)
         res["_shape"] = (h, w)
         return res
@@ -394,6 +410,8 @@ class CwtLeaders:
             parts.append(f"η {rec['eta']:g}")
         if np.isfinite(rec["h_min"]):
             parts.append(f"h_min = {rec['h_min']:.2f}")
+        if rec.get("h_from") == "p-leaders":
+            parts.append("h-map of the p-leaders")
         if rec["p"] > 0:
             parts.append(f"p = {rec['p']:g}")
             if np.isfinite(rec["eta_p"]):
@@ -401,7 +419,33 @@ class CwtLeaders:
         return " · ".join(parts + rec["warnings"])
 
     def view(self, result: dict, params: dict) -> dict:
-        return result
+        """The h-map and the partition table of ``method``: the result itself for the method it was
+        computed with, else a view built once per method from the same stacks and kept with the
+        result (the dyadic device's idiom), so a change of method recomputes nothing."""
+        if "_leaders" not in result:
+            return result
+        method = str(params.get("method", result["params"].get("method", "leaders")))
+        if method == result["params"].get("method", "leaders") or method not in _SET_OF:
+            return result
+        views = result.setdefault("_views", {})
+        if method not in views:
+            stack = result["_p_leaders"] if method == "p-leaders" else result["_leaders"]
+            if stack is None:
+                return result
+            fit = list(result.get("_fit") or ())
+            scales = np.asarray(result["scales"], dtype=np.float64)
+            if len(fit) >= 2:
+                h_map, r2_map = _slopes(stack[fit], scales[fit],
+                                        np.logical_and.reduce([result["_valid"][j] for j in fit]))
+            else:
+                h_map = np.full(result["h_map"].shape, np.nan, dtype=np.float32)
+                r2_map = h_map.copy()
+            hd = self._structure_table(result["samples"], _SET_OF[method])
+            views[method] = {**result, "h_map": h_map, "r2_map": r2_map, "hd_std": hd, "hd_cmax": hd,
+                             "hd_source": _HD_SOURCE_OF[method],
+                             "record": {**result["record"], "h_from": method},
+                             "params": {**result["params"], "method": method}}
+        return views[method]
 
 
 def _slopes(stack, scales, valid) -> tuple:
