@@ -496,3 +496,59 @@ def test_the_cylinder_p_leaders_agree_with_the_dyadic_ones_at_the_partition_func
         inc_c = _increment(lc[q][kc], a_c[kc])
         inc_d = _increment(ld[kd], a_d[kd])
         assert abs(inc_c - inc_d) <= 0.15 * q, (dataset, q, inc_c, inc_d)
+
+
+def _radial(kind, n=512, s=2, h=0.5, beta=1.0):
+    """A radial cusp r^h or chirp r^h sin(1/r^β) about the centre, r in units of the side, sampled with s × s
+    pixel averaging."""
+    yy, xx = np.indices((n * s, n * s))
+    rr = np.hypot((yy + 0.5) / s - n / 2, (xx + 0.5) / s - n / 2) / n
+    f = rr ** h if kind == "cusp" else rr ** h * np.sin(1.0 / rr ** beta)
+    return f.reshape(n, s, n, s).mean(axis=(1, 3))
+
+
+def _sup_scale_at_centre(dev, field, params):
+    """The leader at the centre and the scale at which the cylinder's supremum is attained, per scale: the
+    cylinder's own scale a_cyl of Arnéodo, Bacry, Jaffard & Muzy 1997 (eq. 57), by masking the disc."""
+    from dynamix.core.wtmm_backend import run_cwt_stage
+    backend, _, _ = dev._front(field, params)
+    stage = run_cwt_stage(field, backend, operator="gradient")
+    mod, scales = np.asarray(stage["mod"], np.float64), np.asarray(stage["scales"], float)
+    radii = float(params["radius_k"]) * dev._c(params) * scales
+    c = mod.shape[1] // 2
+    yy, xx = np.indices(mod.shape[1:])
+    dist = np.hypot(yy - c + 0.5, xx - c + 0.5)
+    lead, a_star = np.zeros(len(scales)), np.zeros(len(scales))
+    for j in range(len(scales)):
+        inside = dist <= radii[j]
+        best = (-np.inf, 0)
+        for i in range(j + 1):
+            v = float(np.max(np.where(inside, mod[i], -np.inf)))
+            if v > best[0]:
+                best = (v, i)
+        lead[j], a_star[j] = best
+    return scales, lead, scales[a_star.astype(int)]
+
+
+def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(dev):
+    """Arnéodo, Bacry, Jaffard & Muzy 1997: each cylinder carries its strongest coefficient and the scale a_cyl
+    at which it sits; a cusp has a_cyl = a, a chirp r^h sin(1/r^β) has a_cyl ∝ a^{β+1}; D(h, β) is the Legendre
+    transform in (q, p) of the two-parameter partition function (Theorem 6), and β = dh_ε/dε − 1 under the
+    signal's ε-primitive (Definition 3). On the cylinder: the leader at the centre reads h for both, the scale
+    of the supremum reads γ = β + 1 from its per-octave slope, and the ε-primitive shifts the chirp's leader
+    slope by ε(1 + β) (spec 30 §3.10). Read where the chirp's ridge at the disc's edge is resolved."""
+    eps, lo, hi = 0.2, 28.0, 130.0
+    params = _params(dev, operator="gradient", a_min=0.3, n_oct=7, n_voice=2, p=0.0, fit_min=lo, fit_max=hi)
+    got = {}
+    for kind in ("cusp", "chirp"):
+        scales, lead, a_star = _sup_scale_at_centre(dev, _field(_radial(kind)), params)
+        fit = (scales >= lo) & (scales <= hi)
+        got[kind] = (_increment(np.log2(lead[fit]), scales[fit]), _increment(np.log2(a_star[fit]), scales[fit]))
+    assert got["cusp"][0] == pytest.approx(0.5, abs=0.05), got
+    assert got["cusp"][1] == pytest.approx(1.0, abs=0.05), got
+    assert got["chirp"][0] == pytest.approx(0.5, abs=0.15), got
+    assert got["chirp"][1] == pytest.approx(2.0, abs=0.3), got
+    scales, lead, _ = _sup_scale_at_centre(dev, _field(_frac_integrate(_radial("chirp"), eps)), params)
+    fit = (scales >= lo) & (scales <= hi)
+    lifted = _increment(np.log2(lead[fit]), scales[fit])
+    assert lifted - got["chirp"][0] == pytest.approx(eps * 2.0, abs=0.15), (lifted, got)
