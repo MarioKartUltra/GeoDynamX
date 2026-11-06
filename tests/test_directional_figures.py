@@ -313,3 +313,21 @@ def test_chain_tangents_are_axial_only(qtbot):
     assert win.axial.isChecked() and not win.axial.isEnabled()
     win.representation.setCurrentText('gradient')
     assert win.axial.isEnabled()
+
+
+def test_the_net_s_hover_tip_takes_what_pyqtgraph_passes(qtbot):
+    """pyqtgraph calls a scatter's tip with x, y and data as keywords, data being the spot's own
+    datum (the point id here); a tip of any other signature raises on every hover."""
+    f, r = source()
+    win = DirectionalFigure('net')
+    qtbot.addWidget(win)
+    win.set_result(r, f)
+    win.population.setCurrentIndex(1)
+    win.axial.setChecked(False)
+    win.refresh()
+    marks = [item for item in win.plots[0].listDataItems() if 'n=' in (item.name() or '')]
+    assert marks
+    scatter = marks[0].scatter
+    spot = scatter.points()[0]
+    text = scatter.opts['tip'](x=spot.pos().x(), y=spot.pos().y(), data=spot.data())
+    assert text.startswith("a=1px · point ") and " · chain " in text and " · M=" in text

@@ -434,9 +434,9 @@ class DirectionalFigure(QtWidgets.QWidget):
             return current().ground
         return _SCALE_COLORS[index % len(_SCALE_COLORS)]
 
-    def _series(self, plot, x, y, index, label, *, density=False, reference=False):
+    def _series(self, plot, x, y, index, label, *, density=False, reference=False, data=None):
         ink = self._ink(index)
-        item = plot.plot(x, y, name=label,
+        item = plot.plot(x, y, name=label, data=data,
             pen=pg.mkPen(ink, width=1.2) if density or reference else None,
             symbol=None if density or reference else _SYMBOLS[index % len(_SYMBOLS)],
             symbolSize=5, symbolBrush=pg.mkBrush(current().ink if self.paper.isChecked() else current().ground),
@@ -705,15 +705,18 @@ class DirectionalFigure(QtWidgets.QWidget):
                 if self.axial.isChecked():
                     angle = np.r_[angle, angle+np.pi]
                 radius = 1.04+.07*track if self.ring.isChecked() else 1.
+                point_ids = np.tile(drawn, 2) if self.axial.isChecked() else drawn
+                # The plotted item owns the spots' point ids: pyqtgraph rebuilds its scatter from its
+                # own options on every view-range change, so ids set on the scatter alone are lost.
                 item = self._series(p, radius*np.sin(angle), radius*np.cos(angle), i,
-                                    f"{data.field.name}: {data.scale_label(i)} · n={len(ids)}")
+                                    f"{data.field.name}: {data.scale_label(i)} · n={len(ids)}", data=point_ids)
                 item.setCurveClickable(False)
                 scatter = item.scatter
-                point_ids = np.tile(drawn, 2) if self.axial.isChecked() else drawn
                 scatter.setData(x=radius*np.sin(angle), y=radius*np.cos(angle), data=point_ids,
                                 symbol=_SYMBOLS[i%len(_SYMBOLS)], size=5,
                                 pen=pg.mkPen(self._ink(i)), brush=None, hoverable=True,
-                                tip=lambda x,y,point_id,i=i,points=points,data=data: f"a={data.scales[i]:g}px · point {points['point_id'][int(point_id)]} · chain {points['line_id'][int(point_id)]} · M={points['mod'][int(point_id)]:.5g}")
+                                # pyqtgraph calls the tip with x, y and data as keywords, data the spot's own datum: the point id.
+                                tip=lambda x, y, data, i=i, points=points, scales=data.scales: f"a={scales[i]:g}px · point {points['point_id'][int(data)]} · chain {points['line_id'][int(data)]} · M={points['mod'][int(data)]:.5g}")
                 scatter.sigClicked.connect(lambda _s, spots, _e, i=i, points=points, data=data: self.samplesSelected.emit(
                     {"source_identity": id(data.result), "scale_index": i, "point_ids": [int(points['point_id'][int(s.data())]) for s in spots],
                      "x": [float(points['x'][int(s.data())]) for s in spots],
