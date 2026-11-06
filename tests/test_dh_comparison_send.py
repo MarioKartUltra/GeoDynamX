@@ -399,7 +399,7 @@ def test_the_generalized_window_sends_the_converged_estimate_and_the_legendre_re
     assert not w.send_to_board() and "Compute" in host.status[-1]
     w._fit = fit = _generalized_fit()
     buttons = {b.text(): b for b in w.findChildren(QtWidgets.QPushButton)}
-    buttons["Send converged"].click()
+    buttons["Pin converged"].click()
     [entry] = host.spectra_board.entries()
     assert entry.kind == "generalized" and entry.h.shape == entry.D.shape == fit["h"].shape
     assert entry.name == "WL (dwt) (gen) · a 1–5"
@@ -411,7 +411,7 @@ def test_the_generalized_window_sends_the_converged_estimate_and_the_legendre_re
     assert entry.dD is None                                          # no leave-one-scale-out band
     assert entry.identity["scale_window"] == [1.0, 5.0]
     assert entry.identity["settings"]["delta"] == {"min": -1.0, "max": 2.0, "n": 13}
-    buttons["Send Legendre (γ = 0)"].click()
+    buttons["Pin Legendre (γ = 0)"].click()
     assert len(host.spectra_board) == 1 and "no legendre" in host.status[-1]
     rows = fit["D"] + np.array([[0.0], [0.0], [0.06]])               # three leave-one-out refits
     w._fit = {**fit, "legendre": fit["D"] + 0.1, "solid": ~fit["boundary"],
@@ -858,3 +858,31 @@ def test_the_main_window_owns_the_board_and_names_a_send_on_its_status_line(qtbo
     qtbot.addWidget(fitter)
     fitter.send_primary()
     assert main._status_message.startswith("pinned on Spectra: canonical (Arneodo WTMM)")
+
+
+def test_from_fit_carries_the_curves_of_q_the_fit_has():
+    """A fit with q rows carries h(q), D(q) and c(q) = −q² τ″ (the fit's own cq, else from its τ)
+    beside τ(q), masked like the points by ``keep``, so the tangent at a chosen q is exact; a fit
+    without q rows carries no curve."""
+    from types import SimpleNamespace
+
+    from dynamix.model.spectra import tangent_at
+    from dynamix.shell.spectra_board import from_fit
+
+    q = np.linspace(-2.0, 4.0, 13)
+    tau = 0.5 * q - 0.1 * q ** 2 - 2.0                      # log-normal: c(q) = 0.2 q²
+    h = 0.5 - 0.2 * q
+    fit = {"name": "canonical", "q_list": q, "tau": tau, "h": h, "D": q * h - tau}
+    window = SimpleNamespace(parentWidget=lambda: None, _method={"device": "wtmm2d"})
+    e = from_fit(window, fit, "canonical", scale_window=(2.0, 5.0), table="cmax")
+    assert set(e.curves) == {"tau", "h", "D", "c"}
+    np.testing.assert_allclose(e.curves["h"]["values"], h)
+    np.testing.assert_allclose(e.curves["c"]["values"][2:-2], 0.2 * q[2:-2] ** 2, atol=1e-9)
+    t = tangent_at(e, 1.0)
+    assert t["origin"] == "chosen" and abs(t["intercept"] + np.interp(1.0, q, tau)) < 1e-12
+    own = from_fit(window, {**fit, "cq": np.full(q.size, 7.0)}, "canonical")
+    np.testing.assert_array_equal(own.curves["c"]["values"], 7.0)
+    keep = q >= 0
+    kept = from_fit(window, fit, "canonical", keep=keep)
+    assert kept.curves["h"]["q"].size == keep.sum() == kept.h.size == kept.curves["c"]["q"].size
+    assert from_fit(window, {"name": "hist", "h": h, "D": q * h - tau}, "histogram").curves == {}

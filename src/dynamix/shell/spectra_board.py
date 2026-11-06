@@ -382,6 +382,21 @@ def from_fit(window, fit: dict, kind: str, *, scale_window=None, fit_mode=None, 
     tau = column("tau")
     if q is None or tau is None:
         q = tau = None
+    # The curves of q the fit carries (spec 48 §3.1): h(q) and D(q) per q row, c(q) = −q² τ″ the
+    # fit's own when it has one, else from its τ(q); they fill the h(q) and c(q) panels and make
+    # the tangent at a chosen q exact (tangent_at).
+    curves = {}
+    if q is not None:
+        curves["h"] = (q, h[keep])
+        D = column("D")
+        if D is not None:
+            curves["D"] = (q, D)
+        cq = column("cq")
+        if cq is None:
+            grid = np.asarray(fit["q"] if fit.get("q") is not None else fit["q_list"], dtype=np.float64)
+            cq = spectra.specific_heat(grid, np.asarray(fit["tau"], dtype=np.float64))[keep]
+        if np.isfinite(cq).any():
+            curves["c"] = (q, cq)
     full_name = name
     if scale_window is not None:
         lo, hi = (round(float(v), 2) for v in scale_window)
@@ -400,7 +415,8 @@ def from_fit(window, fit: dict, kind: str, *, scale_window=None, fit_mode=None, 
         short += f" · a {_log2_text(lo)}–{_log2_text(hi)}"
     return SentSpectrum(name=short or full_name, full_name=full_name, kind=kind, h=h[keep], D=column("D"),
                         dh=dh, dD=dD, q=q, tau=tau, tangent=tangent, err_kind=err_kind, err_method=err_method,
-                        identity=identity, producer=producer_of(window, origin, (settings or {}).get("curve"), table))
+                        identity=identity, producer=producer_of(window, origin, (settings or {}).get("curve"), table),
+                        curves=curves)
 
 
 def _grid(value):

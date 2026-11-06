@@ -310,3 +310,23 @@ def test_the_family_is_the_true_structure_function_and_a_leaders_fit_is_named_wl
     assert fit["kind"] == "WLSF" and fit["name"] == "L1 · sym4 · leaders, WLSF"
     window.set_combo.setCurrentIndex(1)
     assert window.current_fit()["name"] == "L1 · sym4 · p-leaders, p-leader structure functions"
+
+
+def test_a_q_without_a_finite_structure_function_keeps_an_empty_dot_item_and_no_warning(qtbot):
+    """A q whose partition function is undefined at every scale keeps its item (one per q, in q
+    order) with no point in it, so the family panel's range query sees no all-NaN scatter."""
+    import warnings
+
+    window = StructureFunctionsWindow(_samples(), levels=(2, 5), source="L1 · sym4")
+    qtbot.addWidget(window)
+    table = window._table()
+    tau_qa = np.array(table["tau_qa"], dtype=np.float64)
+    tau_qa[0, :] = np.nan
+    window._rebuild_family({**table, "tau_qa": tau_qa})
+    assert len(window._family_items) == len(table["q_list"])
+    empty, drawn = window._family_items[0].getData()[0], window._family_items[1].getData()[0]
+    assert (empty is None or empty.size == 0) and drawn.size > 0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        window.family_plot.getViewBox().updateAutoRange()
+    assert not [w for w in caught if "All-NaN" in str(w.message)]

@@ -177,9 +177,9 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
         from dynamix.shell.spectra_board import ReplaceButton
 
         self.send_buttons, self.replace_buttons = {}, {}
-        for curve, text in (("converged", "Send converged"), ("legendre", "Send Legendre (γ = 0)")):
+        for curve, text in (("converged", "Pin converged"), ("legendre", "Pin Legendre (γ = 0)")):
             button = QtWidgets.QPushButton(text)
-            button.setToolTip("Send this spectrum to the D(h) comparison")
+            button.setToolTip("Pin this spectrum on Spectra")
             button.clicked.connect(lambda _c=False, curve=curve: self.send_to_board(curve))
             # The table is the sample set the last Compute ran over.
             replace = ReplaceButton(self, "generalized",

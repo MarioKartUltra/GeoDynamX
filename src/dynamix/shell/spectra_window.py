@@ -684,12 +684,14 @@ class SpectraWindow(QtWidgets.QDialog):
             if not self.plots[panel].isVisible() or curve not in entry.curves:
                 continue
             c = entry.curves[curve]
+            if not np.isfinite(c["values"]).any():       # nothing to draw; an all-NaN scatter warns
+                continue
             item = pg.PlotDataItem(c["q"], c["values"], pen=curve_pen, connect="finite",
                                    symbol=marker, symbolSize=3, symbolPen=None, symbolBrush=colour)
             self._add(panel, item, z=self._z)
         if self.plots["Dq"].isVisible() and entry.type == "measure":
             r = renyi_dq(entry)
-            if r is not None:
+            if r is not None and np.isfinite(r["D_q"]).any():
                 style = QtCore.Qt.PenStyle.DotLine if r["interpolated"] else curve_pen.style()
                 item = pg.PlotDataItem(r["q"], r["D_q"], pen=pg.mkPen(colour, width=curve_pen.widthF(), style=style),
                                        connect="finite", symbol=marker, symbolSize=3, symbolPen=None,

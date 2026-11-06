@@ -310,3 +310,24 @@ def test_reference_lines_paper_background_and_the_floating_list(qtbot, host):
     assert window.model.rowCount() == 1                               # the list still works afloat
     window.set_list_floating(False)
     assert not window.left.isWindow() and window.splitter.widget(0) is window.left
+
+
+def test_a_curve_with_no_finite_value_draws_nothing_and_raises_no_warning(qtbot, host):
+    """A row's curve of q with no finite value adds no item to its panel: a symbol item over
+    all-NaN values warns at every range query and draws nothing anyway."""
+    import warnings
+
+    q, tau, alpha, f = _curves()
+    s = Spectrum(name="cumulant · A", full_name="cumulant · A", kind="cumulant", h=alpha, D=f,
+                 curves={"tau": (q, tau), "c": (q, np.full(q.size, np.nan))}, identity=_identity(),
+                 producer={"window": "cumulants", "tool": "k1"})
+    host.spectra_board.add(s)
+    window = _window(qtbot, host)
+    window.panel_actions["c"].setChecked(True)
+    window._refresh()
+    assert _items(window, "c", pg.PlotDataItem) == [] and len(_items(window, "tau", pg.PlotDataItem)) == 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for panel in ("c", "tau", "D(h)"):
+            window.plots[panel].getViewBox().updateAutoRange()
+    assert not [w for w in caught if "All-NaN" in str(w.message)]
