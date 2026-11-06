@@ -83,3 +83,63 @@ def test_cylinder_leaders_refuse_a_cut_that_leaves_nothing():
 
     with pytest.raises(ValueError, match="sup_from"):
         cylinder_leaders(np.zeros((3, 8, 8), dtype=np.float32), np.array([1.0, 2.0, 4.0]), sup_from=3)
+
+
+def _brute_argmax(src, R):
+    """Brute-force disc maximum and the flat index of its first pixel in row-major order."""
+    ny, nx = src.shape
+    out, arg = np.full(src.shape, np.nan, np.float32), np.full(src.shape, -1, np.int64)
+    for y in range(ny):
+        for x in range(nx):
+            best, k = -np.inf, -1
+            for yy in range(ny):
+                for xx in range(nx):
+                    if (yy - y) ** 2 + (xx - x) ** 2 <= R * R and np.isfinite(src[yy, xx]) and src[yy, xx] > best:
+                        best, k = src[yy, xx], yy * nx + xx
+            if k >= 0:
+                out[y, x], arg[y, x] = best, k
+    return out, arg
+
+
+@pytest.mark.parametrize("R", [1.0, 2.58, 4.3])
+def test_the_disc_argmax_names_the_pixel_the_maximum_came_from(R):
+    from dynamix.core.cwt_leaders import disc_argmax
+    rng = np.random.default_rng(5)
+    src = rng.standard_normal((13, 17)).astype(np.float32)
+    src[3, 4] = np.nan
+    src[7:9, 10:13] = np.nan
+    value, arg = disc_argmax(src, R)
+    want, want_arg = _brute_argmax(src, R)
+    assert np.allclose(np.nan_to_num(value), np.nan_to_num(want)) and np.array_equal(np.isnan(value), np.isnan(want))
+    ok = arg >= 0
+    assert np.array_equal(ok, want_arg >= 0)
+    assert np.allclose(src.ravel()[arg[ok]], value[ok])                 # the named pixel holds the value
+    assert np.array_equal(arg, want_arg)                                # the first on ties, row-major
+
+
+def test_the_cylinder_supremum_carries_its_own_scale():
+    """The scale of the supremum is the scale of the coefficient the leader took: brute force over
+    the cylinder on a toy stack where fine peaks and coarse peaks compete inside the discs."""
+    from dynamix.core.cwt_leaders import cylinder_leaders, cylinder_leaders_with_scale
+    rng = np.random.default_rng(6)
+    mod = rng.uniform(0.0, 1.0, (4, 11, 11)).astype(np.float32)
+    mod[0, 2, 2] = 5.0                       # a fine-scale peak
+    mod[2, 8, 8] = 4.0                       # a coarser one
+    mod[1, 5, 5] = np.nan
+    radii = [1.0, 1.5, 2.3, 3.2]
+    leaders, idx = cylinder_leaders_with_scale(mod, radii)
+    assert np.allclose(np.nan_to_num(leaders), np.nan_to_num(cylinder_leaders(mod, radii)))
+    for j, R in enumerate(radii):
+        for y in range(11):
+            for x in range(11):
+                best, scale = -np.inf, -1
+                for i in range(j + 1):
+                    for yy in range(11):
+                        for xx in range(11):
+                            v = mod[i, yy, xx]
+                            if (yy - y) ** 2 + (xx - x) ** 2 <= R * R and np.isfinite(v) and v > best:
+                                best, scale = v, i
+                assert leaders[j, y, x] == pytest.approx(best) and idx[j, y, x] == scale, (j, y, x)
+    assert idx[0, 2, 2] == 0 and idx[3, 8, 8] == 2
+    leaders2, idx2 = cylinder_leaders_with_scale(mod, radii, sup_from=2)
+    assert np.isnan(leaders2[:2]).all() and (idx2[:2] == -1).all() and idx2[2:].min() >= 2

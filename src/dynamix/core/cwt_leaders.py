@@ -64,6 +64,55 @@ def _disc_max_py(src, R, out):
                     out[y, x] = v
 
 
+def _disc_argmax_py(src, R, out, arg):
+    """:func:`_disc_max_py` that also records in ``arg[y, x]`` the flat index (row × nx + col) of
+    the pixel holding the maximum, the first one met on ties; ``arg`` arrives filled with −1."""
+    ny, nx = src.shape
+    r = int(math.floor(R))
+    for dy in range(-r, r + 1):
+        w = int(math.floor(math.sqrt(R * R - dy * dy)))
+        L = 2 * w + 1
+        n = nx + 2 * w
+        pad = np.empty(n, np.float32)
+        g = np.empty(n, np.float32)
+        h = np.empty(n, np.float32)
+        gi = np.empty(n, np.int64)
+        hi = np.empty(n, np.int64)
+        for y in range(ny):
+            ys = y + dy
+            if ys < 0 or ys >= ny:
+                continue
+            base = ys * nx
+            for i in range(w):
+                pad[i] = _NEG
+                pad[n - 1 - i] = _NEG
+            for i in range(nx):
+                pad[w + i] = src[ys, i]
+            for i in range(n):
+                if i % L == 0 or pad[i] > g[i - 1]:
+                    g[i] = pad[i]
+                    gi[i] = base + i - w
+                else:
+                    g[i] = g[i - 1]
+                    gi[i] = gi[i - 1]
+            for i in range(n - 1, -1, -1):
+                if i % L == L - 1 or i == n - 1 or pad[i] > h[i + 1]:
+                    h[i] = pad[i]
+                    hi[i] = base + i - w
+                else:
+                    h[i] = h[i + 1]
+                    hi[i] = hi[i + 1]
+            for x in range(nx):
+                e = x + L - 1
+                if g[e] > h[x]:
+                    v, k = g[e], gi[e]
+                else:
+                    v, k = h[x], hi[x]
+                if v > out[y, x]:
+                    out[y, x] = v
+                    arg[y, x] = k
+
+
 def _disc_sum_py(src, finite, R, total, count):
     """``total[y, x]`` = sum of ``src`` and ``count[y, x]`` = number of finite pixels over the disc
     |Δ|² ≤ R² around (y, x); ``src`` holds 0 where a pixel is missing and ``finite`` 1 or 0."""
@@ -95,9 +144,11 @@ def _kernels() -> dict:
             from numba import njit
         except Exception:                                   # pragma: no cover
             _KERNELS["max"] = _disc_max_py
+            _KERNELS["argmax"] = _disc_argmax_py
             _KERNELS["sum"] = _disc_sum_py
         else:
             _KERNELS["max"] = njit(cache=True)(_disc_max_py)
+            _KERNELS["argmax"] = njit(cache=True)(_disc_argmax_py)
             _KERNELS["sum"] = njit(cache=True)(_disc_sum_py)
     return _KERNELS
 
@@ -113,6 +164,20 @@ def disc_dilate(src, R: float) -> np.ndarray:
     _kernels()["max"](filled, float(R), out)
     out[~np.isfinite(out)] = np.nan
     return out
+
+
+def disc_argmax(src, R: float) -> tuple[np.ndarray, np.ndarray]:
+    """:func:`disc_dilate` with the flat index of the pixel holding each disc's maximum (−1 where
+    the disc holds no finite value): the position the cylinder's supremum sits at."""
+    src = np.asarray(src, dtype=np.float32)
+    filled = np.where(np.isfinite(src), src, np.float32(_NEG)).astype(np.float32)
+    out = np.full(src.shape, _NEG, dtype=np.float32)
+    arg = np.full(src.shape, -1, dtype=np.int64)
+    _kernels()["argmax"](filled, float(R), out, arg)
+    bad = ~np.isfinite(out)
+    out[bad] = np.nan
+    arg[bad] = -1
+    return out, arg
 
 
 def disc_boxsum(src, R: float) -> tuple[np.ndarray, np.ndarray]:
@@ -189,3 +254,31 @@ def cylinder_leaders(mod, radii, sup_from: int = 0) -> np.ndarray:
         cum = mod[j].copy() if cum is None else np.fmax(cum, mod[j])
         out[j] = disc_dilate(cum, float(radii[j]))
     return out
+
+def cylinder_leaders_with_scale(mod, radii, sup_from: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """:func:`cylinder_leaders` and, beside the leader, the index of the scale its supremum sits
+    at: the running maximum over the scales keeps, per pixel, the scale that set it, and the disc
+    dilation reports which pixel the disc's maximum came from (:func:`disc_argmax`), so the
+    cylinder's supremum carries its own scale, Arnéodo, Bacry, Jaffard and Muzy's a_cyl (spec 30
+    §3.10–§3.11). ``(leaders, sup_index)``, the index int64, −1 where the leader is NaN."""
+    mod = np.asarray(mod, dtype=np.float32)
+    n = mod.shape[0]
+    if not 0 <= int(sup_from) < n:
+        raise ValueError(f"sup_from {sup_from}: nothing finer to take the supremum over "
+                         f"({n} scales on the ladder)")
+    out = np.full(mod.shape, np.nan, dtype=np.float32)
+    idx = np.full(mod.shape, -1, dtype=np.int64)
+    cum = cum_idx = None
+    for j in range(int(sup_from), n):
+        if cum is None:
+            cum = mod[j].copy()
+            cum_idx = np.where(np.isfinite(cum), j, -1)
+        else:
+            better = np.isfinite(mod[j]) & ~(mod[j] <= cum)      # a NaN cum loses to any finite value
+            cum = np.where(better, mod[j], cum)
+            cum_idx = np.where(better, j, cum_idx)
+        value, arg = disc_argmax(cum, float(radii[j]))
+        out[j] = value
+        got = arg >= 0
+        idx[j][got] = cum_idx.ravel()[arg[got]]
+    return out, idx

@@ -555,6 +555,29 @@ def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(
     assert lifted - got["chirp"][0] == pytest.approx(order * 2.0, abs=0.15), (lifted, got)
 
 
+def test_the_device_keeps_the_scale_of_the_supremum_and_reads_beta_from_it(dev):
+    """The device's supremum scale at the centre is the brute force's; the β output reads 0 at the cusp
+    and about 1 at the chirp over the fit range; the leaders' sample set carries the supremum's scale."""
+    from dynamix.model.samples import sample_sets
+    lo, hi = 28.0, 130.0
+    params = _params(dev, operator="gradient", a_min=0.3, n_oct=7, n_voice=2, p=0.0, fit_min=lo, fit_max=hi)
+    c = 256
+    for kind, want in (("cusp", 0.0), ("chirp", 1.0)):
+        field = _field(_radial(kind))
+        res = dev.compute(field, params)
+        scales, _lead, a_star = _sup_scale_at_centre(dev, field, params)
+        got = res["_sup_scale"][:, c - 1:c + 1, c - 1:c + 1]
+        assert np.allclose(np.nanmax(got, axis=(1, 2)), a_star)
+        beta = dev.compute_output("beta", None, res, params, fetch=None)["raster"]
+        assert beta.shape == (512, 512) and beta[c, c] == pytest.approx(want, abs=0.3 if kind == "chirp" else 0.05)
+        out = dev.compute_output("sup_scale", None, res, params, fetch=None, level=5)["raster"]
+        assert np.isfinite(out[c, c]) and 2.0 ** out[c, c] == pytest.approx(a_star[5])
+        sets = sample_sets(res)
+        assert "sup_scale" in sets["CWT leaders"] and all(
+            s.size == m.size for s, m in zip(sets["CWT leaders"]["sup_scale"], sets["CWT leaders"]["mods"]))
+        assert "sup_scale" not in sets.get("CWT p-leaders", {})
+
+
 # ------------------------------------------------------- the method choice and the region's per-scale outputs
 
 def test_the_method_chooses_the_h_map_and_the_table_without_a_recompute(dev):
@@ -592,13 +615,13 @@ def test_the_per_scale_outputs_are_computed_on_a_region_layer(builtins):
     res = resolve(roi, field, cache).result
     assert res["h_map"].shape == (96, 96)
     whole = make_layer(("cwt_leaders", P))
-    for name in ("leader", "p_leader"):
+    for name in ("leader", "p_leader", "sup_scale"):
         v = resolve_output(roi, field, cache, name, level=2)
         r = output_raster(v)
         assert r.shape == (96, 96) and np.isfinite(r).all() and v.get("roi_axes") is not None
         assert v["diag"]["scale_px"] == pytest.approx(float(res["scales"][2]))
         full = output_raster(resolve_output(whole, field, cache, name, level=2))
-        if name == "leader":
+        if name != "p_leader":
             assert np.allclose(r, full[64:160, 64:160], atol=1e-3)
         else:
             # the p-leader's finite-resolution factor takes η(p) from the window's own coefficients, a

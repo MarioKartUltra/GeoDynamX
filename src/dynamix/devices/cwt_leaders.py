@@ -87,12 +87,15 @@ class CwtLeaders:
               label="Fit from (scale; 0 = auto)", level="advanced"),
         Param("fit_max", ParamKind.FLOAT, default=0.0, min=0.0, max=4096.0, units="px",
               label="Fit to (scale; 0 = auto)", level="advanced"),
-        Param("show", ParamKind.CHOICE, default="h_map", choices=("h_map", "leader", "p_leader"),
-              choice_labels=("h-map", "log2 leader", "log2 p-leader"), label="Show", view=True),
+        Param("show", ParamKind.CHOICE, default="h_map", choices=("h_map", "leader", "p_leader", "sup_scale", "beta"),
+              choice_labels=("h-map", "log2 leader", "log2 p-leader", "log2 scale of the sup", "β (oscillation)"),
+              label="Show", view=True),
     )
     outputs = (
         Output("leader", "raster", lazy=True, label="log2 leader", per_level=True),
         Output("p_leader", "raster", lazy=True, label="log2 p-leader", per_level=True),
+        Output("sup_scale", "raster", lazy=True, label="log2 scale of the sup (px)", per_level=True),
+        Output("beta", "raster", lazy=True, label="β (oscillation)"),
     )
     param_groups = {
         "SMOOTHER": tuple(p.name for p in SMOOTHER_PARAMS),
@@ -176,7 +179,10 @@ class CwtLeaders:
             for i, ext in enumerate(res["extrema"][:len(scales)]):
                 y, x = np.asarray(ext["y"], dtype=np.int64), np.asarray(ext["x"], dtype=np.int64)
                 measured[i, y, x] = mod[i, y, x]
-        leaders = core.cylinder_leaders(measured, radii, sup_from=sup_from)
+        # The leader and, beside it, the scale its supremum sits at: a cusp's is the leader's own
+        # scale, a chirp's a finer one, Arnéodo's second exponent (spec 30 §3.10–§3.11).
+        leaders, sup_index = core.cylinder_leaders_with_scale(measured, radii, sup_from=sup_from)
+        sup_scale = np.where(sup_index >= 0, scales[np.maximum(sup_index, 0)], np.nan).astype(np.float32)
 
         # The admissibility of the coefficients over the admitted scales, against log2 a: h_min the
         # slope of log2 max M (leaders need h_min > 0) and η(p) the slope of log2 mean M^p, the
@@ -307,7 +313,8 @@ class CwtLeaders:
             h_map, r2_map = _slopes(stack[fit], scales[fit], np.logical_and.reduce([valid[j] for j in fit]))
         fit_range = (float(scales[fit[0]]), float(scales[fit[-1]])) if fit else (float("nan"), float("nan"))
 
-        sets = {"cwt-leaders": {"values": [leaders[j] for j in range(len(scales))], "valid": valid}}
+        sets = {"cwt-leaders": {"values": [leaders[j] for j in range(len(scales))], "valid": valid,
+                                "sup_scale": [sup_scale[j] for j in range(len(scales))]}}
         if p_leaders is not None:
             sets["cwt-p-leaders"] = {"values": [p_leaders[j] for j in range(len(scales))], "valid": valid}
         record = {
@@ -335,7 +342,8 @@ class CwtLeaders:
             "h_map": h_map, "r2_map": r2_map, "chains": [], "extrema": [], "scales": scales,
             "params": dict(params),
             "samples": samples, "hd_std": hd, "hd_cmax": hd, "hd_source": _HD_SOURCE_OF[method], "hd_kind": "structure",
-            "_leaders": leaders, "_p_leaders": p_leaders, "_valid": valid, "_radii": radii, "_fit": list(fit),
+            "_leaders": leaders, "_p_leaders": p_leaders, "_sup_scale": sup_scale, "_valid": valid, "_radii": radii,
+            "_fit": list(fit),
             "_frame": getattr(field, "frame", None), "_shape": tuple(values.shape),
             "record": record, "warnings": warnings,
         }
@@ -363,6 +371,7 @@ class CwtLeaders:
         res = self.compute(window, params, progress=progress, cancel=cancel, stage_cache=stage_cache)
         cut = (slice(m, m + h), slice(m, m + w))
         res["_leaders"] = res["_leaders"][:, cut[0], cut[1]]
+        res["_sup_scale"] = res["_sup_scale"][:, cut[0], cut[1]]
         if res["_p_leaders"] is not None:
             res["_p_leaders"] = res["_p_leaders"][:, cut[0], cut[1]]
         res["_valid"] = [v[cut] for v in res["_valid"]]
@@ -370,7 +379,8 @@ class CwtLeaders:
             res[key] = res[key][cut]
         cells = n_eff = [float(v.sum()) / max(math.pi * r * r, 1.0) for v, r in zip(res["_valid"], res["_radii"])]
         sets = {"cwt-leaders": {"values": [res["_leaders"][j] for j in range(len(res["scales"]))],
-                                "valid": res["_valid"]}}
+                                "valid": res["_valid"],
+                                "sup_scale": [res["_sup_scale"][j] for j in range(len(res["scales"]))]}}
         if res["_p_leaders"] is not None:
             sets["cwt-p-leaders"] = {"values": [res["_p_leaders"][j] for j in range(len(res["scales"]))],
                                      "valid": res["_valid"]}
@@ -385,8 +395,20 @@ class CwtLeaders:
 
     def compute_output(self, name: str, values, result: dict, params: dict, *, fetch,
                        progress=None, cancel=None, level=None) -> dict:
-        """log2 of the leader or p-leader at the level shown; NaN outside the valid region."""
-        stack = {"leader": result["_leaders"], "p_leader": result["_p_leaders"]}.get(name)
+        """log2 of the leader, the p-leader or the scale of the supremum at the level shown, or β,
+        the oscillation exponent (the per-pixel slope of log2 a* against log2 a over the fit range,
+        less one); NaN outside the valid region."""
+        if name == "beta":
+            fit = list(result.get("_fit") or ())
+            if len(fit) < 2:
+                raise ValueError(f"{self.name}: beta needs two scales in the fit range")
+            scales = np.asarray(result["scales"], dtype=np.float64)
+            slope, _r2 = _slopes(result["_sup_scale"][fit], scales[fit],
+                                 np.logical_and.reduce([result["_valid"][j] for j in fit]))
+            return {"raster": (slope - 1.0).astype(np.float32),
+                    "diag": {"fit_range": [float(scales[fit[0]]), float(scales[fit[-1]])]}}
+        stack = {"leader": result["_leaders"], "p_leader": result["_p_leaders"],
+                 "sup_scale": result.get("_sup_scale")}.get(name)
         if stack is None:
             raise ValueError(f"{self.name}: no lazy output named {name!r}"
                              + ((" (p = 0)" if float(params.get("p", 0.0)) == 0.0 else " (no p-leaders in this result)")

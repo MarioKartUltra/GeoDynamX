@@ -164,4 +164,8 @@ def sample_sets(result: dict) -> dict:
                            if name == "coefficients" else "weak-scaling leader large deviations"
                            if name == "wse" else "leader large deviations"),
                 "weights": [float(n) / max(x.size, 1) for n, x in zip(s.get("cells", cells), flat)]}
+            if s.get("sup_scale") is not None:
+                # the scale each leader's supremum sits at (the CWT leaders): the grand-canonical tool's
+                # second variable, aligned with ``mods``
+                out[LABELS.get(name, name)]["sup_scale"] = _flat(s["sup_scale"], s["valid"])
     return out

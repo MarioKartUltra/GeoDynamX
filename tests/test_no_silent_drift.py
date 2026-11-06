@@ -168,7 +168,7 @@ NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientati
               "cdf", "subpixel", "chain_groups", "follow2d", "pca", "tucker_havok", "ingest", "pm", "xsmurf_follow",
               "fft_policy", "ssa2d", "derivative", "frac_bspline_exact", "polyharmonic_exact", "q_fourier",
               "bus", "orientation", "anisotropy", "wtmm_levels", "dwt", "smoothers", "nonconcave", "undersampling", "reach", "edges", "daf",
-              "disorder", "analytic_cwt", "ridge", "leaders", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
+              "disorder", "analytic_cwt", "ridge", "leaders", "grand_canonical", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
               "keys", "execution", "deferred", "morse"]
 
 
