@@ -174,10 +174,29 @@ class CwtLeaders:
         admitted = list(range(sup_from, len(scales)))
         log2_a = np.log2(scales[sup_from:])
         h_min, eta_p = float("nan"), float("nan")
+        on_maxima = params["measure"] == "wtmm"
+        area = float(mod.shape[1] * mod.shape[2])
+        bump = None
+        if on_maxima:
+            # Each maximum stands for the area it represents: the disc of its own scale, shared with the
+            # maxima inside that disc (the neighbours along a chain with the gradient operator, none
+            # for an isolated maximum of the Mexican hat), so π R(a)² over their count (spec 30 §3.8).
+            bump = np.full(mod.shape, np.nan, dtype=np.float64)
+            for i in range(len(scales)):
+                present = np.isfinite(measured[i]).astype(np.float64)
+                near, _ = core.disc_boxsum(present, float(radii[i]))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    bump[i] = np.where(present > 0, math.pi * float(radii[i]) ** 2 / np.maximum(near, 1.0), np.nan)
         with np.errstate(divide="ignore", invalid="ignore"):
             if len(admitted) >= 2:
                 h_min = float(np.polyfit(log2_a, [np.log2(np.nanmax(mod[i])) for i in admitted], 1)[0])
-                if p > 0:
+                if p > 0 and on_maxima:
+                    # the maxima's own structure function: each maximum weighted by its bump, π R(a)² px²,
+                    # over the domain area (spec 30 §3.8)
+                    eta_p = float(np.polyfit(log2_a, [np.log2(np.nansum(measured[i].astype(np.float64) ** p
+                                                                         * bump[i]) / area)
+                                                      for i in admitted], 1)[0])
+                elif p > 0:
                     eta_p = float(np.polyfit(log2_a, [np.log2(np.nanmean(mod[i].astype(np.float64) ** p))
                                                       for i in admitted], 1)[0])
         if h_min <= 0:
@@ -195,18 +214,20 @@ class CwtLeaders:
         # no published CWT p-leader exists, and a mean over the scales is not a power law.
         p_leaders = None
         factors = []
-        # A p-leader is an area-weighted local L^p norm whose factor's η(p) comes from the same
-        # coefficients summed; over the maxima skeleton the disc mean is neither, so there is none.
-        with_p = p > 0 and params["measure"] != "wtmm"
-        if p > 0 and not with_p:
-            warnings.append("p-leaders are defined on every coefficient, not on the WTMM maxima: "
-                            "choose measure = leaders for them")
+        # On every coefficient the p-leader is the disc mean of M^p summed over the admitted scales. On
+        # the maxima measure each maximum stands for its bump, of area π R(a')² at its own scale, so the
+        # local L^p norm is the bump-weighted sum over the maxima in the disc divided by the disc's area:
+        # the weight (R(a')/R(a))² is the dyadic p-leaders' 2^{−d(j'−j)} (spec 30 §3.8, the author's
+        # construction). The finite-resolution factor is the same on both.
+        with_p = p > 0
         if with_p:
             p_leaders = np.full(mod.shape, np.nan, dtype=np.float32)
             acc = None
             voice = 1.0 / int(params["n_voice"])
             for j in admitted:
                 term = np.where(np.isfinite(measured[j]), measured[j].astype(np.float64) ** p, np.nan)
+                if on_maxima:
+                    term = term * bump[j]
                 acc = term if acc is None else np.where(np.isfinite(term), np.nan_to_num(acc) + term, acc)
                 total, count = core.disc_boxsum(acc, float(radii[j]))
                 n = j - sup_from + 1
@@ -214,7 +235,8 @@ class CwtLeaders:
                           if eta_p > 0 else 1.0)
                 factors.append(float(factor))
                 with np.errstate(divide="ignore", invalid="ignore"):
-                    mean = total / (count * factor)
+                    denominator = (math.pi * float(radii[j]) ** 2) if on_maxima else count
+                    mean = total / (denominator * factor)
                 p_leaders[j] = np.where(count > 0, mean ** (1.0 / p), np.nan).astype(np.float32)
 
         # The valid mask is the WTMM's own edge group: the disc sup over the frame is what the
@@ -280,8 +302,12 @@ class CwtLeaders:
             "energy_radius_per_scale": c, "radius_k": float(params["radius_k"]), "radii_px": radii.tolist(),
             "energy": float(params["energy"]), "sup_from_octaves": int(params["sup_from"]),
             "eta": float(params["fracint_alpha"]), "p": p, "h_min": h_min, "eta_p": eta_p,
-            "p_leader": "(sum over the admitted scales of the disc mean of M^p, over the finite-resolution "
-                        "factor)^(1/p)" if with_p else None,
+            "p_leader": (("(sum over the admitted scales of the sum of M^p over the maxima in the disc, each "
+                          "weighted by the area it represents, π R(a')² over the maxima inside its own disc, over "
+                          "the disc area and the finite-resolution factor)^(1/p)")
+                         if on_maxima else
+                         "(sum over the admitted scales of the disc mean of M^p, over the finite-resolution "
+                         "factor)^(1/p)") if with_p else None,
             "finite_resolution_factor": factors,
             "n_eff": n_eff, "cells": cells, "edge": {"used": edge, "padding": padding, "borders_px": borders},
             "fit_range": fit_range, "sample_stride": float(params["sample_stride"]),
@@ -347,7 +373,8 @@ class CwtLeaders:
         stack = {"leader": result["_leaders"], "p_leader": result["_p_leaders"]}.get(name)
         if stack is None:
             raise ValueError(f"{self.name}: no lazy output named {name!r}"
-                             + (" (p = 0)" if name == "p_leader" else ""))
+                             + ((" (p = 0)" if float(params.get("p", 0.0)) == 0.0 else " (no p-leaders in this result)")
+                                if name == "p_leader" else ""))
         idx = int(np.clip(0 if level is None else int(level), 0, len(result["scales"]) - 1))
         with np.errstate(divide="ignore", invalid="ignore"):
             raster = np.where(result["_valid"][idx], np.log2(stack[idx]), np.nan).astype(np.float32)

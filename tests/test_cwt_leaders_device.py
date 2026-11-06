@@ -283,13 +283,17 @@ def test_the_result_carries_structure_tables_for_the_partition_functions_window(
     np.testing.assert_allclose(res["hd_std"]["log2_scales"], np.log2(res["scales"]))
 
 
-def test_the_maxima_measure_publishes_no_p_leaders_and_says_why(dev):
-    """A p-leader is a local L^p norm over every coefficient; over the maxima skeleton it read
-    c₁ = −0.04 for an fBm of H = 0.3. Under that measure the run publishes none and says so."""
-    res = dev.compute(_field(fbm2d(128, 0.3, seed=2)), _params(dev, n_oct=3, measure="wtmm", p=2.0))
-    assert res["_p_leaders"] is None and "cwt-p-leaders" not in res["samples"]["sets"]
-    assert res["record"]["p_leader"] is None
-    assert any("choose measure = leaders" in w for w in res["warnings"])
+def test_the_maxima_measure_reads_fbm_with_the_bump_weighted_p_leader(dev):
+    """Before spec 30 §3.8 the maxima measure published no p-leaders: a disc mean over the sparse
+    skeleton read c₁ = −0.04 for an fBm of H = 0.3. With each maximum weighted by the area it
+    represents (§3.8, the author's construction) the per-octave increment of log2 S(1, a) is H, read
+    at the partition-function level, and the set is published."""
+    res = dev.compute(_field(fbm2d(256, 0.3, seed=2)), _params(dev, n_oct=3, measure="wtmm", p=2.0))
+    assert res["_p_leaders"] is not None and "cwt-p-leaders" in res["samples"]["sets"]
+    a, levels = _levels(res, (1.0,), "cwt-p-leaders")
+    octaves = np.log2(a[-1] / a[0])
+    assert octaves >= 1.0, a
+    assert (levels[1.0][-1] - levels[1.0][0]) / octaves == pytest.approx(0.3, abs=0.15), levels
 
 
 def test_missing_pixels_and_everything_their_reach_touches_are_not_data(dev):
@@ -319,3 +323,78 @@ def test_a_continuous_sets_counts_and_sigmas_are_its_independent_discs(dev):
     np.testing.assert_allclose(t["N_a"], discs, rtol=1e-9)
     raw = L.partition_table(s["values"], s["valid"], [2.0], discs, scales=res["samples"]["scales"])
     np.testing.assert_allclose(t["sigma_tau_qa"], raw["sigma_tau_qa"] * np.sqrt(pixels / discs)[None, :], rtol=1e-9)
+
+
+# ------------------------------------------------- the p-leaders on the maxima measure (spec 30 §3.8)
+
+def _levels(res, qs, set_name):
+    """log2 of the mean of L^q over the valid pixels, per scale inside the device's fit range: the
+    partition-function levels themselves, never a fitted spectrum."""
+    s = res["samples"]["sets"][set_name]
+    lo, hi = res["samples"]["fit_range"]
+    scales = np.asarray(res["scales"])
+    use = [j for j, a in enumerate(scales) if lo <= a <= hi]
+    out = {}
+    for q in qs:
+        out[q] = np.array([np.log2(np.mean(s["values"][j][s["valid"][j]].astype(np.float64) ** q)) for j in use])
+    return scales[use], out
+
+
+def _cascade_density(n_levels=8, seed=0):
+    """A 2-D binomial cascade density (test_leaders' construction): four quadrant weights permuted per cell."""
+    rng = np.random.default_rng(seed)
+    w = np.array([0.1, 0.2, 0.3, 0.4])
+    mu = np.ones((1, 1))
+    for _ in range(n_levels):
+        ny, nx = mu.shape
+        perm = np.stack([rng.permutation(w) for _ in range(ny * nx)]).reshape(ny, nx, 2, 2)
+        mu = (mu[:, :, None, None] * perm).transpose(0, 2, 1, 3).reshape(2 * ny, 2 * nx)
+    return mu / mu.mean()
+
+
+def test_p_leaders_exist_on_the_maxima_measure_and_their_output_draws(dev):
+    """The author's construction (spec 30 §3.8): on the WTMM maxima each maximum stands for its bump, so
+    the p-leader is the bump-weighted L^p sum over the maxima in the cylinder; the device computes it,
+    publishes its sample set, draws its output, and no longer warns that p-leaders need every pixel."""
+    res = dev.compute(_field(fbm2d(256, 0.6, seed=1)), _params(dev, n_oct=3, measure="wtmm", p=2.0))
+    assert res["_p_leaders"] is not None and "cwt-p-leaders" in res["samples"]["sets"]
+    assert not any("defined on every coefficient" in w for w in res["warnings"])
+    assert "maxima" in res["record"]["p_leader"] and np.isfinite(res["record"]["eta_p"])
+    out = dev.compute_output("p_leader", None, res, _params(dev, measure="wtmm", p=2.0), fetch=None, level=1)
+    assert out["raster"].shape == (256, 256) and np.isfinite(out["raster"]).any()
+
+
+@pytest.mark.parametrize("dataset", ["fbm 0.4", "fbm 0.7", "cascade"])
+def test_the_maxima_p_leader_matches_the_dense_one_at_the_partition_function_level(dev, dataset):
+    """Sparse against dense, compared where fitting biases cannot enter: log2 S(q, a) scale by scale.
+    The bump sum stands in for the disc integral up to a constant per q, so the level difference must
+    be flat across the scales, and the increment over the fit range (the exponent read without a fit)
+    must agree; on fBm that increment per octave is qH for both."""
+    if dataset.startswith("fbm"):
+        H = float(dataset.split()[1])
+        values, operator = fbm2d(512, H, seed=5), "gradient"
+    else:
+        H, values, operator = None, _cascade_density(9, seed=2), "none"
+    dense = dev.compute(_field(values), _params(dev, p=2.0, operator=operator, measure="leaders"))
+    sparse = dev.compute(_field(values), _params(dev, p=2.0, operator=operator, measure="wtmm"))
+    for q in (1.0, 2.0, 3.0):
+        a_d, ld = _levels(dense, (q,), "cwt-p-leaders")
+        a_s, ls = _levels(sparse, (q,), "cwt-p-leaders")
+        common = np.intersect1d(a_d, a_s)
+        assert common.size >= 4, (a_d, a_s)
+        d = ld[q][np.isin(a_d, common)]
+        s = ls[q][np.isin(a_s, common)]
+        diff = s - d
+        octaves = np.log2(common[-1] / common[0])
+        assert np.ptp(diff) <= 0.15 * q * max(octaves, 1.0), (dataset, q, diff)          # a constant offset
+        assert abs((s[-1] - s[0]) - (d[-1] - d[0])) <= 0.15 * q * octaves, (dataset, q, s, d)
+        if H is not None:
+            assert (s[-1] - s[0]) / octaves == pytest.approx(q * H, abs=0.15 * q), (dataset, q, s)
+
+
+def test_the_p_leader_output_message_is_truthful(dev):
+    """p = 0 means no p-leaders on either measure, and the message says p = 0; nothing else raises."""
+    for measure in ("leaders", "wtmm"):
+        res = dev.compute(_field(fbm2d(64, 0.5)), _params(dev, n_oct=2, measure=measure))
+        with pytest.raises(ValueError, match=r"p_leader.*p = 0"):
+            dev.compute_output("p_leader", None, res, _params(dev, measure=measure), fetch=None)
