@@ -10,7 +10,7 @@ multifractal, the variance of ln ℓ growing towards fine scales), shown with it
 and the number of levels fitted (Wendt, Abry and Jaffard 2007, eq. 8; Castaing, Gagne and
 Hopfinger 1990). The readout states that convention and prints Arneodo's c₂ = −c₂ beside it. The
 ranges move together while "sync ranges" is on. In the original frame c₁ loses the
-pseudo-fractional integration γ. Every change publishes the cumulant expansion (``fitChanged``)
+coefficient lift η. Every change publishes the cumulant expansion (``fitChanged``)
 for the construction window: τ(q) = −d + c₁ q + c₂ q²/2 + c₃ q³/6 + c₄ q⁴/24 and its h(q),
 D(h) and c(q).
 """
@@ -105,8 +105,8 @@ class LogCumulantsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.frame_combo = QtWidgets.QComboBox()
         self.frame_combo.addItems(["original", "integrated"])
         self.frame_combo.setEnabled(bool(self._gamma))
-        self.frame_combo.setToolTip(f"γ = {self._gamma:g}: the original frame takes γ out of c₁"
-                                    if self._gamma else "γ = 0: both frames coincide")
+        self.frame_combo.setToolTip(f"lift η = {self._gamma:g}: the original frame takes η out of c₁"
+                                    if self._gamma else "lift η = 0: both frames coincide")
         self.frame_combo.currentIndexChanged.connect(lambda _i: self._refit())
         controls.addWidget(self.frame_combo)
         self.sync_check = QtWidgets.QCheckBox("sync ranges")
@@ -226,7 +226,7 @@ class LogCumulantsWindow(SharedRangeFollower, QtWidgets.QDialog):
         parts = [f"{label} · " + " · ".join(f"c{_SUB[m]} = {cums[f'c{m}']:+.4f}" for m in ORDERS),
                  f"c₂ (Arneodo) = −c₂ = {spectra.arneodo_cumulants(cums)['c2']:+.4f}"]
         if self._gamma:
-            parts.append(f"γ = {self._gamma:g}, {frame} frame")
+            parts.append(f"lift η = {self._gamma:g}, {frame} frame")
         self.readout.setText(" · ".join(parts) + f"\n{spectra.CUMULANT_CONVENTION}, c₀ = {self._d:g}")
         self.fitChanged.emit(self._fit)
 

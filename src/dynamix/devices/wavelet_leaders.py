@@ -9,7 +9,7 @@ on the Scale slider, and the quantities over their valid cells as per-level samp
 ``Samples`` contract) for the tools that fit them with their own moment orders and scale ranges.
 Nothing is fitted here. Each method's admissibility on the data at hand is stamped (h_min > 0 for
 the leaders, η(p) > 0 for the p-leaders, nothing for the (θ, ω)-leaders) with the
-pseudo-fractional integration γ that would clear it. ``method`` chooses which of the three the
+coefficient lift η that would clear it. ``method`` chooses which of the three the
 h-map shows; switching it recomputes nothing.
 """
 from __future__ import annotations
@@ -79,7 +79,7 @@ class WaveletLeaders:
         Param("scale_max", ParamKind.INT, default=64, min=4, max=1024, soft_min=16, soft_max=128,
               units="px", label="Coarsest fitted cell", dyadic=True),
         Param("gamma", ParamKind.FLOAT, default=0.0, min=-2.0, max=4.0, soft_min=0.0, soft_max=2.0,
-              label="γ"),
+              label="Coefficient lift η"),
         Param("dither", ParamKind.BOOL, default=False, label="Dither"),
         Param("with_leaders", ParamKind.BOOL, default=True, label="Leaders"),
         Param("with_p_leaders", ParamKind.BOOL, default=True, label="p-leaders"),
@@ -436,7 +436,7 @@ class WaveletLeaders:
             if not adm[m]["admissible"]:
                 warnings.append(f"{_METHOD_LABEL[m]} inadmissible on this field (h_min "
                                 f"{adm['h_min']['integrated']:.2f}, η({params['p']:g}) "
-                                f"{adm['eta']['integrated']:.2f}); γ ≥ {adm[m]['suggested_gamma']:g} would clear it")
+                                f"{adm['eta']['integrated']:.2f}); a lift η ≥ {adm[m]['suggested_gamma']:g} would clear it")
         rows, cols = block or vals.shape
         # The pyramid reaches every level; a fitted level that keeps fewer than 16 cells inside
         # the border is thin and one with none carries no statistics: warnings, never a refusal.
@@ -456,8 +456,8 @@ class WaveletLeaders:
                 warnings.append(f"level {j} ({2 ** j} px): {run['zero_cells'][j - 1]} leaders are exactly zero "
                                 "(quantised data); the dither knob perturbs by half a least significant bit")
                 break
-        # The pointwise exponents in the original frame: γ lifts every coefficient by 2^{γj}, so
-        # every local exponent by γ.
+        # The pointwise exponents in the original frame: the lift η raises every coefficient by 2^{ηj},
+        # so every local exponent by η.
         lift = float(params["gamma"])
         h_cells = {m: ((h - lift).astype(np.float32), r2.astype(np.float32), n.astype(np.float32))
                    for m, (h, r2, n) in run["local"].items()}
@@ -640,12 +640,12 @@ class WaveletLeaders:
 
     def reading(self, result: dict, params: dict) -> str:
         """The fitted range, the two regularity verdicts and which methods they admit; the
-        frame when γ lifted the coefficients. No exponent: the fitting tools read those."""
+        frame when η lifted the coefficients. No exponent: the fitting tools read those."""
         if "_admissibility" not in result:
             return "no leaders — run the transform"
         adm, p = result["_admissibility"], float(result["params"]["p"])
         lev = result["record"]["levels"]
-        # The verdicts are on the lifted coefficients: with γ the lifted values stand beside them.
+        # The verdicts are on the lifted coefficients: with η the lifted values stand beside them.
         lifted = (lambda key: f" (lifted {adm[key]['integrated']:.2f})") if adm["gamma"] else (lambda key: "")
         parts = [f"{2 ** lev['j_min']}–{2 ** lev['J']} px", f"h_min {adm['h_min']['original']:.2f}{lifted('h_min')}",
                  f"η({p:g}) {adm['eta']['original']:.2f}{lifted('eta')}"]
@@ -654,9 +654,9 @@ class WaveletLeaders:
         if not bad:
             parts.append(f"leaders, p = {p:g} and WSE admissible")
         elif len(bad) == 1:
-            parts.append(f"{bad[0][0]} inadmissible, γ ≥ {bad[0][1]:g} would clear it")
+            parts.append(f"{bad[0][0]} inadmissible, a lift η ≥ {bad[0][1]:g} would clear it")
         else:
-            parts.append(f"{bad[0][0]} and {bad[1][0]} inadmissible, γ ≥ {max(g for _, g in bad):g} would clear them")
+            parts.append(f"{bad[0][0]} and {bad[1][0]} inadmissible, a lift η ≥ {max(g for _, g in bad):g} would clear them")
         if adm["gamma"]:
-            parts.append(f"γ = {adm['gamma']:g}, original frame")
+            parts.append(f"lift η = {adm['gamma']:g}, original frame")
         return " · ".join(parts)

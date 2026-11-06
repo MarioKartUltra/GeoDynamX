@@ -276,7 +276,7 @@ def test_the_main_window_seeds_gamma_from_a_leaders_result():
     from dynamix.shell.main_window import _eta_note_of
 
     leaders = {"params": {"gamma": 1.0}, "samples": {}}                    # the Samples contract names the tool
-    assert _eta_note_of(leaders) == (1.0, "forward lift: 2^(γj) on the DWT coefficients, γ = 1")
+    assert _eta_note_of(leaders) == (1.0, "forward lift: 2^(ηj) on the DWT coefficients, η = 1")
     assert _eta_note_of({"params": {"gamma": 1.0}}) == (0.0, "forward lift: none (η = 0)")
     assert _eta_note_of({"params": {"fracint_alpha": 0.0}}) == (0.0, "forward lift: none (η = 0)")
 

@@ -319,7 +319,7 @@ class DirectionalScalingWindow(QtWidgets.QWidget):
         for key, name, color in [('eta_iso', 'η(p), α=(1,1)', current().ink), ('eta_e1', 'η(p,e₁)', Q_COLD), ('eta_e2', 'η(p,e₂)', Q_WARM)]:
             curves.plot(d['p'], v[key], pen=pg.mkPen(color, width=2), name=name)
         gamma = float(self.params.get('gamma', 0.0) or 0.0)
-        integrated = (f' (coefficient integration γ = {gamma:g}, order γ/2 per axis)'
+        integrated = (f' (coefficient lift η = {gamma:g}, order η/2 per axis)'
                       if gamma else '')
         curves.setLabel('bottom', 'Moment p')
         curves.setLabel('left', 'η' + integrated)

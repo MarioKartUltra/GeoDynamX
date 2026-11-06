@@ -9,7 +9,7 @@ for the chosen moment orders, the fit range as a draggable region, and off that 
 slopes, by weighted least squares
 (Wendt, Abry and Jaffard 2007, eq. 7; uniform weights or the valid counts n_j), τ(q) = ζ(q) − d,
 h(q) and D(q) from the tilted means (their eqs. 12 and 13) and the Legendre transform of τ as
-the dashed hull on D(h). The pseudo-fractional integration γ the transform applied is taken back
+the dashed hull on D(h). The coefficient lift η the transform applied is taken back
 out in the original frame. Every change re-fits and publishes the fit (``fitChanged``) for the
 construction window, where the methods' spectra are compared; the fit is named for its source,
 set and kind, so a change of γ, δ, the moments or the range replaces it there.
@@ -157,8 +157,8 @@ class StructureFunctionsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.frame_combo = QtWidgets.QComboBox()
         self.frame_combo.addItems(["original", "integrated"])
         self.frame_combo.setEnabled(bool(self._gamma))
-        self.frame_combo.setToolTip(f"lift γ = {self._gamma:g}: the original frame takes γ q out of τ and γ out of h"
-                                    if self._gamma else "lift γ = 0: both frames coincide")
+        self.frame_combo.setToolTip(f"lift η = {self._gamma:g}: the original frame takes η q out of τ and η out of h"
+                                    if self._gamma else "lift η = 0: both frames coincide")
         self.frame_combo.currentIndexChanged.connect(lambda _i: self._refit())
         controls.addWidget(self.frame_combo)
         self._scale_label = QtWidgets.QLabel(self._scale_name())
@@ -483,5 +483,5 @@ class StructureFunctionsWindow(SharedRangeFollower, QtWidgets.QDialog):
             parts.append(f"Jaffard (3.6) holds (margin {s['margin']:+.2f} at p = {s['at_q']:g})" if s["holds"]
                          else f"Jaffard (3.6) FAILS at p = {s['at_q']:g} (margin {s['margin']:+.2f}): the fit is wrong")
         if self._gamma:
-            parts.append(f"lift γ = {self._gamma:g}, {fit['frame']} frame")
+            parts.append(f"lift η = {self._gamma:g}, {fit['frame']} frame")
         self.readout.setText(" · ".join(parts))

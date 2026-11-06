@@ -144,7 +144,7 @@ def test_the_tools_warnings_head_the_window_and_gamma_names_the_integrated_field
     win = DirectionalScalingWindow(warned, source='test band')
     qtbot.addWidget(win)
     assert not win.warning.isHidden() and "η stays below" in win.warning.text()
-    assert "γ = 1" in win.scaling_plots[2].getAxis('bottom').labelText
+    assert "η = 1" in win.scaling_plots[2].getAxis('bottom').labelText
     plain = DirectionalScalingWindow(result, source='test band')
     qtbot.addWidget(plain)
     assert plain.warning.isHidden()

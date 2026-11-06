@@ -100,7 +100,7 @@ def test_the_run_carries_the_three_readings_their_sample_sets_and_the_h_map(dev,
     assert "cumulants" not in rec and res["warnings"] == []
     text = dev.reading(res, p)
     assert text.startswith("4–32 px · h_min 0.") and "η(2) " in text and text.endswith("leaders, p = 2 and WSE admissible")
-    assert "c1" not in text and "γ" not in text
+    assert "c1" not in text and "lift η" not in text
 
 
 def test_switching_the_method_repaints_without_a_recompute_and_keeps_one_object_per_choice(dev, field):
@@ -161,10 +161,10 @@ def test_an_inadmissible_field_is_named_in_the_reading_and_the_warnings(dev):
     res = dev.compute(dxf, p)
     assert len(res["warnings"]) == 2 and all("inadmissible" in w for w in res["warnings"])
     text = dev.reading(res, p)
-    assert text.endswith("leaders and p = 2 inadmissible, γ ≥ 1 would clear them") and "h_min -0." in text
+    assert text.endswith("leaders and p = 2 inadmissible, a lift η ≥ 1 would clear them") and "h_min -0." in text
     assert abs(_c1(res, "wse") + 0.5) < 0.12                      # the one method that reads it unlifted
     lifted = dev.compute(dxf, validate_params(dev, dict(SMALL, wse_rule="fixed", gamma=1.0)))
-    assert lifted["warnings"] == [] and dev.reading(lifted, p).endswith("admissible · γ = 1, original frame")
+    assert lifted["warnings"] == [] and dev.reading(lifted, p).endswith("admissible · lift η = 1, original frame")
     assert abs(_c1(lifted) + 0.5) < 0.12
 
 
@@ -457,7 +457,7 @@ def test_an_roi_counts_only_its_own_cells_while_its_halo_carries_the_support(dev
 
 def test_gamma_lifts_the_coefficients_but_the_h_map_and_the_reading_stay_in_the_original_frame(dev):
     """The x-derivative of an fBm of H = 0.5 has h = −0.5, below what leaders read without a lift:
-    γ = 1 lifts every coefficient by 2^{γj}, and the h-map is shifted back as the fit is (it read
+    a lift η = 1 raises every coefficient by 2^{ηj}, and the h-map is shifted back as the fit is (it read
     +0.5 in the lifted frame); the reading shows the lifted values its verdicts rest on."""
     x = np.diff(fbm2d(257, 0.5, seed=8), axis=1)[:256, :256]
     res = dev.compute(make_field(x), validate_params(dev, {"scale_min": 4, "scale_max": 16, "gamma": 1.0}))

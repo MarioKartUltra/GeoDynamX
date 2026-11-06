@@ -25,7 +25,7 @@ them scales like 2^{jh} at a singularity of exponent h. Over the three bands of 
   is fixed, or the paper's θ(j) = j + j^β, ω(j) = j in the resolution index.
 
 The oscillation ratio o = log2(ℓ / ℓ^w) is 0 at a cusp and large at a chirp when the window
-lies inside 3λ. γ is the pseudo-fractional integration of the coefficients (× 2^{γj}); every
+lies inside 3λ. η is the coefficient lift, the pseudo-fractional integration of the coefficients (× 2^{ηj}); every
 readout carries the integrated frame as computed and the original one shifted back.
 """
 from __future__ import annotations
@@ -86,7 +86,7 @@ def grid_layout(shape, level, *, edge="mirror", anchor=None):
 def coefficients(values, name: str, level: int, *, gamma: float = 0.0, edge: str = "mirror",
                  origin=(0, 0), block=None, anchor=None) -> dict:
     """The detail moduli of the field continued by ``edge`` to the working image, L¹, registered
-    and integrated by 2^{γj}: ``mods[j-1]`` is the stack ``(n_bands, *cells)`` of |d| at level
+    and lifted by 2^{ηj}: ``mods[j-1]`` is the stack ``(n_bands, *cells)`` of |d| at level
     j = 1..``level``; ``bad[j-1]`` marks the cells holding a non-finite pixel (filled with the
     finite mean for the transform); ``block[j-1]`` is the cell range per axis, ``(lo, hi)``, that
     lies inside the data — the whole field, or the real block of a Periodic extension's output
@@ -317,9 +317,9 @@ def _slope(x, y) -> tuple:
 def admissibility(coef: dict, valid: list, j_min: int, p: float) -> dict:
     """h_min, the slope of log2 max |d| against the level over the fitted levels and the valid
     cells of every band, and η(p), the slope of log2 mean |d|^p; both as computed on the
-    integrated coefficients and shifted back to the original frame (h_min − γ, η − pγ).
+    lifted coefficients and shifted back to the original frame (h_min − η, η(p) − pη).
     Verdicts: leaders need h_min > 0, p-leaders η(p) > 0, (θ, ω)-leaders nothing; for a method
-    that fails, the total γ in steps of ½ that would clear 0 by ¼ (pymultifracs' rule)."""
+    that fails, the total lift η in steps of ½ that would clear 0 by ¼ (pymultifracs' rule)."""
     J, gamma, p = coef["levels"], coef["gamma"], float(p)
     js = np.arange(int(j_min), J + 1, dtype=np.float64)
     top, mean = [], []
@@ -465,7 +465,7 @@ def structure_fit(table: dict, j_min: int, j_max: int, *, weights=None, gamma: f
     uniform, else one per level, the valid counts n_j being the paper's choice), τ(q) = ζ(q) − d,
     and h(q), D(q) the slopes of the tilted means (their eqs. 12 and 13). The σ's propagate the
     table's per-level σ's through the slope. ``frame`` original takes the pseudo-fractional
-    integration back out: τ − γ q, ζ − γ q, h − γ. ``tau_0``, ``h_0``, ``D_0`` are the fitted
+    lift back out: τ − η q, ζ − η q, h − η. ``tau_0``, ``h_0``, ``D_0`` are the fitted
     lines' values at log2 a = 0, in the frame as computed, so a panel can draw the fits."""
     log2_s = np.asarray(table["log2_scales"], dtype=np.float64)
     inside = (log2_s >= j_min) & (log2_s <= j_max)
@@ -529,7 +529,7 @@ def _weighted_slopes(x, w, Y, S) -> tuple:
 def cumulants(table: dict, j_min: int, j_max: int, gamma: float) -> dict:
     """The log-cumulants c1..c3 of ln M over the fitted levels, from the table's per-level
     moments, in the leaders literature's sign (τ(q) = −d + c1 q + c2 q²/2 + …, c2 < 0 for a
-    multifractal), as computed and in the original frame (c1 − γ)."""
+    multifractal), as computed and in the original frame (c1 − η)."""
     from dynamix.core.spectra import cumulants_from_moments
 
     integrated = cumulants_from_moments(table["lnT_moments"], table["scales"], float(j_min),

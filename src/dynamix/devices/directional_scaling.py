@@ -73,7 +73,7 @@ class DirectionalScaling:
         Param("scale_max", ParamKind.INT, default=64, min=8, max=1024, soft_min=32, soft_max=256,
               units="px", label="Coarsest cell", dyadic=True),
         Param("gamma", ParamKind.FLOAT, default=0.0, min=-2.0, max=4.0, soft_min=0.0, soft_max=2.0,
-              label="γ"),
+              label="Coefficient lift η"),
         Param("estimator", ParamKind.CHOICE, default="level_line", choices=("level_line", "gamma", "legacy"),
               choice_labels=("level line (Abry et al. 2015, Prop. 4.7)", "Γ union, read literally (BS19 44–47)",
                              "legacy level-family approximation"), label="Estimator"),
@@ -278,7 +278,7 @@ class DirectionalScaling:
         fitted = int(np.isfinite(np.asarray(d["eta_alpha"])).any(axis=0).sum())
         note = f"{fitted} of {d['alpha'].size} anisotropies fitted ({d.get('estimator_description', d['estimator'])})"
         if float(params.get("gamma", 0.0) or 0.0):
-            note += f"; coefficient integration γ = {float(params['gamma']):g}, order γ/2 per axis"
+            note += f"; coefficient lift η = {float(params['gamma']):g}, order η/2 per axis"
         out = [Curve(name, p, np.asarray(d[key]), "p", "η", note=note)
                for key, name in (("eta_e1", "η(p, e₁), along x"), ("eta_e2", "η(p, e₂), along y"),
                                  ("eta_iso", "η(p), the diagonal α = (1, 1)"))]
@@ -371,7 +371,7 @@ def _fit_warnings(observed, coef: dict, d: dict, params: dict, roi=None) -> list
     bad = np.asarray(d["p"])[np.isfinite(iso) & (iso <= 0)]
     if bad.size:
         out.append(f"η(p) ≤ 0 at p = {', '.join(f'{v:g}' for v in bad)}: the directional sup (Ben Slimane "
-                   "et al.'s eq. 50) holds only where η(p) > 0, so those p are not read; raise γ.")
+                   "et al.'s eq. 50) holds only where η(p) > 0, so those p are not read; raise the lift η.")
     if fitted.size == 0:
         what = ("three frontier points" if d.get("estimator") == "level_line"
                 else "three resolutions")
@@ -407,6 +407,6 @@ def _fit_warnings(observed, coef: dict, d: dict, params: dict, roi=None) -> list
     largest = float(np.nanmax(d["eta_alpha"]))
     if largest < 2.0:
         out.append(f"η stays below d = 2 at every fitted anisotropy in this p range (largest {largest:.2f}), "
-                   "so there is no directional bound in it: raise γ; raise p max only if η is still "
+                   "so there is no directional bound in it: raise the lift η; raise p max only if η(p) is still "
                    "rising at p max.")
     return out

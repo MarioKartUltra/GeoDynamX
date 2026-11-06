@@ -84,14 +84,14 @@ def test_the_region_the_set_the_weights_and_the_moments_drive_the_fit_and_publis
 
 
 def test_gamma_enables_the_frame_choice_and_the_original_frame_takes_it_out(qtbot):
-    s = _samples(H=1.5)                                                     # a lifted field: H + γ
+    s = _samples(H=1.5)                                                     # a lifted field: H + η
     window = StructureFunctionsWindow(s, gamma=1.0, levels=(2, 5))
     qtbot.addWidget(window)
     assert window.frame_combo.isEnabled() and window.frame_combo.currentText() == "original"
     fit = window.current_fit()
     np.testing.assert_allclose(fit["h"], 0.5, atol=1e-5)
     np.testing.assert_allclose(fit["tau"], 0.5 * fit["q"] - 2, atol=1e-5)
-    assert "γ = 1, original frame" in window.readout.text()
+    assert "lift η = 1, original frame" in window.readout.text()
     window.frame_combo.setCurrentText("integrated")
     np.testing.assert_allclose(window.current_fit()["h"], 1.5, atol=1e-5)
     plain = StructureFunctionsWindow(_samples(), levels=(2, 5))

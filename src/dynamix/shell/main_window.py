@@ -428,7 +428,7 @@ def _eta_note_of(result: dict) -> tuple:
     ``_skeleton_px_size`` pattern -- the spectrum windows stay dumb): both WTMM paths apply the
     ``a^fracint_alpha`` lift forward, so the seed is the resolved
     ``fracint_alpha`` whenever non-zero, and the note names what was lifted; the wavelet
-    leaders' γ lifts the DWT coefficients by 2^{γj} the same way."""
+    leaders' lift η raises the DWT coefficients by 2^{ηj} the same way."""
     params = result.get("params") or {}
     alpha = float(params.get("fracint_alpha", 0.0))
     integrated = float(result.get("_integration_order", 0.0))
@@ -440,7 +440,7 @@ def _eta_note_of(result: dict) -> tuple:
         return alpha, f"forward lift: a^{alpha:g} on {where}"
     gamma = float(params.get("gamma", 0.0)) if isinstance(result.get("samples"), dict) else 0.0
     if gamma != 0.0:
-        return gamma, f"forward lift: 2^(γj) on the DWT coefficients, γ = {gamma:g}"
+        return gamma, f"forward lift: 2^(ηj) on the DWT coefficients, η = {gamma:g}"
     return 0.0, "forward lift: none (η = 0)"
 
 
@@ -3804,7 +3804,7 @@ both ``Canvas`` signals report the
                       (float(d["eta_e1"][at[0]]) / 2.0, float(d["eta_e2"][at[0]]) / 2.0))
             gamma = float((res.get("params") or {}).get("gamma", 0.0) or 0.0)
             # With coefficient integration the exponents are of the integrated coefficients.
-            name = f"{layer.name} (γ = {gamma:g})" if gamma else layer.name
+            name = f"{layer.name} (η = {gamma:g})" if gamma else layer.name
             if np.isfinite(e1) and np.isfinite(e2):
                 out.append((name, e1, e2))
         return out

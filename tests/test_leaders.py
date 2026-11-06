@@ -329,7 +329,7 @@ def _cascade(n_levels, w, seed=0):
 
 def test_binomial_cascade_density_needs_gamma_and_then_reads_its_closed_form():
     """The density of a 4-weight cascade has τ(q) = −log2 Σ w^q − 2q (the measure's τ less d·q):
-    at γ = 0 leaders and p-leaders are inadmissible (h_min < 0) and far off; at γ = 1 both read
+    at lift η = 0 leaders and p-leaders are inadmissible (h_min < 0) and far off; at η = 1 both read
     τ within 0.1 over q ∈ [−2, 4] in the original frame and c2 within 0.02 of the closed form."""
     w = np.array([0.1, 0.2, 0.3, 0.4])
     mu = _cascade(10, w)
@@ -512,7 +512,7 @@ def test_the_real_block_bounds_the_valid_cells_and_a_wrap_of_another_period_is_a
 
 def test_the_structure_fit_reads_fbm_with_either_weighting_and_shifts_frames():
     """1024², sym4, levels 2–6: ζ(2)/2 and h(1) within 0.03 of H = 0.5 with uniform weights and
-    with the valid counts (Wendt 2007's choice); τ = ζ − 2; a lift γ = 1 fitted in the
+    with the valid counts (Wendt 2007's choice); τ = ζ − 2; a lift η = 1 fitted in the
     integrated frame and taken out in the original one gives the same original exponents."""
     r = L.run_leaders(fbm2d(1024, 0.5, seed=7), wavelet="sym4", scale_min=4, scale_max=64, wse_rule="fixed")
     t = _tables(r)["leaders"]

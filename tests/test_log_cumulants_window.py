@@ -99,7 +99,7 @@ def test_the_original_frame_takes_gamma_out_of_c1_only(qtbot):
     window.frame_combo.setCurrentText("integrated")
     integrated = window.current_fit()["cumulants"]
     assert integrated["c1"] == pytest.approx(original["c1"] + 1.0) and integrated["c2"] == original["c2"]
-    assert "γ = 1, integrated frame" in window.readout.text()
+    assert "lift η = 1, integrated frame" in window.readout.text()
 
 
 def test_the_wtmm_s_maxima_lines_feed_the_same_tool(qtbot):

@@ -123,7 +123,7 @@ def test_a_fit_without_a_bound_says_to_raise_gamma(dev):
     res = dev.compute(make_field(noise), validate_params(
         dev, {"wavelet": "db2", "estimator": "legacy", "scale_min": 2, "scale_max": 64}))
     assert res["fitted_anisotropies"] > 0
-    assert any("raise γ" in w for w in res["warnings"])
+    assert any("raise the lift η" in w for w in res["warnings"])
 
 
 def test_an_roi_counts_only_its_own_cells_and_reads_the_halo_for_support(dev):
