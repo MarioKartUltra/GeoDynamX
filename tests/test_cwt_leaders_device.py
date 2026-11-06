@@ -535,7 +535,7 @@ def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(
     at which it sits; a cusp has a_cyl = a, a chirp r^h sin(1/r^β) has a_cyl ∝ a^{β+1}; D(h, β) is the Legendre
     transform in (q, p) of the two-parameter partition function (Theorem 6), and β = dh_ε/dε − 1 under the
     signal's ε-primitive (Definition 3). On the cylinder: the leader at the centre reads h for both, the scale
-    of the supremum reads γ = β + 1 from its per-octave slope, and the ε-primitive shifts the chirp's leader
+    of the supremum reads 1 + β from its per-octave slope, and the ε-primitive shifts the chirp's leader
     slope by ε(1 + β) (spec 30 §3.10). Read where the chirp's ridge at the disc's edge is resolved."""
     eps, lo, hi = 0.2, 28.0, 130.0
     params = _params(dev, operator="gradient", a_min=0.3, n_oct=7, n_voice=2, p=0.0, fit_min=lo, fit_max=hi)
