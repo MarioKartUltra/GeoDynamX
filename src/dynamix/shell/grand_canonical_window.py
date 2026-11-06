@@ -337,7 +337,11 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.map_plot.setYRange(float(beta[0]), float(beta[-1]), padding=0.0)
         self.projection_curve.setData(h, f["projection"])
         self.dh_plot.setXRange(float(h[0]), float(h[-1]), padding=0.0)
-        self.dh_plot.setYRange(-0.5, 2.5, padding=0.0)
+        # the spectrum's own window, widened to the data: a set without cell weights peaks below 0
+        finite = f["projection"][np.isfinite(f["projection"])]
+        y_lo = min(-0.5, float(finite.min()) - 0.1) if finite.size else -0.5
+        y_hi = max(2.5, float(finite.max()) + 0.1) if finite.size else 2.5
+        self.dh_plot.setYRange(y_lo, y_hi, padding=0.0)
         if self.tabs.currentIndex() == 1:
             self._draw_surface()
 

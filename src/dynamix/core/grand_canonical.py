@@ -147,9 +147,9 @@ def tau_table(log2_Z, scales, lo: float, hi: float) -> dict:
 
 def legendre_2d(tau, q_list, mu_list, h_grid, beta_grid) -> dict:
     """``D(h, β) = min_{q, μ} (q h + μ (1 + β) − τ(q, μ))`` on the (h, β) grid (Theorem 6), with the
-    minimising (q, μ) indices and ``edge``, True where the minimum sits on the q or μ grid's limit
-    (an upper bound, not a value, as the Generalized window flags its γ cap). NaN where no finite
-    τ enters."""
+    minimising (q, μ) indices and ``edge`` = ``q_edge | mu_edge``: the minimum on the q grid's limit,
+    or on the μ limit while the profile still falls into it (an upper bound, not a value, as the
+    Generalized window flags its γ cap; a tie along μ is a value). NaN where no finite τ enters."""
     q, mu, h, beta = (np.asarray(v, dtype=np.float64) for v in (q_list, mu_list, h_grid, beta_grid))
     t = np.asarray(tau, dtype=np.float64)
     if t.shape != (q.size, mu.size):
@@ -157,14 +157,25 @@ def legendre_2d(tau, q_list, mu_list, h_grid, beta_grid) -> dict:
     D = np.full((h.size, beta.size), np.nan)
     qi = np.zeros((h.size, beta.size), dtype=np.int64)
     mi = np.zeros((h.size, beta.size), dtype=np.int64)
+    falling = np.zeros((h.size, beta.size), dtype=bool)
+    tol = 1e-9
     for k, hk in enumerate(h):
         for b, bb in enumerate(beta):
             v = q[:, None] * hk + mu[None, :] * (1.0 + bb) - t
             if np.isfinite(v).any():
                 i, j = np.unravel_index(np.nanargmin(v), v.shape)
                 D[k, b], qi[k, b], mi[k, b] = v[i, j], i, j
-    edge = ((q[qi] == q.min()) | (q[qi] == q.max()) | (mu[mi] == mu.min()) | (mu[mi] == mu.max())) & np.isfinite(D)
-    return {"h": h, "beta": beta, "D": D, "q_index": qi, "mu_index": mi, "edge": edge}
+                # on the μ limit the minimum is a bound only while the profile still falls into it:
+                # a tie along μ (τ exactly linear in μ, a cusp-like set) is a value, not a bound
+                if mu.size > 1 and j == 0:
+                    falling[k, b] = bool(v[i, 1] > v[i, 0] + tol) if np.isfinite(v[i, 1]) else True
+                elif mu.size > 1 and j == mu.size - 1:
+                    falling[k, b] = bool(v[i, j - 1] > v[i, j] + tol) if np.isfinite(v[i, j - 1]) else True
+    finite = np.isfinite(D)
+    q_edge = ((q[qi] == q.min()) | (q[qi] == q.max())) & finite
+    mu_edge = falling & finite
+    return {"h": h, "beta": beta, "D": D, "q_index": qi, "mu_index": mi, "edge": q_edge | mu_edge,
+            "q_edge": q_edge, "mu_edge": mu_edge}
 
 
 def slice_curves(tau, q_list, mu_list, beta: float) -> dict:

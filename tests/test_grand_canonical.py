@@ -56,7 +56,9 @@ def test_a_cusp_like_set_puts_its_spectrum_at_beta_zero_and_the_projection_is_th
     assert np.allclose(L["D"][:, 1], canonical)
     assert (L["D"][:, 0] < L["D"][:, 1] - 1e-9).all() and (L["D"][:, 2] < L["D"][:, 1] - 1e-9).all()
     assert np.allclose(gc.projection(L["D"]), canonical)
-    assert not L["edge"][:, 1].any() or True                      # the q edges may hold at the ends of h
+    # τ linear in μ: every μ ties at β = 0, a value, not a bound; the q limits may still hold at the ends of h
+    assert not L["mu_edge"][:, 1].any() and np.array_equal(L["edge"][:, 1], L["q_edge"][:, 1])
+    assert L["mu_edge"][:, 0].all() and L["mu_edge"][:, 2].all()   # off β = 0 the profile falls into a μ limit
 
 
 def test_a_chirp_like_set_moves_its_mass_to_beta_one():
