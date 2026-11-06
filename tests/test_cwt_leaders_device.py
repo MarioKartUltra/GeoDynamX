@@ -407,15 +407,16 @@ def _increment(levels, scales):
     return float((levels[-1] - levels[0]) / np.log2(scales[-1] / scales[0]))
 
 
-def _frac_integrate(values, eps):
-    """I^ε of a periodic field on the torus: Fourier amplitude |k|^{-ε} (the signal's fractional integration,
-    Jaffard–Melot's covariance variable, which is not the stage's lift η)."""
+def _frac_integrate(values, order):
+    """I^s of a periodic field on the torus: Fourier amplitude |k|^{-s} (the signal's fractional integration of
+    order s, the app's "Input integration s" and Jaffard–Melot's covariance variable, which is not the stage's
+    lift η of the coefficients)."""
     v = np.asarray(values, dtype=np.float64)
     k = 2 * np.pi * np.fft.fftfreq(v.shape[0])
     ky, kx = np.meshgrid(k, k, indexing="ij")
     kk = np.hypot(kx, ky)
     kk[0, 0] = 1.0
-    gain = kk ** (-eps)
+    gain = kk ** (-order)
     gain[0, 0] = 0.0
     out = np.real(np.fft.ifft2(np.fft.fft2(v - v.mean()) * gain))
     return out / out.std()
@@ -436,10 +437,10 @@ def test_the_p_leader_tends_to_the_leader_as_p_grows(dev):
         assert abs(_increment(lp[q], a_p) - _increment(ll[q], a_l)) <= 0.1 * q
 
 
-@pytest.mark.parametrize("dataset,eps", [("fbm 0.4", 0.3), ("fbm 0.2", 0.5), ("cascade", 0.5)])
-def test_the_p_exponent_is_covariant_under_fractional_integration_of_the_signal(dev, dataset, eps):
-    """h_p(I^ε f) = h_p(f) + ε for the T^p_α spaces (Jaffard & Melot 2005): integrating the SIGNAL by ε shifts
-    the p-leaders' per-octave increment of log2 S(q, a) by qε, read at the partition-function level. This is
+@pytest.mark.parametrize("dataset,order", [("fbm 0.4", 0.3), ("fbm 0.2", 0.5), ("cascade", 0.5)])
+def test_the_p_exponent_is_covariant_under_fractional_integration_of_the_signal(dev, dataset, order):
+    """h_p(I^s f) = h_p(f) + s for the T^p_α spaces (Jaffard & Melot 2005): integrating the SIGNAL by s shifts
+    the p-leaders' per-octave increment of log2 S(q, a) by qs, read at the partition-function level. This is
     the covariance the dyadic p-leaders inherit from the spaces; the cylinder must inherit it too.
 
     The gradient of the Gaussian has one vanishing moment, so the lifted field must stay under H ≈ 0.7 for it
@@ -453,7 +454,7 @@ def test_the_p_exponent_is_covariant_under_fractional_integration_of_the_signal(
         # qη per octave to each and cancels in the shift)
         values, eta = _cascade_density(9, seed=3), 1.0
     base = dev.compute(_field(values), _params(dev, p=2.0, operator="gradient", fracint_alpha=eta))
-    lifted = dev.compute(_field(_frac_integrate(values, eps)), _params(dev, p=2.0, operator="gradient", fracint_alpha=eta))
+    lifted = dev.compute(_field(_frac_integrate(values, order)), _params(dev, p=2.0, operator="gradient", fracint_alpha=eta))
     assert base["record"]["eta_p"] > 0 and lifted["record"]["eta_p"] > 0, (base["record"]["eta_p"], lifted["record"]["eta_p"])
     for q in (1.0, 2.0):
         a0, l0 = _levels(base, (q,), "cwt-p-leaders")
@@ -463,7 +464,7 @@ def test_the_p_exponent_is_covariant_under_fractional_integration_of_the_signal(
         s0 = l0[q][np.isin(a0, common)]
         s1 = l1[q][np.isin(a1, common)]
         shift = _increment(s1, common) - _increment(s0, common)
-        assert shift == pytest.approx(q * eps, abs=0.15 * q), (dataset, q, shift, s0, s1)
+        assert shift == pytest.approx(q * order, abs=0.15 * q), (dataset, q, shift, s0, s1)
 
 
 @pytest.mark.parametrize("dataset", ["fbm 0.4", "fbm 0.7", "cascade"])
@@ -533,11 +534,11 @@ def _sup_scale_at_centre(dev, field, params):
 def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(dev):
     """Arnéodo, Bacry, Jaffard & Muzy 1997: each cylinder carries its strongest coefficient and the scale a_cyl
     at which it sits; a cusp has a_cyl = a, a chirp r^h sin(1/r^β) has a_cyl ∝ a^{β+1}; D(h, β) is the Legendre
-    transform in (q, p) of the two-parameter partition function (Theorem 6), and β = dh_ε/dε − 1 under the
-    signal's ε-primitive (Definition 3). On the cylinder: the leader at the centre reads h for both, the scale
-    of the supremum reads 1 + β from its per-octave slope, and the ε-primitive shifts the chirp's leader
-    slope by ε(1 + β) (spec 30 §3.10). Read where the chirp's ridge at the disc's edge is resolved."""
-    eps, lo, hi = 0.2, 28.0, 130.0
+    transform in (q, p) of the two-parameter partition function (Theorem 6), and β = dh_s/ds − 1 under the
+    signal's fractional integration of order s (their ε-primitive, Definition 3). On the cylinder: the leader at the centre reads h for both, the scale
+    of the supremum reads 1 + β from its per-octave slope, and the signal's integration by s shifts the chirp's
+    leader slope by s(1 + β) (spec 30 §3.10). Read where the chirp's ridge at the disc's edge is resolved."""
+    order, lo, hi = 0.2, 28.0, 130.0
     params = _params(dev, operator="gradient", a_min=0.3, n_oct=7, n_voice=2, p=0.0, fit_min=lo, fit_max=hi)
     got = {}
     for kind in ("cusp", "chirp"):
@@ -548,7 +549,7 @@ def test_the_cylinder_carries_the_grand_canonical_pair_at_a_chirp_and_at_a_cusp(
     assert got["cusp"][1] == pytest.approx(1.0, abs=0.05), got
     assert got["chirp"][0] == pytest.approx(0.5, abs=0.15), got
     assert got["chirp"][1] == pytest.approx(2.0, abs=0.3), got
-    scales, lead, _ = _sup_scale_at_centre(dev, _field(_frac_integrate(_radial("chirp"), eps)), params)
+    scales, lead, _ = _sup_scale_at_centre(dev, _field(_frac_integrate(_radial("chirp"), order)), params)
     fit = (scales >= lo) & (scales <= hi)
     lifted = _increment(np.log2(lead[fit]), scales[fit])
-    assert lifted - got["chirp"][0] == pytest.approx(eps * 2.0, abs=0.15), (lifted, got)
+    assert lifted - got["chirp"][0] == pytest.approx(order * 2.0, abs=0.15), (lifted, got)
