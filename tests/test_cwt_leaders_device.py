@@ -398,3 +398,101 @@ def test_the_p_leader_output_message_is_truthful(dev):
         res = dev.compute(_field(fbm2d(64, 0.5)), _params(dev, n_oct=2, measure=measure))
         with pytest.raises(ValueError, match=r"p_leader.*p = 0"):
             dev.compute_output("p_leader", None, res, _params(dev, measure=measure), fetch=None)
+
+
+# ------------------------------------- the dyadic p-leader theory translated to the cylinder (spec 30 §3.9)
+
+def _increment(levels, scales):
+    """The per-octave increment of a level curve over its range: the exponent read without a fit."""
+    return float((levels[-1] - levels[0]) / np.log2(scales[-1] / scales[0]))
+
+
+def _frac_integrate(values, eps):
+    """I^ε of a periodic field on the torus: Fourier amplitude |k|^{-ε} (the signal's fractional integration,
+    Jaffard–Melot's covariance variable, which is not the stage's lift η)."""
+    v = np.asarray(values, dtype=np.float64)
+    k = 2 * np.pi * np.fft.fftfreq(v.shape[0])
+    ky, kx = np.meshgrid(k, k, indexing="ij")
+    kk = np.hypot(kx, ky)
+    kk[0, 0] = 1.0
+    gain = kk ** (-eps)
+    gain[0, 0] = 0.0
+    out = np.real(np.fft.ifft2(np.fft.fft2(v - v.mean()) * gain))
+    return out / out.std()
+
+
+def test_the_p_leader_tends_to_the_leader_as_p_grows(dev):
+    """T^p_α → C^α as p → ∞ (Jaffard, Abry & Wendt 2016): the cylinder's L^p mean tends to its supremum, so at
+    large p the p-leader and the leader levels differ by a constant across the scales and their increments
+    agree; at p = 1 they need not."""
+    f = _field(fbm2d(512, 0.5, seed=11))
+    res = dev.compute(f, _params(dev, p=8.0))
+    a_l, ll = _levels(res, (1.0, 2.0), "cwt-leaders")
+    a_p, lp = _levels(res, (1.0, 2.0), "cwt-p-leaders")
+    assert np.array_equal(a_l, a_p)
+    for q in (1.0, 2.0):
+        diff = lp[q] - ll[q]
+        assert np.ptp(diff) <= 0.1 * q * np.log2(a_l[-1] / a_l[0]), (q, diff)
+        assert abs(_increment(lp[q], a_p) - _increment(ll[q], a_l)) <= 0.1 * q
+
+
+@pytest.mark.parametrize("dataset,eps", [("fbm 0.4", 0.3), ("fbm 0.2", 0.5), ("cascade", 0.5)])
+def test_the_p_exponent_is_covariant_under_fractional_integration_of_the_signal(dev, dataset, eps):
+    """h_p(I^ε f) = h_p(f) + ε for the T^p_α spaces (Jaffard & Melot 2005): integrating the SIGNAL by ε shifts
+    the p-leaders' per-octave increment of log2 S(q, a) by qε, read at the partition-function level. This is
+    the covariance the dyadic p-leaders inherit from the spaces; the cylinder must inherit it too.
+
+    The gradient of the Gaussian has one vanishing moment, so the lifted field must stay under H ≈ 0.7 for it
+    to read the shift in full; operator "none" with the Gaussian is the mass kernel, which has none and reads
+    no covariance at all (it is the box reading of a measure, spec 30 §3.9)."""
+    if dataset.startswith("fbm"):
+        values, eta = fbm2d(512, float(dataset.split()[1]), seed=12), 0.0
+    else:
+        # a density is not uniformly L^p-regular (η(2) < 0 on the raw coefficients): the covariance is a
+        # statement on the admissible range, so the same lift η = 1 is applied to both runs (it adds the same
+        # qη per octave to each and cancels in the shift)
+        values, eta = _cascade_density(9, seed=3), 1.0
+    base = dev.compute(_field(values), _params(dev, p=2.0, operator="gradient", fracint_alpha=eta))
+    lifted = dev.compute(_field(_frac_integrate(values, eps)), _params(dev, p=2.0, operator="gradient", fracint_alpha=eta))
+    assert base["record"]["eta_p"] > 0 and lifted["record"]["eta_p"] > 0, (base["record"]["eta_p"], lifted["record"]["eta_p"])
+    for q in (1.0, 2.0):
+        a0, l0 = _levels(base, (q,), "cwt-p-leaders")
+        a1, l1 = _levels(lifted, (q,), "cwt-p-leaders")
+        common = np.intersect1d(a0, a1)
+        assert common.size >= 3
+        s0 = l0[q][np.isin(a0, common)]
+        s1 = l1[q][np.isin(a1, common)]
+        shift = _increment(s1, common) - _increment(s0, common)
+        assert shift == pytest.approx(q * eps, abs=0.15 * q), (dataset, q, shift, s0, s1)
+
+
+@pytest.mark.parametrize("dataset", ["fbm 0.4", "fbm 0.7", "cascade"])
+def test_the_cylinder_p_leaders_agree_with_the_dyadic_ones_at_the_partition_function_level(dev, clean_registry, dataset):
+    """The same field through the dyadic p-leaders (the 2016 definition on the sym4 pyramid) and through the
+    cylinder: the per-octave increments of log2 S(q, a) agree over the common octaves. The two normalisations
+    and neighbourhoods differ, so the levels may differ by a constant; the increments may not."""
+    from dynamix.devices.wavelet_leaders import WaveletLeaders
+    from dynamix.model.device import defaults_for
+    if dataset.startswith("fbm"):
+        values, gamma = fbm2d(512, float(dataset.split()[1]), seed=13), 0.0
+    else:
+        values, gamma = _cascade_density(9, seed=4), 1.0           # the same lift on both sides, see above
+    cwt = dev.compute(_field(values), _params(dev, p=2.0, operator="gradient", fracint_alpha=gamma))
+    dwt_dev = WaveletLeaders()
+    dp = defaults_for(dwt_dev)
+    dp.update({"p": 2.0, "gamma": gamma, "scale_min": 4, "scale_max": 64, "with_p_leaders": True})
+    dwt = dwt_dev.compute(_field(values), dp)
+    sd = dwt["samples"]["sets"]["p-leaders"]
+    d_scales = np.asarray(dwt["scales"], float)
+    for q in (1.0, 2.0):
+        a_c, lc = _levels(cwt, (q,), "cwt-p-leaders")
+        use = [j for j, a in enumerate(d_scales) if 4 <= a <= 64 and sd["valid"][j].sum() >= 16]
+        ld = np.array([np.log2(np.mean(sd["values"][j][sd["valid"][j]].astype(np.float64) ** q)) for j in use])
+        a_d = d_scales[use]
+        lo, hi = max(a_c[0], a_d[0]), min(a_c[-1], a_d[-1])
+        kc = (a_c >= lo) & (a_c <= hi)
+        kd = (a_d >= lo) & (a_d <= hi)
+        assert kc.sum() >= 2 and kd.sum() >= 2, (a_c, a_d)
+        inc_c = _increment(lc[q][kc], a_c[kc])
+        inc_d = _increment(ld[kd], a_d[kd])
+        assert abs(inc_c - inc_d) <= 0.15 * q, (dataset, q, inc_c, inc_d)
