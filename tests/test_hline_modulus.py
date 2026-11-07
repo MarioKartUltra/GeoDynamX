@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Tests for dynamix.devices.filters.HLineModulus -- the H-line-aware modulus filter.
+"""Tests for dynamix.devices.filters.HLineModulus -- the chain-aware modulus filter.
 
 "min |W| frac of peak is treating the horizontal extrema as individual points
 instead of lists of points ... filter based on the sup of the horizontal chain"; then the four
@@ -63,7 +63,7 @@ def test_segments_drop_a_weak_middle_but_keep_the_joining_minima():
     out = HLineModulus().apply(_result(_layer(mods, lids)), _params(frac=0.6, mode="segments"))
     kept = out["extrema"][0]
     assert list(kept["mod"]) == [0.9, 0.5, 0.1, 0.1, 0.5, 0.9, 1.0]   # the 0.3 section is gone
-    assert list(kept["line_id"]) == [0] * 6 + [-1]                    # still ONE h-chain
+    assert list(kept["line_id"]) == [0] * 6 + [-1]                    # still ONE chain
 
 
 def test_segments_drop_a_line_that_is_weak_everywhere_including_its_minima():

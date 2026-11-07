@@ -43,7 +43,7 @@ def _after(make_tables) -> dict[str, set[str]]:
 
 
 def test_tex_spells_the_label_characters_in_ascii(make_tables):
-    assert make_tables.tex("H-line Hölder") == r"H-line H\"older"
+    assert make_tables.tex("chain Hölder") == r"chain H\"older"
     assert make_tables.tex("Mallat–Zhong edges") == "Mallat--Zhong edges"
     assert make_tables.tex("Re at σ") == r"Re at $\sigma$"
     assert make_tables.tex("a per-point α") == r"a per-point $\alpha$"
@@ -104,7 +104,7 @@ def test_the_declarations_spell_out_param_dependent_contracts(make_tables, built
     assert r"\texttt{algorithm} $=$ \texttt{printed}: ExtremaStack" in rows[
         r"\tool{Mallat--Zhong edges}{mz\_edges}"]
     assert r"\texttt{mode} $=$ \texttt{sup\_all\_scales}: ExtremaStack + VChains" in rows[
-        r"\tool{H-chain modulus}{hline\_modulus}"]
+        r"\tool{chain modulus}{hline\_modulus}"]
     assert rows[r"\tool{Noise / dither}{noise}"].endswith(r"& what it received \\")
 
 

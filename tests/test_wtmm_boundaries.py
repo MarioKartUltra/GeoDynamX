@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """WTMM's boundary options and Border cut (spec 25 §3.2, §3.3): the Edge mode, the padding width (the
-measured reach by default), the Border cut before the V-chains (measured reach by default), and
+measured reach by default), the Border cut before the maxima lines (measured reach by default), and
 ``auto``, which on a Periodic extension output means periodic, no padding and no cut."""
 from __future__ import annotations
 

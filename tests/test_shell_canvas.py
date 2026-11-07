@@ -38,7 +38,7 @@ from dynamix.shell.canvas import (
 # --- hline_polylines --------------------------------------------------------------------------
 
 def _single_line_ext():
-    """One 5-point H-line along y=0 (line_id 0) plus one isolated point (line_id -1) -- same
+    """One 5-point chain along y=0 (line_id 0) plus one isolated point (line_id -1) -- same
     shape as tests/test_topology_wtmm.py::_result's ext0."""
     return {
         "x": np.array([0, 1, 2, 3, 4, 9], dtype=np.int64),
@@ -309,7 +309,7 @@ def _synthetic_result(shape=(64, 64)):
 
 def _empty_ext():
     """An extrema layer with no points -- COI tests only care about `_missing_mask`/`_coi_radii`,
-    so the H-chain/extrema machinery `set_result` also runs gets nothing to draw."""
+    so the chain/extrema machinery `set_result` also runs gets nothing to draw."""
     return {"x": np.zeros(0, dtype=np.int64), "y": np.zeros(0, dtype=np.int64),
             "mod": np.zeros(0), "arg": np.zeros(0), "line_id": np.zeros(0, dtype=np.int64)}
 
@@ -687,8 +687,8 @@ def test_show_ghosts_true_shows_ghost_item(qtbot):
 
 
 def test_show_v_chains_off_hides_the_flagged_and_excluded_chains_too(qtbot):
-    """Show V-chains is one switch for every V-chain: seam-flagged trails and the excluded
-    ghosts keep their data and hide with the plain trails."""
+    """Show maxima lines is one switch for every maxima line: seam-flagged trails and the excluded
+    ghosts keep their data and hide with the plain lines."""
     canvas = Canvas()
     qtbot.addWidget(canvas)
     assert canvas._show_trails is False             # default -- see test_set_show_trails_* below
@@ -1357,7 +1357,7 @@ def test_geographic_south_first_field_displays_north_up(qtbot):
     assert canvas.view.state["yInverted"] is True           # EBSD/pixel maps: image convention
 
 
-# --------------------------- filter tweaks mask cached H-line geometry
+# --------------------------- filter tweaks mask cached chain geometry
 
 def _big_lines_result(keep=None):
     import numpy as np

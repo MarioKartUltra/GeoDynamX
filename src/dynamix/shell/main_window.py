@@ -1678,7 +1678,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._cumulants_button = QtWidgets.QPushButton("Log-cumulants…")
         self._cumulants_button.clicked.connect(self._on_cumulants_button_clicked)
         # The microcanonical route's own tool, over any result's sample sets (the WTMM's WTMMM
-        # sets and its complete h-chains, the leaders' sets).
+        # sets and its complete chains, the leaders' sets).
         self._ld_button = QtWidgets.QPushButton("Large deviations…")
         self._ld_button.clicked.connect(self._on_ld_button_clicked)
         self._generalized_button = QtWidgets.QPushButton("Generalized spectrum…")
@@ -2595,7 +2595,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.layer.tags["ui.show_trails"] = "True"      # a colour for the trails asks to see them
         node = self.project.layer_stack.node(f"chn:{self.layer.layer_id}")
         shown = self.layer.tags.get("ui.show_trails") == "True"
-        if node is not None and node.visible != shown:     # the Layers V-chains row follows
+        if node is not None and node.visible != shown:     # the Layers maxima lines row follows
             node.visible = shown
             if self.layers_panel is not None:
                 self.layers_panel.refresh()
@@ -2614,7 +2614,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_panel_relevance()
         # The arrangement scene reads THREE of the new keys (colormap for a layer's own
         # drape, color_vtrail as `_chain_color`'s fallback, color_points for a point layer's own
-        # drape -- see `_sync_arrangement`'s entries) and show_trails through the V-chains row it
+        # drape -- see `_sync_arrangement`'s entries) and show_trails through the maxima lines row it
         # moves; color_hchain/color_extrema are session-canvas-only, so resyncing for THOSE would rebuild the arrangement for nothing it
         # draws differently. Gated on the arrangement actually being the current view, mirroring
         # every other resync-trigger in this file (``_on_layer_selected``, ``_on_hide_toggled``): a
@@ -8186,7 +8186,7 @@ both ``Canvas`` signals report the
         params = _json.loads(_json.dumps(params, default=list))   # q_list arrays -> lists
         info = export_chain_product_npz(path, result["chain_product"],
                                         field=self.field, params=params)
-        return (f"exported {info['n_horizontal']} H-chains + {info['n_vertical']} V-chains "
+        return (f"exported {info['n_horizontal']} chains + {info['n_vertical']} maxima lines "
                 f"→ {path}" + self._write_provenance(path, "chains_npz"))
 
     def _racks_of(self, layer) -> "list | None":
@@ -9155,7 +9155,7 @@ both ``Canvas`` signals report the
         src = self.project.sources.get(self.layer.source_id) if self.layer is not None else None
         if src is not None and src.hidden and isinstance(result, dict) \
                 and result.get("extrema") and self._center_stack.currentIndex() == 0:
-            self._notify("dataset raster is hidden — H-chains are drawn over empty ground "
+            self._notify("dataset raster is hidden — chains are drawn over empty ground "
                          "(H on the source row un-hides it)", "status")
         stale = result.get("_stale_groups")
         if stale:
@@ -10068,7 +10068,7 @@ both ``Canvas`` signals report the
                                     "drape_offset": drape_offset,
                                     "levels": levels,
                                     # The edges output row's H: the scene drops this
-                                    # layer's H-lines/dots while it is set.
+                                    # layer's chains/dots while it is set.
                                     "edges_hidden": _edges_hidden(layer,
                                                                   self._layer_input(layer))})
                     self._arr_errors.pop(layer.layer_id, None)
@@ -10790,7 +10790,7 @@ both ``Canvas`` signals report the
             node = self.project.layer_stack.node(f"roi:{roi.roi_id}")
             if node is not None:
                 node.visible = bool(roi.visible)
-        for layer in self.project.layers:      # a V-chains row's eye is the layer's Show V-chains
+        for layer in self.project.layers:      # a maxima lines row's eye is the layer's Show maxima lines
             node = self.project.layer_stack.node(f"chn:{layer.layer_id}")
             if node is not None:
                 node.visible = layer.tags.get("ui.show_trails") == "True"
@@ -10836,7 +10836,7 @@ both ``Canvas`` signals report the
         if kind == "prod":
             output = self._shown_output_of(layer)
             return f"{layer.name} · {output.label or output.name}" if output else layer.name
-        return layer.name + {"ext": " · H-chains", "chn": " · V-chains"}[kind]
+        return layer.name + {"ext": " · chains", "chn": " · maxima lines"}[kind]
 
     def _layer_display(self, layer):
         """``(result, reason)`` of ``layer`` from the cache only -- never a compute. A lazy
@@ -11153,7 +11153,7 @@ both ``Canvas`` signals report the
                 roi.visible, changed = node.visible, True
         if changed:
             self._refresh_saved_rois()
-        for layer in self.project.layers:      # a V-chains row's eye sets Show V-chains
+        for layer in self.project.layers:      # a maxima lines row's eye sets Show maxima lines
             node = self.project.layer_stack.node(f"chn:{layer.layer_id}")
             if node is None or node.visible == (layer.tags.get("ui.show_trails") == "True"):
                 continue

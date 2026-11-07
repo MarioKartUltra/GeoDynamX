@@ -299,7 +299,7 @@ def resolve(layer, field, cache: Cache, *, source_id: str | None = None,
     from ``field``'s contract) is skipped: it is never computed or applied and adds no cache key,
     and a skipped transform neither advances ``upstream`` nor becomes the analysis. Running such a
     step is not equivalent (``min_vchains`` after a chainless analysis deletes every labelled
-    H-line), so a skipped step passes everything by construction.
+    chain), so a skipped step passes everything by construction.
 
     ``level``: the scale level on show (0-based, a ``scale_select`` index), or ``None``. When
     given, the result of the last applying transform is reduced to that level by

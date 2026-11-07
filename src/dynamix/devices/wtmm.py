@@ -211,8 +211,8 @@ EDGE_PARAMS = (
 
 #: Spec 25's boundary and Border cut knobs for the whole-raster tool. Every convolution is circular:
 #: ``edge`` says what the FFT torus holds beyond the field (``dynamix.core.wtmm_backend.PAD_MODES``),
-#: ``pad_width`` how wide the padding is, and the Border cut, run between the H-chains and the
-#: V-chains, which maxima go before the chaining (``dynamix.core.edges``). The Edge's ``auto`` reads
+#: ``pad_width`` how wide the padding is, and the Border cut, run between the chains and the
+#: maxima lines, which maxima go before the chaining (``dynamix.core.edges``). The Edge's ``auto`` reads
 #: the field: on a Periodic extension output periodic with no padding, otherwise the mirror
 #: (JPEG2000's symmetric extension), which the transform crops off before the maxima are found. The
 #: Border cut is off by default; its ``auto`` cuts by the measured reach except on a Periodic
@@ -515,7 +515,7 @@ class WTMM2D:
         Param("interpolate", ParamKind.BOOL, default=False, label="Interpolate"),
         # The sign of the scalar transform (operator none) at each maximum, carried per maximum
         # as ``sign``: the gradient maxima have none, so each is read back on the transform of
-        # the smoother itself at its own position and scale; the canvas colours the H-chains by
+        # the smoother itself at its own position and scale; the canvas colours the chains by
         # it. A second transform stack on the first run, in the stage store after.
         Param("sign", ParamKind.BOOL, default=False, label="Sign", level="advanced",
               keyed_at_default=False),
@@ -680,7 +680,7 @@ class WTMM2D:
             res["_padding"] = padding
         res["_frame"] = getattr(field, "frame", None)
         res["_shape"] = tuple(field.values.shape)
-        # H-line ordering, paid HERE on the worker: run on the MAIN thread, the _order_lines
+        # chain ordering, paid HERE on the worker: run on the MAIN thread, the _order_lines
         # walk would run at every landing -- and with a noise step upstream every run mints a
         # fresh result, so it would run every time, freezing the GUI for the whole walk. Stamped
         # per scale, cached with the result; ScaleSelect hands the selected scale's runs to the
@@ -992,7 +992,7 @@ class WTMM2D:
 
     def preview(self, field, params: dict) -> dict:
         """Finest-scale-only result for the progressive preview: the wavelet transform +
-        H-lines for the SINGLE finest scale, value-identical to this device's own scale-0
+        chains for the SINGLE finest scale, value-identical to this device's own scale-0
         layer, computed in ~1/n_scales the time. Skips ``dither`` (a preview is a
         provisional frame, not the analysed answer) and all chaining. ``engine.resolve.
         preview_resolve`` calls this then applies the chain's cheap filter steps on top."""

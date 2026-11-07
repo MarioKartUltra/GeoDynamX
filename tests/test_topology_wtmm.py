@@ -34,7 +34,7 @@ def test_split_walk_never_cuts_at_a_nan():
 
 
 def _result():
-    """One 5-point H-line at scale 0 along y=0, two V-chains through rows 1 and 3,
+    """One 5-point chain at scale 0 along y=0, two maxima lines through rows 1 and 3,
     plus one isolated extremum (line_id -1)."""
     ext0 = {
         "x": np.array([0, 1, 2, 3, 4, 9], dtype=np.int64),
@@ -60,7 +60,7 @@ def test_build_emits_expected_nodes_and_edges():
     segs = m.nodes_where(anchor0="hseg")
     assert len(segs) == 2                      # two owners -> two segments
     assert len(m.nodes_where(anchor0="extremum")) == 2   # isolated row 5 is NOT an element
-    # each extremum links to exactly one segment plus its v-chain (walk direction decides
+    # each extremum links to exactly one segment plus its maxima line (walk direction decides
     # WHICH segment, so pin the shape of the neighbourhood, not a specific segment id)
     nbrs = set(m.neighbors("e0.1"))
     assert "v0" in nbrs and len(nbrs) == 2
@@ -69,7 +69,7 @@ def test_build_emits_expected_nodes_and_edges():
 
 
 def _cross_result():
-    """A branching (plus-shaped) H-line: one line_id, but _order_lines restarts the walk at
+    """A branching (plus-shaped) chain: one line_id, but _order_lines restarts the walk at
     each arm, so the line arrives as three separately-ordered runs."""
     pts = [(2, 0), (2, 1), (2, 2), (2, 3), (2, 4), (0, 2), (1, 2), (3, 2), (4, 2)]
     x = np.array([p[0] for p in pts], dtype=np.int64)

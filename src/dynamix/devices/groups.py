@@ -226,7 +226,7 @@ class GroupFilter:
     capabilities = frozenset()
     chain_consumer = True
     label = "Group filter"
-    families = ("Selection: V-chains",)
+    families = ("Selection: maxima lines",)
     consumes = ((VCHAINS,),)
     produces = ()
     params = (

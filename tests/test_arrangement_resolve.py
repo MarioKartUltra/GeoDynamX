@@ -251,7 +251,7 @@ def test_display_style_change_resyncs_arrangement_for_the_keys_the_scene_reads(
         qtbot, arranged_window):
     """Only the keys the SCENE actually reads (colormap for a layer's own drape, color_vtrail as
     ``_chain_color``'s fallback, color_points for a point layer's own drape, and show_trails through
-    the layer's V-chains row, which sets the entry's show_chains) trigger a resync while flipped in
+    the layer's maxima lines row, which sets the entry's show_chains) trigger a resync while flipped in
     -- color_hchain/color_extrema are session-canvas-only and do not, so resyncing for them would
     rebuild the arrangement for nothing it draws differently. See
     ``MainWindow._on_display_style_changed``'s own comment for the documented choice.
@@ -277,7 +277,7 @@ def test_display_style_change_resyncs_arrangement_for_the_keys_the_scene_reads(
     win._on_display_style_changed("color_extrema", "#445566")
     assert calls == []
 
-    win._on_display_style_changed("show_trails", True)      # moves the V-chains row the scene reads
+    win._on_display_style_changed("show_trails", True)      # moves the maxima lines row the scene reads
     assert calls == [True]
     calls.clear()
 

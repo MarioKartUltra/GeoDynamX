@@ -93,7 +93,7 @@ EXTRACTED = {
 #: -- a REIMPLEMENTATION of EQSelect's own eqselect/transect.py DOCUMENTED algorithm (bilinear
 #: sample, NaN-bridge-then-filter-then-restore smoothing), never a copy or import of it (the project rules forbid modifying/importing EQSelect at all) -- same "no separate drift guard" reasoning as
 #: chain_stats above; see its own module docstring.
-#: hlines: ordered H-line point runs for the 3-D scene -- a thin wrapper over the
+#: hlines: ordered chain point runs for the 3-D scene -- a thin wrapper over the
 #: copied wtmm_backend._order_lines walk (the same private-symbol coupling canvas.py and
 #: topology/wtmm.py carry), written for DynamiX, not copied from anything.
 #: hillshade: shaded-relief display product --

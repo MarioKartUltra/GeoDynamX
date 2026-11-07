@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """The per-level sample sets of a result (:mod:`dynamix.model.samples`): the WTMM's maxima
-WTMMM chained with and without the sup rule and unchained, the complete h-chains, the ``Samples`` contract's sets flattened over their valid cells with
+WTMMM chained with and without the sup rule and unchained, the complete chains, the ``Samples`` contract's sets flattened over their valid cells with
 the count factor the border costs."""
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def _line(mods, row=0):
 def test_a_wtmm_result_offers_its_chains_without_and_with_the_sup_rule_its_raw_wtmmm_and_every_maximum():
     """The chains as the two partition tables count them (no sup: the modulus along each chain;
     sup: the running maximum from the finest scale), the WTMMM of each scale unchained (the
-    maxima along each maxima line, interior points only), and, experimental, the complete h-chains:
+    maxima along each maxima line, interior points only), and, experimental, the complete chains:
     every pixel of each scale's maxima lines with its modulus, the extrema the result keeps."""
     from dynamix.core.partition_tables import _modulus_matrix, _sup_matrix
     from dynamix.model.samples import CHAINS, CHAINS_SUP, DESCRIPTIONS, H_CHAINS, RAW
@@ -42,8 +42,8 @@ def test_a_wtmm_result_offers_its_chains_without_and_with_the_sup_rule_its_raw_w
     extrema = [_line([1.0, 3.0, 2.0, 2.5, 1.0, 0.5]) for _ in scales]
     sets = sample_sets({"scales": scales, "chains": _chains(scales), "extrema": extrema, "params": {}})
     assert list(sets) == [CHAINS_SUP, CHAINS, RAW, H_CHAINS]   # the sup chains first: the default
-    assert H_CHAINS == "WTMM (complete h-chains) (experimental)"
-    assert (CHAINS, CHAINS_SUP, RAW) == ("WTMMM (chains; no sup)", "WTMMM (chains w/sup)", "WTMMM (raw; no chains)")
+    assert H_CHAINS == "WTMM (complete chains) (experimental)"
+    assert (CHAINS, CHAINS_SUP, RAW) == ("WTMMM (maxima lines; no sup)", "WTMMM (maxima lines w/sup)", "WTMMM (raw; no lines)")
     assert [len(m) for m in sets[CHAINS]["mods"]] == [4, 4, 3, 3]              # chains alive per scale
     assert sets[CHAINS]["mods"][0].tolist() == [8.0, 0.5, 2.0, 3.0]
     assert sets[CHAINS]["mods"][2].tolist() == [9.0, 0.3, 2.0]
@@ -78,7 +78,7 @@ def test_the_chains_tooltips_say_the_set_keeps_every_chain_z_counts_the_long_one
     assert len(sets[CHAINS]["mods"][0]) == len(sets[CHAINS_SUP]["mods"][0]) == 5   # the set keeps it
     assert std["N_a"][0] == cmax["N_a"][0] == 4                                     # Z(q, a) leaves it out
     for name in (CHAINS, CHAINS_SUP):
-        assert "chains of at least min_chain_len scales; the set here keeps every chain" in DESCRIPTIONS[name]
+        assert "lines of at least min_chain_len scales; the set here keeps every line" in DESCRIPTIONS[name]
         assert "Z(q, a) runs over" in DESCRIPTIONS[name]
 
 

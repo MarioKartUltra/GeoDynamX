@@ -64,12 +64,12 @@ def mz_result(clean_registry, fbm64):
 def test_canvas_renders_mz_result(qtbot, mz_result):
     """`Canvas.set_result` on a real mz_edges bundle must draw BOTH point patterns the schema
     promises: isolated extrema (`line_id == -1`) on `extrema_item`, and every
-    wrap-merged H-line run (`line_id != -1`) through the H-chain polyline path. Expected counts
+    wrap-merged chain run (`line_id != -1`) through the chain polyline path. Expected counts
     are pulled from the bundle itself, not hardcoded -- this stays a check on `set_result`'s
     OWN split (isolated -> points, grouped -> polyline) rather than a frozen pin on fbm64's
     particular statistics, while still being fully falsifiable: a `set_result` that dropped the
     isolated-point split (e.g. drew every extremum as a point, isolated or not) would fail the
-    first assertion below; one that dropped the H-chain path entirely would fail the second."""
+    first assertion below; one that dropped the chain path entirely would fail the second."""
     canvas = Canvas()
     qtbot.addWidget(canvas)
 

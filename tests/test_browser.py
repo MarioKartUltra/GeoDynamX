@@ -100,7 +100,7 @@ def test_filter_row_mime_data_encodes_device_name(qtbot, registered_builtins):
 
     browser = DeviceBrowser()
     qtbot.addWidget(browser)
-    row = _top_level(browser, "Selection: V-chains").child(0)
+    row = _top_level(browser, "Selection: maxima lines").child(0)
     name = row.data(0, _ID_ROLE)
     assert name in DEVICES and not is_transform(DEVICES[name])
 

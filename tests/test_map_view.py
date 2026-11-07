@@ -281,7 +281,7 @@ def test_group_colours_and_modulus_colours_mix_per_point(qtbot):
     assert len(brushes) == 3
 
 
-@pytest.mark.skip(reason="the Map draws the Raster tab's H-lines, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
+@pytest.mark.skip(reason="the Map draws the Raster tab's chains, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
 def test_extrema_are_one_image_a_pixel_per_maximum_with_xsmurf_ticks(qtbot):
     """Panning stays as quick as on the Raster tab: the maxima are one image on their grid."""
     v = _view(qtbot)
@@ -299,7 +299,7 @@ def test_extrema_are_one_image_a_pixel_per_maximum_with_xsmurf_ticks(qtbot):
     assert ty[5] == pytest.approx(ty[4] - 330.0) and tx[5] == pytest.approx(tx[4])
 
 
-@pytest.mark.skip(reason="the Map draws the Raster tab's H-lines, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
+@pytest.mark.skip(reason="the Map draws the Raster tab's chains, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
 def test_extrema_images_colour_by_group_over_modulus(qtbot):
     v = _view(qtbot)
     v.extrema_style = {**v.extrema_style, "colour": "group"}
@@ -318,7 +318,7 @@ def test_extrema_images_colour_by_group_over_modulus(qtbot):
         assert img[c, r, 3] == 255
 
 
-@pytest.mark.skip(reason="the Map draws the Raster tab's H-lines, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
+@pytest.mark.skip(reason="the Map draws the Raster tab's chains, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
 def test_extrema_images_are_not_redrawn_for_a_copy_of_the_result(qtbot):
     v = _view(qtbot)
     field, res = _utm(), _ext_result()
@@ -335,7 +335,7 @@ def test_extrema_images_are_not_redrawn_for_a_copy_of_the_result(qtbot):
     assert calls == []
 
 
-@pytest.mark.skip(reason="the Map draws the Raster tab's H-lines, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
+@pytest.mark.skip(reason="the Map draws the Raster tab's chains, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
 def test_subpixel_extrema_keep_their_squares(qtbot):
     v = _view(qtbot)
     v.extrema_style = {**v.extrema_style, "subpixel": True}
@@ -417,7 +417,7 @@ def test_a_reference_layer_is_one_item_with_its_parts_separated(qtbot):
     assert len(x) == 8 and np.isnan(x).sum() == 2
 
 
-@pytest.mark.skip(reason="the Map draws the Raster tab's H-lines, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
+@pytest.mark.skip(reason="the Map draws the Raster tab's chains, dots and WTMMM arrows (test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour and the tests after it)")
 def test_a_non_finite_modulus_scalar_still_draws(qtbot):
     v = _view(qtbot)
     v.extrema_style = {**v.extrema_style, "mode": "q", "q": -1.0, "subpixel": True}
@@ -431,7 +431,7 @@ def test_a_non_finite_modulus_scalar_still_draws(qtbot):
 
 
 def _line_result():
-    """One H-line of five maxima with a modulus peak in the middle, and one isolated maximum."""
+    """One chain of five maxima with a modulus peak in the middle, and one isolated maximum."""
     ext = {"x": np.array([10, 11, 12, 13, 14, 30]), "y": np.array([5, 5, 5, 5, 5, 20]),
            "mod": np.array([1.0, 2.0, 3.0, 2.0, 1.0, 4.0]), "arg": np.zeros(6),
            "line_id": np.array([0, 0, 0, 0, 0, -1])}

@@ -2698,7 +2698,7 @@ def _run_wtmm2d_scalar(field, resolved: dict, *, out_dir, backend, progress,
                         _save_extrema, _load_extrema, cache_hits, progress)
 
     # The Border cut (spec 25 §3.3), in xsmurf's order: each scale's maxima inside its border go
-    # before the V-chains link them (study.tcl: follow, rm_ext, then vchain), so a border maximum
+    # before the maxima lines link them (study.tcl: follow, rm_ext, then vchain), so a border maximum
     # never competes for a link. The stored extrema stage stays the uncut one.
     border_info = None
     if resolved["border_cut"] != "none":
@@ -3068,7 +3068,7 @@ def run_wtmm2d_preview(field, params: dict, *, backend=None) -> dict:
     """
     resolved = _resolve_wtmm2d_params(params)
     if resolved["mode"] != "scalar":
-        raise ValueError("run_wtmm2d_preview: scalar mode only (finest-scale H-lines)")
+        raise ValueError("run_wtmm2d_preview: scalar mode only (finest-scale chains)")
     if field.n_components != 1:
         raise ValueError(
             f"run_wtmm2d_preview: requires field.n_components == 1; got {field.n_components}")

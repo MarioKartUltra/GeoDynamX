@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Seam classification: tag V-chains that are survey-stitch artifacts, not features.
+"""Seam classification: tag maxima lines that are survey-stitch artifacts, not features.
 
 Physical basis (grounded in the literature extraction of the design): the Hölder exponent
 along a chain is the slope of log2|W| vs log2 a, and the Mallat-Hwang exponent table (via Liew
 1997 §4.5) gives the two seam signatures this device looks for -- a step edge has h ~= 0 (modulus
 flat across scale), a one-pixel stitch line (delta ridge) has h ~= -1 (modulus proportional to
 a^-1). Neither alone is sufficient: a real geological step edge also has h ~= 0. What survey seams
-add is straightness -- a constant WTMMM argument along the H-line, the signature Decoster et al.
+add is straightness -- a constant WTMMM argument along the chain, the signature Decoster et al.
 (2000) tie to modulus-argument independence. A chain is tagged only when both the exponent band
 and the straightness cutoff agree.
 
@@ -65,7 +65,7 @@ def _fit_masked(chain: dict, fit_a_min: float, fit_a_max: float | None) -> dict:
 
 
 def chain_straightness(chain: dict, extrema0: dict) -> float:
-    """Axial resultant of WTMMM argument along the H-line under a chain's finest-scale point.
+    """Axial resultant of WTMMM argument along the chain under a chain's finest-scale point.
 
     Locates the chain's finest-scale point ``(x[0], y[0])`` in ``extrema0``
     (``result["extrema"][0]``, index 0 = finest scale), then gathers every point sharing that
@@ -123,7 +123,7 @@ class ChainClassify:
     capabilities = frozenset()
     chain_consumer = True
     label = "Seam classifier"
-    families = ("Selection: V-chains",)
+    families = ("Selection: maxima lines",)
     consumes = ((VCHAINS,),)
     produces = ()
     params = (

@@ -400,7 +400,7 @@ def test_a_windowed_parents_roi_draws_at_image_coordinates(qtbot):
     assert (bx.min(), bx.max()) == (21.5, 37.5)     # the cells' edges, as the saved ROI box
     assert (by.min(), by.max()) == (29.5, 45.5)
     hx, hy = canvas.hchain_item.getData()
-    assert (hx[0], hy[0]) == (22, 30)              # the H-line's ROI-local (0, 0) point
+    assert (hx[0], hy[0]) == (22, 30)              # the chain's ROI-local (0, 0) point
     ex, ey = canvas.extrema_item.getData()
     assert (ex[0], ey[0]) == (27, 33)              # the isolated extremum, ROI-local (5, 3)
 

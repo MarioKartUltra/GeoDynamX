@@ -29,7 +29,7 @@ class _Superseded:
 def test_the_family_order_is_the_browser_tree():
     assert FAMILY_ORDER == ("Data preparation", "Edge detection", "Regularity", "Skeletons",
                             "Decomposition", "Reconstruction", "Topology", "Selection: extrema",
-                            "Selection: V-chains", "Points", "Measures", "Patterns", "Microstructure",
+                            "Selection: maxima lines", "Points", "Measures", "Patterns", "Microstructure",
                             "Labs", "Other")
 
 
@@ -93,14 +93,14 @@ LABELS = {
     "scale_select": "Scale",
     "orientation_wedge": "Orientation wedge",
     "modulus_threshold": "Modulus threshold",
-    "hline_length": "H-chain length",
-    "hline_modulus": "H-chain modulus",
-    "hline_holder": "H-chain Hölder",
-    "chain_holder": "Chain Hölder",
-    "chain_modulus": "Chain modulus",
-    "chain_length": "Chain length",
+    "hline_length": "chain length",
+    "hline_modulus": "chain modulus",
+    "hline_holder": "chain Hölder",
+    "chain_holder": "Line Hölder",
+    "chain_modulus": "Line modulus",
+    "chain_length": "Line length",
     "chain_classify": "Seam classifier",
-    "min_vchains": "Min V-chains per H-chain",
+    "min_vchains": "Min maxima lines per chain",
     "group_filter": "Group filter",
     "backproject": "Back-project points",
 }
@@ -119,7 +119,7 @@ FAMILY_TREE = {
     "Topology": {"chain_topology"},
     "Selection: extrema": {"orientation_wedge", "modulus_threshold", "hline_length",
                            "hline_modulus", "hline_holder"},
-    "Selection: V-chains": {"chain_holder", "chain_modulus", "chain_length", "chain_classify",
+    "Selection: maxima lines": {"chain_holder", "chain_modulus", "chain_length", "chain_classify",
                             "min_vchains", "group_filter"},
     "Points": {"backproject"},
     "Measures": {"disorder_function", "hessian_measure"},

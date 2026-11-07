@@ -5,9 +5,9 @@
 ChainTopology is deliberately its own transform rather than part of WTMM2D: the graph caches
 separately from the (much larger) scale stack, and the same device shape will serve every future
 binding (map, drillhole) -- topology-as-a-transform is the pattern, WTMM is its first instance.
-The graph itself (a node per V-chain, H-chain, segment and crossing maximum, an edge per
+The graph itself (a node per maxima line, chain, segment and crossing maximum, an edge per
 incidence: a million Python objects on a 1024² field) is built by its first reader; MinVChains
-reads the V-chain counts the transform computes off the arrays.
+reads the maxima line counts the transform computes off the arrays.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from dynamix.model.param import Param, ParamKind
 
 
 class ChainTopology:
-    """Build the H-chain/segment/extremum/V-chain incidence graph from a WTMM result."""
+    """Build the chain/segment/extremum/maxima line incidence graph from a WTMM result."""
 
     name = "chain_topology"
     capabilities = frozenset()
@@ -39,10 +39,10 @@ class ChainTopology:
         source = {k: field[k] for k in ("extrema", "_shape", "chains") if k in field}
         model = DeferredTopology(lambda: build_chain_topology(source))
         out["topology"] = model
-        # The H-chain -> V-chain incidence index, a pure function of the graph, built with it.
+        # The chain -> maxima line incidence index, a pure function of the graph, built with it.
         out["_topology_vids"] = Deferred(lambda: vchain_index(model))
         # MinVChains's input at every landing, computed here so it rides the transform cache:
-        # per scale, each H-chain's distinct V-chain count, from the arrays (milliseconds).
+        # per scale, each chain's distinct maxima line count, from the arrays (milliseconds).
         out["_topology_counts"] = vchain_counts(field)
         return out
 
@@ -53,10 +53,10 @@ class ChainTopology:
 
 
 class MinVChains:
-    """Keep H-chains crossed by at least N distinct V-chains.
+    """Keep chains crossed by at least N distinct maxima lines.
 
-    The subject is the H-chain; the V-chain list is evidence and passes through untouched.
-    EQSelect could not express this filter -- its only addressable collection was the V-chains --
+    The subject is the chain; the maxima line list is evidence and passes through untouched.
+    EQSelect could not express this filter -- its only addressable collection was the maxima lines --
     and pruning the evidence instead of the subject is the exact bug this device exists to end.
 
     Anchor invariant (see :mod:`dynamix.topology.wtmm`): topology anchors index the UNFILTERED
@@ -70,13 +70,13 @@ class MinVChains:
     name = "min_vchains"
     capabilities = frozenset()
     chain_consumer = True
-    label = "Min V-chains per H-chain"
-    families = ("Selection: V-chains",)
+    label = "Min maxima lines per chain"
+    families = ("Selection: maxima lines",)
     consumes = ((TOPOLOGY,),)
     produces = ()
     params = (
         Param("min_vchains", ParamKind.INT, default=2, min=1, max=64,
-              soft_min=1, soft_max=8, label="Min V-chains"),
+              soft_min=1, soft_max=8, label="Min maxima lines"),
     )
 
     def apply(self, result: dict, params: dict) -> dict:
@@ -89,7 +89,7 @@ class MinVChains:
 
         counts = result.get("_topology_counts")
         if counts is not None:
-            # ChainTopology's per-scale V-chain counts: the drop set without the graph.
+            # ChainTopology's per-scale maxima line counts: the drop set without the graph.
             low = [lids[n < need] for lids, n in counts]
             dropped = {si: ids for si, ids in enumerate(low) if ids.size}
             n_dropped = sum(int(ids.size) for ids in low)
@@ -98,7 +98,7 @@ class MinVChains:
             # the incidence index (a pure function of the graph, built with it, cached with it);
             # it is rebuilt inline only when it is absent too, so this device keeps working off
             # any topology, just without the free lunch.
-            # Perf: the drop computation is a Python walk over EVERY h-chain node (~187k on a 2048
+            # Perf: the drop computation is a Python walk over EVERY chain node (~187k on a 2048
             # DEM -> ~120 ms, profiled) and depends ONLY on (this topology, need). resolve() re-runs
             # the whole filter chain on every tweak, so unmemoized, scrubbing scale or min |W| pays
             # that 120 ms each time for an identical result. Memoize it on the model, keyed by need:

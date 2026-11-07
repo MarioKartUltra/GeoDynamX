@@ -47,7 +47,7 @@ import or validate is a grayed browser row with its error; discovery runs once p
 | `Points` | a point set |
 | `ExtremaStack` | an extrema stack |
 | `PointAlpha` | a per-point α |
-| `VChains` | V-chains |
+| `VChains` | maxima lines |
 | `Topology` | the H/V topology |
 | `HMap` | an h-map |
 | `Components` | decomposition components |
@@ -56,7 +56,7 @@ import or validate is a grayed browser row with its error; discovery runs once p
 
 ## Families
 
-`Data preparation`, `Edge detection`, `Regularity`, `Skeletons`, `Decomposition`, `Reconstruction`, `Topology`, `Selection: extrema`, `Selection: V-chains`, `Points`, `Measures`, `Patterns`, `Microstructure`, `Labs`, `Other`
+`Data preparation`, `Edge detection`, `Regularity`, `Skeletons`, `Decomposition`, `Reconstruction`, `Topology`, `Selection: extrema`, `Selection: maxima lines`, `Points`, `Measures`, `Patterns`, `Microstructure`, `Labs`, `Other`
 
 ## Roles today
 

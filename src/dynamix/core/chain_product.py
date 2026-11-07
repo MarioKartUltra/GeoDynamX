@@ -261,7 +261,7 @@ def attach_chain_product(result: dict) -> dict:
     Called by a Transform's own ``compute`` -- i.e. on the worker, the one place the ordering
     walk is allowed to cost anything; the canvas draws the runs at every landing. The product
     is a :class:`~dynamix.core.deferred.Deferred`: no landing reads it, so its first reader (an
-    export, an H-line filter's reading) builds it from the extrema, chains and runs stamped here,
+    export, an chain filter's reading) builds it from the extrema, chains and runs stamped here,
     which the engine cache's own law keeps immutable, and every later reader shares it.
     """
     from dynamix.core.deferred import Deferred
@@ -342,7 +342,7 @@ def stub_capped_chains(chains, cap=DRAW_CAP):
     mask = np.zeros(len(chains), dtype=bool)
     mask[keep] = True
     capped = [c if mask[i] else _CHAIN_STUB for i, c in enumerate(chains)]
-    note = f"drawing {int(cap)} of {len(chains)} V-chains — tighten filters to see the rest"
+    note = f"drawing {int(cap)} of {len(chains)} maxima lines — tighten filters to see the rest"
     return capped, note
 
 

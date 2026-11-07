@@ -169,6 +169,20 @@ class PartitionFunctions:
                       "identity": self.identity, "settings": self.settings})
 
 
+def _current_set_names(record: dict) -> dict:
+    """``record`` (an identity or a producer) with a legacy sample-set name, in its ``table`` and its
+    settings' ``set``, mapped to the current one (:data:`dynamix.model.samples.LEGACY_SET_NAMES`)."""
+    from dynamix.model.samples import set_name
+
+    out = copy.deepcopy(dict(record))
+    if "table" in out:
+        out["table"] = set_name(out["table"])
+    settings = out.get("settings")
+    if isinstance(settings, dict) and "set" in settings:
+        settings["set"] = set_name(settings["set"])
+    return out
+
+
 def _tables(value):
     """A generalized row's tables as arrays, validated; None stays None."""
     if value is None:
@@ -401,11 +415,12 @@ class Spectrum:
         colour = sym.pop("colour", "")
         bars, tangent_on = sym.pop("bars", True), sym.pop("tangent", True)
         curves = {k: (v["q"], v["values"], v.get("errors")) for k, v in (saved.get("curves") or {}).items()}
+        identity, producer = _current_set_names(saved.get("identity_full") or {}), _current_set_names(saved.get("producer") or {})
         return cls(name=saved["name"], full_name=saved["full_name"], kind=saved["kind"],
                    h=saved["h"], D=saved["D"], dh=saved.get("dh"), dD=saved.get("dD"),
                    tangent=saved.get("tangent_set"), err_kind=saved.get("err_kind") or "",
-                   err_method=saved.get("err_method") or "", identity=saved.get("identity_full") or {},
-                   producer=saved.get("producer") or {}, colour=colour, visible=bool(saved.get("visible", True)),
+                   err_method=saved.get("err_method") or "", identity=identity,
+                   producer=producer, colour=colour, visible=bool(saved.get("visible", True)),
                    show_errors=bool(bars), show_tangent=bool(tangent_on),
                    default_name=saved.get("default_name") or "", renamed=bool(saved.get("renamed", False)),
                    key=saved.get("key") or uuid.uuid4().hex, curves=curves, tables=saved.get("tables"),

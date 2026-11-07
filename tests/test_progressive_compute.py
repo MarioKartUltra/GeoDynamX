@@ -4,8 +4,8 @@
 
 Two things, both pure/headless (the GUI streaming + cancel wiring is a separate devloop slice):
 
-* ``run_wtmm2d_preview`` — finest-scale-only WT + H-lines, value-identical to the full run's
-  scale-0 layer for the same ``a_min``, but without the full stack / V-chains / partition.
+* ``run_wtmm2d_preview`` — finest-scale-only WT + chains, value-identical to the full run's
+  scale-0 layer for the same ``a_min``, but without the full stack / maxima lines / partition.
 * cooperative cancellation — ``run_wtmm2d(..., cancel=pred)`` raises ``ComputeCancelled`` at a
   stage boundary when ``pred()`` is true, and never caches a partial result.
 """

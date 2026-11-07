@@ -32,7 +32,7 @@ CUT_SCOPES = ("largest", "per_scale")
 #: How wide the padding is (spec 25 §3.2): each scale's measured reach, a fixed width, or xsmurf's
 #: border percentage of the scale.
 PAD_WIDTHS = ("measured_reach", "fixed_px", "border_pct")
-#: How wide WTMM's Border cut is (spec 25 §3.3), the band whose maxima are removed before the V-chains.
+#: How wide WTMM's Border cut is (spec 25 §3.3), the band whose maxima are removed before the maxima lines.
 BORDER_CUTS = ("none", "measured_reach", "border_pct", "k_scale")
 
 _SIDES = ("E", "N", "S", "W")

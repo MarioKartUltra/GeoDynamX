@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Tests for dynamix.devices.filters.HLineLength -- the H-line point-count range filter."""
+"""Tests for dynamix.devices.filters.HLineLength -- the chain point-count range filter."""
 from __future__ import annotations
 
 import numpy as np
@@ -71,7 +71,7 @@ def test_input_result_is_not_mutated():
 def test_scale_select_stamps_the_unfiltered_layer_for_geometry_reuse():
     # Downstream filters mint a NEW extrema dict per tweak, so geometry caches keyed on identity
     # always miss. ScaleSelect stamps the id-stable UNFILTERED layer so the canvas can order
-    # H-lines once and mask per tweak.
+    # chains once and mask per tweak.
     import numpy as np
     from dynamix.devices.filters import ScaleSelect
     from dynamix.model.device import defaults_for
@@ -82,7 +82,7 @@ def test_scale_select_stamps_the_unfiltered_layer_for_geometry_reuse():
 
 
 def test_wtmm_stamps_the_hline_ordering_and_scale_select_picks_it():
-    # The transform pays the H-line ordering walk ONCE, on the worker, cached with the result;
+    # The transform pays the chain ordering walk ONCE, on the worker, cached with the result;
     # ScaleSelect hands the selected scale's runs to the views. On the MAIN thread the walk would
     # run at every landing -- with noise in the chain every run mints a new result.
     import numpy as np
@@ -101,7 +101,7 @@ def test_wtmm_stamps_the_hline_ordering_and_scale_select_picks_it():
 
 
 def test_hline_length_reads_its_line_count_and_range():
-    """The H-line LENGTH filter ('Min points') shows live feedback as the V-chain filters do: a
+    """The chain LENGTH filter ('Min points') shows live feedback as the maxima line filters do: a
     reading of its line count and point range."""
     import numpy as np
     from dynamix.core.chain_product import attach_chain_product
@@ -112,14 +112,14 @@ def test_hline_length_reads_its_line_count_and_range():
     res = attach_chain_product({"extrema": [l0], "chains": [],
                                 "scales": np.asarray([1.0]), "_shape": (8, 64)})
     r = HLineLength().reading(res, {"min_len": 1, "max_len": 0})
-    assert "H-chains" in r and "points ∈ [2, 3]" in r        # lines of 3 and 2 points
+    assert "chains" in r and "points ∈ [2, 3]" in r        # lines of 3 and 2 points
     assert HLineLength().data_hints(res, {"min_len": 1, "max_len": 0})["min_len"] == (2.0, 3.0, 2.0)
     # no product / no lines -> honest "run the transform", never a crash
     assert "run the transform" in HLineLength().reading({}, {"min_len": 1, "max_len": 0})
 
 
 def test_hline_runs_equal_the_per_line_walk_and_cost_one_pass():
-    """The ordered runs of every H-line at a scale, split where the walk restarts, computed in
+    """The ordered runs of every chain at a scale, split where the walk restarts, computed in
     one pass over the ordering instead of one numpy split per line (the per-line loop cost a
     second per run on a 1024² field with 58 000 lines). The reference is the per-line form."""
     import numpy as np

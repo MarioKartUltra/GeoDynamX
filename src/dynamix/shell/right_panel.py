@@ -63,24 +63,24 @@ def _hex(rgb: tuple[int, int, int]) -> str:
 
 #: key (matches ``_display_style_of``'s dict and ``ui.<name>`` tag), button label, canvas default.
 _SWATCH_SPECS = (
-    ("color_hchain", "H-chains", HCHAIN_COLOR),
-    ("color_hchain_neg", "H-chains (−)", HCHAIN_NEG_COLOR),
-    ("color_vtrail", "V-chains", VTRAIL_COLOR),
+    ("color_hchain", "chains", HCHAIN_COLOR),
+    ("color_hchain_neg", "chains (−)", HCHAIN_NEG_COLOR),
+    ("color_vtrail", "maxima lines", VTRAIL_COLOR),
     ("color_extrema", "Maxima", EXTREMA_COLOR),
     ("color_arrows", "Arrows", ARROW_COLOR),
 )
 
 #: What each swatch colours, in WTMM terms.
 _SWATCH_TIPS = {
-    "color_hchain": "H-chains: the modulus maxima (WTMM) at the current scale, linked along "
-                    "each maxima line",
-    "color_hchain_neg": "H-chains (−): the maxima whose scalar transform (the smoother's own, "
+    "color_hchain": "chains: the modulus maxima (WTMM) at the current scale, connected along "
+                    "each edge",
+    "color_hchain_neg": "chains (−): the maxima whose scalar transform (the smoother's own, "
                         "operator none) is negative there, when the WTMM's Sign knob marks them; "
-                        "the positive ones keep the H-chains and Maxima colours",
-    "color_vtrail": "V-chains: the maxima of the modulus along the H-chains (WTMMM), followed "
+                        "the positive ones keep the chains and Maxima colours",
+    "color_vtrail": "maxima lines: the maxima of the modulus along the chains (WTMMM), followed "
                     "from scale to scale",
     "color_extrema": "Maxima: the modulus-maxima pixels at the current scale; the isolated ones "
-                     "(on no H-chain) show with Isolated maxima",
+                     "(on no chain) show with Isolated maxima",
     "color_arrows": "Arrows: the gradient arrows along each maximum's argument at the current scale "
                     "(the Gradient arrows choice below)",
 }
@@ -323,9 +323,9 @@ class RightPanel(QtWidgets.QScrollArea):
         self._relevant_items["reconstruct"] = self.band_button
         for key, button in self._swatch_buttons.items():
             self._relevant_items[f"swatch:{key}"] = button
-        self.trails_check = QtWidgets.QCheckBox("Show V-chains")
-        self.trails_check.setToolTip("V-chains on the Raster tab and the Map; the same switch as "
-                                     "the layer's V-chains row in the Layers panel")
+        self.trails_check = QtWidgets.QCheckBox("Show maxima lines")
+        self.trails_check.setToolTip("maxima lines on the Raster tab and the Map; the same switch as "
+                                     "the layer's maxima lines row in the Layers panel")
         self.trails_check.toggled.connect(
             lambda checked: self.styleChanged.emit("show_trails", checked))
         column.addWidget(self.trails_check)
@@ -336,7 +336,7 @@ class RightPanel(QtWidgets.QScrollArea):
             lambda checked: self.styleChanged.emit("wavelet_cascade", checked))
         column.addWidget(self.cascade_check)
         self._relevant_items["wavelet_cascade"] = self.cascade_check
-        # The isolated maxima (no H-line): off by default, they clutter the picture.
+        # The isolated maxima (no chain): off by default, they clutter the picture.
         self.isolated_check = QtWidgets.QCheckBox("Isolated maxima")
         self.isolated_check.toggled.connect(
             lambda checked: self.styleChanged.emit("show_isolated", checked))

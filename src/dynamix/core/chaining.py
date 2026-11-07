@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """Cross-scale chaining as a pluggable interface.
 
-A chainer links the maxima of one scale to the next and hands back V-chains in the one schema the
+A chainer links the maxima of one scale to the next and hands back maxima lines in the one schema the
 rest of the app reads (``PythonWTMMBackend.chains2d``: a list of dicts with ``x``, ``y``, ``mod``,
 ``log2_mod`` and ``log2_scales``, index 0 the finest scale). :class:`XsmurfBench` is today's chaining,
 the exact port of xsmurf's ``vchain``, and the benchmark every other chainer is scored against on
@@ -62,7 +62,7 @@ class Chainer(Protocol):
 
     def link(self, extrema: list, scales, params: dict, backend, *, fields=None,
              floors=None) -> list:
-        """V-chains from the per-scale ``extrema`` (``extrema2d``'s schema) over ``scales``
+        """maxima lines from the per-scale ``extrema`` (``extrema2d``'s schema) over ``scales``
         (finest first); ``params`` is the resolved WTMM parameter set, ``backend`` the
         :class:`~dynamix.core.wtmm_backend.PythonWTMMBackend` whose single-maxima and chaining
         passes a chainer may reuse, ``fields`` the modulus the extrema were found on,
@@ -394,7 +394,7 @@ def border_trimmed(chains: list, shape, policy: str, coi_k: float, min_len: int,
 
 def link(extrema: list, scales, params: dict, backend, *, shape=None, fields=None,
          floors=None) -> list:
-    """V-chains by the chainer ``params["chainer"]`` names (:data:`DEFAULT` when absent), under
+    """maxima lines by the chainer ``params["chainer"]`` names (:data:`DEFAULT` when absent), under
     the border policy when ``shape`` (the image's ``(ny, nx)``) is given; ``fields``, the
     per-scale modulus stack, and ``floors``, the detector's floor per scale, go to the chainer
     (:attr:`Chainer.reads_fields`)."""

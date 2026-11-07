@@ -68,7 +68,7 @@ class ScaleSelect:
         out["_scale_idx"] = idx
         # Geometry-reuse anchor: downstream filters mint a NEW extrema dict on every tweak, so
         # identity-keyed geometry caches always miss. This is the id-STABLE unfiltered layer (the
-        # cached transform's own object) -- the canvas orders its H-lines once under this key and
+        # cached transform's own object) -- the canvas orders its chains once under this key and
         # masks per tweak instead of re-walking.
         out["_ext_base"] = layers[idx]
         runs = result.get("_hline_runs")
@@ -208,11 +208,11 @@ class ModulusThreshold:
 
 
 class HLineLength:
-    """Keep extrema on H-lines whose point count is within a range.
+    """Keep extrema on chains whose point count is within a range.
 
-    Part of EQSelect's fast filter stack: short H-lines are usually linking coincidences, and very
+    Part of EQSelect's fast filter stack: short chains are usually linking coincidences, and very
     long ones on mosaic data are often stitching seams -- both ends of the range earn their knob.
-    Length here is the POINT COUNT of the line at this scale (the H-line family the chain filters'
+    Length here is the POINT COUNT of the line at this scale (the chain family the chain filters'
     cross-scale lengths do not measure).
 
     Isolated extrema (``line_id == -1``) pass through untouched: they are not lines, and their
@@ -222,7 +222,7 @@ class HLineLength:
     name = "hline_length"
     capabilities = frozenset({"SelectionAware", "SelfReporting"})
     chain_consumer = True
-    label = "H-chain length"
+    label = "chain length"
     families = ("Selection: extrema",)
     consumes = ((EXTREMA,),)
     produces = ()
@@ -268,18 +268,18 @@ class HLineLength:
         return out
 
     def reading(self, result: dict, params: dict) -> str:
-        """Live feedback so the H-line LENGTH filter reads as clearly present as the V-chain ones
+        """Live feedback so the chain LENGTH filter reads as clearly present as the maxima line ones
         (it exists, this makes
-        it show its own data). Point-count distribution of the transform's H-lines, from the
+        it show its own data). Point-count distribution of the transform's chains, from the
         chain product's static ``h_len`` column."""
         prod = result.get("chain_product")
         if prod is None or not len(prod.get("h_len", ())):
-            return "no H-chains — run the transform"
+            return "no chains — run the transform"
         h_len = np.asarray(prod["h_len"])
-        return f"{h_len.size} H-chains · points ∈ [{int(h_len.min())}, {int(h_len.max())}]"
+        return f"{h_len.size} chains · points ∈ [{int(h_len.min())}, {int(h_len.max())}]"
 
     def data_hints(self, result: dict, params: dict) -> dict:
-        """Auto-range ``min_len``'s slider to the observed H-line point counts (snap to the
+        """Auto-range ``min_len``'s slider to the observed chain point counts (snap to the
         floor, pass-all, like the chain filters)."""
         prod = result.get("chain_product")
         if prod is None or not len(prod.get("h_len", ())):
@@ -290,7 +290,7 @@ class HLineLength:
 
 
 def _per_line(lid: np.ndarray, val: np.ndarray, how: str) -> np.ndarray:
-    """Per-POINT value of its H-line's aggregate (``sup`` or ``mean``) of ``val``; a singleton
+    """Per-POINT value of its chain's aggregate (``sup`` or ``mean``) of ``val``; a singleton
     (``line_id == -1``) is a one-point line, so it gets its own value back."""
     out = val.copy()
     labelled = lid >= 0
@@ -332,7 +332,7 @@ def _chain_sup_at(layer: dict, si: int, chains: list, nx: int) -> np.ndarray:
 
 
 def _segments_keep(layer: dict, shape, floor: float) -> np.ndarray:
-    """Keep mask for the ``segments`` mode: every ordered H-line run is cut at the local minima
+    """Keep mask for the ``segments`` mode: every ordered chain run is cut at the local minima
     of |W| along it into local-max-to-local-min sections; a section survives when its own peak
     clears ``floor``; a cutting minimum is a node shared by its two sections and stays while
     either survives. Points on no run (singletons, one-point lines) are judged alone."""
@@ -355,7 +355,7 @@ def _segments_keep(layer: dict, shape, floor: float) -> np.ndarray:
 
 
 class HLineModulus:
-    """Keep H-lines -- not points -- above a fraction of the layer's peak modulus.
+    """Keep chains -- not points -- above a fraction of the layer's peak modulus.
 
     ``modulus_threshold`` judges every extremum alone, so a strong lineament loses its weak
     flanks and breaks into pieces. This one judges the line:
@@ -368,7 +368,7 @@ class HLineModulus:
     * ``mean`` -- the mean |W| along the line at this scale.
     * ``segments`` -- the line is cut at the local minima of |W| along it into local-max-to-
       local-min sections; each section is judged by its own peak, and the minima stay as the
-      nodes joining the survivors, so one weak stretch is removed without breaking the H-chain
+      nodes joining the survivors, so one weak stretch is removed without breaking the chain
       into two (``line_id`` is untouched).
 
     A singleton is a one-point line and gets the point-wise rule, so on isolated extrema this
@@ -378,13 +378,13 @@ class HLineModulus:
     name = "hline_modulus"
     capabilities = frozenset({"SelectionAware", "SelfReporting"})
     chain_consumer = True
-    label = "H-chain modulus"
+    label = "chain modulus"
     families = ("Selection: extrema",)
     produces = ()
 
     @staticmethod
     def consumes(params: dict) -> tuple:
-        """``sup_all_scales`` reads the V-chains threading each line; the other
+        """``sup_all_scales`` reads the maxima lines threading each line; the other
         modes read one level's extrema."""
         if params.get("mode") == "sup_all_scales":
             return ((EXTREMA, VCHAINS),)
@@ -456,17 +456,17 @@ class HLineModulus:
     def reading(self, result: dict, params: dict) -> str:
         """Live feedback for the per-LINE H modulus filter: the per-line sup |W|
         distribution from the chain product's static ``h_mod_sup`` column, so this reads as
-        present and data-driven like the V-chain modulus filter."""
+        present and data-driven like the maxima line modulus filter."""
         prod = result.get("chain_product")
         col = prod.get("h_mod_sup") if prod is not None else None
         if col is None or not len(col):
-            return "no H-chains — run the transform"
+            return "no chains — run the transform"
         col = np.asarray(col, float)
-        return f"{col.size} H-chains · sup|W| ∈ [{float(col.min()):.2f}, {float(col.max()):.2f}]"
+        return f"{col.size} chains · sup|W| ∈ [{float(col.min()):.2f}, {float(col.max()):.2f}]"
 
 
 class HLineHolder:
-    """Keep H-lines whose Hölder exponent α lies within a range.
+    """Keep chains whose Hölder exponent α lies within a range.
 
     α is the analysis' own per-point ``alpha`` (``mz_edges``: the decay of the maxima across the
     levels along each chain, the median over the line, ``core.mz_lastwave.select.chain_alpha``),
@@ -478,7 +478,7 @@ class HLineHolder:
     name = "hline_holder"
     capabilities = frozenset()
     chain_consumer = True
-    label = "H-chain Hölder"
+    label = "chain Hölder"
     families = ("Selection: extrema",)
     consumes = ((EXTREMA, ALPHA),)
     produces = ()

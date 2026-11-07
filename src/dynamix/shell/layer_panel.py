@@ -170,7 +170,7 @@ class _LayerRow(QtWidgets.QWidget):
         row.setContentsMargins(2, 0, 2, 0)
         row.setSpacing(2)
 
-        self.hide_button = self._make_button("hide", "Hide this layer's products (H-chains, V-chains)", not layer.visible)
+        self.hide_button = self._make_button("hide", "Hide this layer's products (chains, maxima lines)", not layer.visible)
         self.lock_button = self._make_button("lock", "Lock (params read-only)", layer.tags.get("ui.lock") == "1")
         self.freeze_button = self._make_button("freeze", "Freeze (lock + pin cached results)", layer.tags.get("ui.freeze") == "1")
         for button in (self.hide_button, self.lock_button, self.freeze_button):

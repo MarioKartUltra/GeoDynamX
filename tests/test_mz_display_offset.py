@@ -3,7 +3,7 @@
 """Where the LastWave M–Z maxima and coarse channel draw.
 
 A result carrying ``_display_offset = (dx, dy)`` draws its maxima (the pixel overlay, the dots,
-the H-lines, the gradient arrows) that many pixels off the index they are stored at; an output
+the chains, the gradient arrows) that many pixels off the index they are stored at; an output
 carrying ``display_offset`` draws its raster that far off the field's grid, on the canvas and as
 the Vector/Geo drape. The LastWave engine registers both half a pixel west and north. A result or
 an output without the key (wtmm2d, the printed algorithm, the reconstructions) draws where it

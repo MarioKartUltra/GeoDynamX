@@ -3,8 +3,8 @@
 """Raster-view extrema as PIXELS.
 
 The session canvas renders the displayed layer's extrema as an RGBA overlay on the ORIGINAL
-grid -- each surviving extremum lights its own pixel cell, xsmurf ext-image style: H-line
-members in the H-line color, orphan dots (line_id == -1) in the extrema color. The polyline
+grid -- each surviving extremum lights its own pixel cell, xsmurf ext-image style: chain
+members in the chain color, orphan dots (line_id == -1) in the extrema color. The polyline
 items (``hchain_item``/``extrema_item``) keep their memoized geometry (the vector view and
 the selection machinery still consume it) but are INVISIBLE here -- interpolated lines and
 the line-width style belong to the vector view alone. V-trails (cross-scale chains) remain
@@ -41,7 +41,7 @@ def test_overlay_lights_exactly_the_extrema_pixels(qtbot):
     rgba = np.asarray(img).transpose(1, 0, 2)
     lit = set(zip(*np.nonzero(rgba[..., 3])))
     assert lit == {(7, 3), (7, 4), (7, 5)}                   # the line members
-    # the orphan (no H-line) is its own raster, in the same extrema colour, hidden by default
+    # the orphan (no chain) is its own raster, in the same extrema colour, hidden by default
     iso = np.asarray(canvas.isolated_raster_item.image).transpose(1, 0, 2)
     assert set(zip(*np.nonzero(iso[..., 3]))) == {(2, 9)}
     assert np.array_equal(rgba[7, 3, :3], iso[2, 9, :3])

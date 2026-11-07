@@ -42,7 +42,7 @@ def test_export_writes_the_active_product(qtbot, clean_registry, tmp_path):
     path = tmp_path / "chains.npz"
     msg = win._export_chain_product(str(path))
 
-    assert "2 H" in msg
+    assert "2 chains" in msg
     te = load_chains_npz(str(path))                    # the verbatim EQSelect loader
     assert len(te["h_segments"]) == 2
 

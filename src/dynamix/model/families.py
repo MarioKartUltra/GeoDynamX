@@ -11,7 +11,7 @@ superseded or shell-placed and is listed in no family.
 from __future__ import annotations
 
 FAMILY_ORDER = ("Data preparation", "Edge detection", "Regularity", "Skeletons", "Decomposition",
-                "Reconstruction", "Topology", "Selection: extrema", "Selection: V-chains",
+                "Reconstruction", "Topology", "Selection: extrema", "Selection: maxima lines",
                 "Points", "Measures", "Patterns", "Microstructure", "Labs", "Other")
 
 

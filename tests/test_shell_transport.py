@@ -248,7 +248,7 @@ def test_the_wtmm_holder_rack_scrubs(qtbot, fbm64, clean_registry):
     r = swept.args[0]
     assert r.cache_misses == 0
     assert r.result["_scale_idx"] == 3 and len(r.result["extrema"]) == 1
-    assert len(r.result["chains"]) == len(first["chains"])     # V-chains are not a level's
+    assert len(r.result["chains"]) == len(first["chains"])     # maxima lines are not a level's
     assert win._active_result["_scale_idx"] == 3                # what the canvas was given
     assert win.layer.tags["ui.scale_idx"] == "3"
     assert [s.device for s in win.layer.chain.steps] == [n for n, _ in PRESETS["WTMM + Hölder"]]

@@ -19,11 +19,21 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["CHAINS", "CHAINS_SUP", "DESCRIPTIONS", "H_CHAINS", "RAW", "has_sample_sets", "histogram_h_map", "sample_sets"]
+__all__ = ["CHAINS", "CHAINS_SUP", "DESCRIPTIONS", "H_CHAINS", "LEGACY_SET_NAMES", "RAW", "has_sample_sets",
+           "histogram_h_map", "sample_sets", "set_name"]
 
 #: The WTMM's sets by their names on a menu.
-CHAINS, CHAINS_SUP, RAW = "WTMMM (chains; no sup)", "WTMMM (chains w/sup)", "WTMMM (raw; no chains)"
-H_CHAINS = "WTMM (complete h-chains) (experimental)"
+CHAINS, CHAINS_SUP, RAW = "WTMMM (maxima lines; no sup)", "WTMMM (maxima lines w/sup)", "WTMMM (raw; no lines)"
+H_CHAINS = "WTMM (complete chains) (experimental)"
+#: The names the sets carried before the nomenclature followed the literature (chains along an edge at a
+#: scale, maxima lines across scales): a saved row or tool state names a set by them.
+LEGACY_SET_NAMES = {"WTMMM (chains; no sup)": CHAINS, "WTMMM (chains w/sup)": CHAINS_SUP,
+                    "WTMMM (raw; no chains)": RAW, "WTMM (complete h-chains) (experimental)": H_CHAINS}
+
+
+def set_name(name):
+    """``name`` under the current nomenclature: a legacy set name mapped, anything else as given."""
+    return LEGACY_SET_NAMES.get(name, name) if isinstance(name, str) else name
 
 #: Set name in the ``Samples`` contract -> its label on a menu.
 LABELS = {"leaders": "leaders", "p-leaders": "p-leaders", "wse": "WSE leaders",
@@ -31,16 +41,16 @@ LABELS = {"leaders": "leaders", "p-leaders": "p-leaders", "wse": "WSE leaders",
 
 #: What each set holds, in one sentence, by its name on a menu (a chooser's tooltips).
 DESCRIPTIONS = {
-    CHAINS: "The WTMMM linked across scales into chains, one modulus per chain per scale: the chains Z(q, a) "
-            "runs over in the no-sup (std) table (chains of at least min_chain_len scales; the set here keeps "
-            "every chain).",
-    CHAINS_SUP: "The WTMMM chains with the sup rule, each modulus the largest along its chain up to that "
-                "scale: the chains Z(q, a) runs over in the sup (cmax) table (chains of at least min_chain_len "
-                "scales; the set here keeps every chain).",
-    RAW: "Every WTMMM at each scale (the maxima of the modulus along that scale's maxima lines), "
-         "unchained: chained or not, every one counts.",
-    H_CHAINS: "Experimental: every pixel of each scale's maxima lines (the complete horizontal chains) "
-              "with its modulus, xsmurf's efct default.",
+    CHAINS: "The WTMMM linked across scales into maxima lines, one modulus per line per scale: the lines "
+            "Z(q, a) runs over in the no-sup (std) table (lines of at least min_chain_len scales; the set here "
+            "keeps every line).",
+    CHAINS_SUP: "The maxima lines with the sup rule, each modulus the largest along its line up to that "
+                "scale: the lines Z(q, a) runs over in the sup (cmax) table (lines of at least min_chain_len "
+                "scales; the set here keeps every line).",
+    RAW: "Every WTMMM at each scale (the maxima of the modulus along that scale's chains), "
+         "unlinked: on a maxima line or not, every one counts.",
+    H_CHAINS: "Experimental: every pixel of each scale's chains (the maxima connected along the edges, "
+              "whole) with its modulus, xsmurf's efct default.",
     "leaders": "The wavelet leaders: at each level the largest coefficient over the 3×3 block of cells "
                "around each cell and all their finer descendants.",
     "p-leaders": "The p-leaders: at each level the ℓᵖ sum of the coefficients over the same block and "

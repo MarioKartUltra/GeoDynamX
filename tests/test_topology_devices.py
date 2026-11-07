@@ -8,7 +8,7 @@ from dynamix.devices.topology import ChainTopology, MinVChains
 
 def _result():
     """Duplicated from tests/test_topology_wtmm.py -- tests/ is not a package, so no
-    cross-test import. One 5-point H-line at scale 0 along y=0, two V-chains through rows
+    cross-test import. One 5-point chain at scale 0 along y=0, two maxima lines through rows
     1 and 3, plus one isolated extremum (line_id -1)."""
     ext0 = {
         "x": np.array([0, 1, 2, 3, 4, 9], dtype=np.int64),
@@ -28,8 +28,8 @@ def _result():
 
 
 def _two_scale_result():
-    """Two scales over the same 5-point H-line. Both V-chains die after scale 0 (their x/y
-    arrays are one entry long), so scale 0's H-line is crossed twice and scale 1's not at all --
+    """Two scales over the same 5-point chain. Both maxima lines die after scale 0 (their x/y
+    arrays are one entry long), so scale 0's chain is crossed twice and scale 1's not at all --
     the two scales disagree, which is what makes the post-ScaleSelect indexing observable."""
     def _layer(isolated_x):
         return {
@@ -64,12 +64,12 @@ def test_chain_topology_raises_loudly_without_line_id():
 
 
 def test_min_vchains_regression_never_touches_vchains():
-    """THE EQSelect flaw, encoded: filtering H-chains by V-chain count must prune H-chains
+    """THE EQSelect flaw, encoded: filtering chains by maxima line count must prune chains
     and must leave result['chains'] identical."""
     r = ChainTopology().compute(_result(), {})
     out = MinVChains().apply(r, {"min_vchains": 3})
-    assert out["chains"] is r["chains"]                      # V-chains untouched, same object
-    assert out["_hchains_dropped"] == 1                      # the only H-chain has 2 < 3
+    assert out["chains"] is r["chains"]                      # maxima lines untouched, same object
+    assert out["_hchains_dropped"] == 1                      # the only chain has 2 < 3
     assert out["_topology_stale"] is True                    # anchors no longer index extrema
     kept = out["extrema"][0]
     assert kept["x"].tolist() == [9]                         # only the isolated point survives
@@ -93,7 +93,7 @@ def test_min_vchains_prunes_the_scale_the_user_is_looking_at():
     r = ChainTopology().compute(_two_scale_result(), {})
     sel = ScaleSelect().apply(r, {"scale_idx": 1})
     out = MinVChains().apply(sel, {"min_vchains": 2})
-    assert out["_hchains_dropped"] == 1                       # scale 1's line has no V-chains
+    assert out["_hchains_dropped"] == 1                       # scale 1's line has no maxima lines
     assert out["extrema"][0]["x"].tolist() == [7]             # ...and it is gone from the view
     assert out["extrema"][0]["line_id"].tolist() == [-1]
 
@@ -115,8 +115,8 @@ def test_chain_topology_prebuilds_the_vchain_index():
 
 
 def test_min_vchains_consumes_the_prebuilt_counts():
-    """Sabotage the count index: if the filter reads it, the H-chain must fail a threshold its
-    model-derived V-chain count would pass, and the graph is never built."""
+    """Sabotage the count index: if the filter reads it, the chain must fail a threshold its
+    model-derived maxima line count would pass, and the graph is never built."""
     r = dict(ChainTopology().compute(_result(), {}))
     assert [(lids.tolist(), n.tolist()) for lids, n in r["_topology_counts"]] == [([0], [2])]
     r["_topology_counts"] = [(np.array([0]), np.array([0]))]
@@ -127,7 +127,7 @@ def test_min_vchains_consumes_the_prebuilt_counts():
 
 def test_min_vchains_consumes_the_prebuilt_index():
     """Without the count index (an older cached result), sabotage the graph's index: if the
-    filter still reads it, the H-chain must fail a threshold its model-derived count would pass."""
+    filter still reads it, the chain must fail a threshold its model-derived count would pass."""
     r = dict(ChainTopology().compute(_result(), {}))
     r.pop("_topology_counts")
     r["_topology_vids"] = {"h0.0": frozenset()}

@@ -60,7 +60,7 @@ def test_points_below_the_fit_floor_are_excluded_so_no_h_and_no_tag():
     """The design's fit-floor doctrine (σ ≥ 3 px, i.e. a ≳ 1.9 at the default fit_a_min=2.0): a chain
     whose every point sits BELOW the floor must not be classified at all, even though its raw
     log2_mod/log2_scales are an exact step-seam line (slope 0.0) over a perfectly straight
-    H-line -- without the fit-window mask this would tag seam_step; with it, zero points survive,
+    chain -- without the fit-window mask this would tag seam_step; with it, zero points survive,
     the estimator's own <2-points guard returns NaN, and NaN fails every band comparison."""
     n = 3
     log2_scales = np.array([-2.0, -1.0, 0.0])   # a = 0.25, 0.5, 1.0 -- all under fit_a_min=2.0

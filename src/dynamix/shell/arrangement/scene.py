@@ -356,9 +356,9 @@ FOOTPRINT_COLOR = (255, 230, 120)       # pale amber: outlines of rasters NOT lo
 #: "redeclared here, not imported" note for why these are a separate copy of
 #: ``dynamix.shell.canvas``'s own constants of the same name, rather than an import).
 EXTREMA_COLOR = (200, 200, 200)     # isolated extrema: light gray -- canvas.py's EXTREMA_COLOR
-HLINE_COLOR = (235, 235, 235)       # H-line polylines: white-ish -- canvas.py's HCHAIN_COLOR
-VTRAIL_COLOR = (255, 160, 40)       # plain V-chain drift trails: amber -- canvas.py's VTRAIL_COLOR
-SEAM_COLOR = (255, 112, 67)         # seam-flagged V-chain trails -- canvas.py's SEAM_COLOR
+HLINE_COLOR = (235, 235, 235)       # chain polylines: white-ish -- canvas.py's HCHAIN_COLOR
+VTRAIL_COLOR = (255, 160, 40)       # plain maxima lines: amber -- canvas.py's VTRAIL_COLOR
+SEAM_COLOR = (255, 112, 67)         # seam-flagged maxima lines -- canvas.py's SEAM_COLOR
 ROI_BOUNDS_COLOR = (255, 160, 40)   # ROI outline -- canvas.py's ROI_BOUNDS_COLOR (own constant,
                                      # not a reuse of VTRAIL_COLOR, for the same independent-re-
                                      # tint reasoning canvas.py's own comment gives)
@@ -1622,7 +1622,7 @@ class Scene:
             if _stack_keys(old) != _stack_keys(new):
                 return False            # the layer stack moved: opacity and lift redraw it all
             # The edges output row's H is a vector-actor change: the same result, redrawn
-            # with or without its H-lines/dots.
+            # with or without its chains/dots.
             if id(old.get("result")) == id(new.get("result")) \
                     and bool(old.get("edges_hidden")) == bool(new.get("edges_hidden")):
                 continue
@@ -1639,7 +1639,7 @@ class Scene:
         return True
 
     def _resync_vector_actors(self, entry) -> bool:
-        """Replace ONE layer's chains/extrema/H-line/ROI actors from its new (re-filtered)
+        """Replace ONE layer's chains/extrema/chain/ROI actors from its new (re-filtered)
         result, leaving its raster drape alone. False on any failure -- the caller then falls
         back to the full rebuild rather than trusting a half-updated layer."""
         layer_id = entry["layer"].layer_id
@@ -2214,7 +2214,7 @@ class Scene:
     def _surface_ride(self, field, cols, rows):
         """Per-point surface height for a layer shown as a 3-D surface (frame-mode units
         follow :func:`_frame_z_scale` -- degree-equivalents over a geographic frame, native
-        units otherwise; km in geo modes), so chains, extrema and H-lines sit ON the
+        units otherwise; km in geo modes), so chains, extrema and chains sit ON the
         surface instead of under it. ``None`` when the layer is flat."""
         negate = self._surface_fields.get(id(field))
         if negate is None:
@@ -2274,7 +2274,7 @@ class Scene:
         **``sub``:** optional ``(cols_f, rows_f)`` -- a maximum's SUBPIXEL position
         (``x_sub``/``y_sub``), used to PLACE the point (linear along the axes); every
         index-based lookup (the surface ride) stays on the integer ``cols``/``rows``. Without
-        it an H-line follows the pixel staircase."""
+        it an chain follows the pixel staircase."""
         if self._frame_mode:
             cols = np.asarray(cols, dtype=np.intp)
             rows = np.asarray(rows, dtype=np.intp)
@@ -2323,7 +2323,7 @@ class Scene:
         return _VECTOR_LIFT_FRAC * span if span > 0 else _VECTOR_LIFT_FRAC
 
     def _hline_actors_from_base(self, layer_id, field, result, ext0, k, ex, ey, names) -> bool:
-        """H-line + singleton actors from the BASE layer's cached ordering: ``result["_ext_base"]``
+        """chain + singleton actors from the BASE layer's cached ordering: ``result["_ext_base"]``
         is the id-stable unfiltered layer (ScaleSelect's stamp), so the ``hline_runs`` walk and
         the ``_scene_points`` projection are paid once per computed stack; every filter tweak
         after that keeps exactly the segments whose BOTH endpoints survived -- an O(n)
@@ -2429,7 +2429,7 @@ class Scene:
         non-wtmm_backend bundle) falls back to that method's own median-step derivation.
 
         ``edges_hidden`` (the entry's ``ui.edges_hidden``, the edges output row's H) leaves out
-        the extrema H-lines and dots; chains and the ROI outline still draw, and the result's
+        the extrema chains and dots; chains and the ROI outline still draw, and the result's
         extrema are untouched."""
         chain_lookup_entry = None
         vector_mask_entry = None
@@ -2464,7 +2464,7 @@ class Scene:
                 self._build_extrema_blocks(layer_id, field, result, ext0, k, ex, ey, names,
                                            vector_opacity)
             elif k > 0:
-                # H-lines as polylines: the same points joined along each labelled
+                # chains as polylines: the same points joined along each labelled
                 # line, the way the 2-D canvas has always drawn them. One actor, one cell per
                 # contiguous run. Points that sit on a line are drawn AS the line; only the
                 # singletons keep a dot (4 px of grey per point would otherwise bury 1.5 px lines).
@@ -2672,7 +2672,7 @@ class Scene:
         cites for ``hi_scale_idx``), so slicing ``log2_scales_full[:k]`` is exactly correct here,
         never an approximation, for every chain this app's own backend ever produces. A populated
         ``mz_edges`` bundle would need this too, but ``devices/mz_edges.py`` stamps
-        ``bundle["chains"] = []`` deliberately (cross-scale V-chains are reserved future work) --
+        ``bundle["chains"] = []`` deliberately (cross-scale maxima lines are reserved future work) --
         so today, every chain this ``Scene`` ever actually draws is a ``wtmm_backend`` chain.
 
         Falls back to plain point INDEX (``np.arange(k)``, a documented, degraded-mode caveat --
@@ -2929,7 +2929,7 @@ class Scene:
             allpts = np.concatenate(parts)
             # 3-D surface: a raster shown as a surface rises above the fixed lift and would hide
             # the outlines under it, so ride it from the layer's pixel-frame vertices, exactly
-            # as chains and H-lines do through _scene_points.
+            # as chains and chains do through _scene_points.
             ride = self._reference_ride(e.get("pixels"), parts)
             z = ride if ride is not None else np.zeros(len(allpts))
             if self._frame_mode:

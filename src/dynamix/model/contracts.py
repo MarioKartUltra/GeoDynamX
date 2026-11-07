@@ -40,7 +40,7 @@ CONTRACTS: dict[str, str] = {
     POINTS: "a point set",
     EXTREMA: "an extrema stack",
     ALPHA: "a per-point α",
-    VCHAINS: "V-chains",
+    VCHAINS: "maxima lines",
     TOPOLOGY: "the H/V topology",
     HMAP: "an h-map",
     COMPONENTS: "decomposition components",

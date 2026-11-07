@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Ordered point runs of each horizontal maxima line (H-line) at one scale.
+"""Ordered point runs of each horizontal maxima line (chain) at one scale.
 
-One ordering for every surface that draws H-lines as lines rather than dots: the 2-D canvas
+One ordering for every surface that draws chains as lines rather than dots: the 2-D canvas
 (``shell/canvas.py::hline_polylines``, which predates this module and keeps its own NaN-separated
 form) and the 3-D scene (``shell/arrangement/scene.py``). Both follow the topology's own walk,
 :func:`dynamix.core.wtmm_backend._order_lines` -- a PRIVATE name in a verbatim EQSelect copy, so
@@ -17,7 +17,7 @@ from dynamix.core.wtmm_backend import _order_lines
 
 def hline_runs(ext: dict, shape) -> list[np.ndarray]:
     """Index arrays into ``ext["x"]``/``ext["y"]``, one per contiguous run, each ordered along
-    its H-line. Singletons (``line_id == -1``) are not lines and never appear; a branching line
+    its chain. Singletons (``line_id == -1``) are not lines and never appear; a branching line
     yields one run per walk restart (``seg`` changes), exactly as the canvas splits them."""
     x = np.asarray(ext.get("x", ()), dtype=np.int64)
     y = np.asarray(ext.get("y", ()), dtype=np.int64)

@@ -115,7 +115,7 @@ class Loose(_T):
 
 
 class ChainFilter(_F):
-    name, label, families = "chain_f", "Chain filter", ("Selection: V-chains",)
+    name, label, families = "chain_f", "Chain filter", ("Selection: maxima lines",)
     consumes = ((VCHAINS,),)
     produces = ()
 
@@ -133,7 +133,7 @@ class AlphaFilter(_F):
 
 
 class GraphFilter(_F):
-    name, label, families = "graph_f", "Graph filter", ("Selection: V-chains",)
+    name, label, families = "graph_f", "Graph filter", ("Selection: maxima lines",)
     consumes = ((TOPOLOGY,),)
     produces = ()
 
@@ -280,7 +280,7 @@ def test_an_undeclared_device_always_applies_and_every_step_after_it_does(regist
 
 def test_the_reason_names_the_need_its_producers_and_the_current_analysis(registry):
     state = next_step_state(_steps("edges_src"), FIELD, "chain_f")
-    assert state == StepState(False, "needs V-chains: Chains source and Chains source, ROI "
+    assert state == StepState(False, "needs maxima lines: Chains source and Chains source, ROI "
                                      "produce it; the current analysis (Edges source) does not")
     state = next_step_state(_steps("algo"), FIELD, "graph_f")
     assert state.reason == ("needs the H/V topology: Graph produces it; the current analysis "
@@ -341,7 +341,7 @@ def builtins(clean_registry):
 
 def test_a_chain_filter_after_a_chainless_analyzer_says_who_makes_chains(builtins):
     state = next_step_state(_steps("cdf_edges"), FIELD, "chain_holder")
-    assert state == StepState(False, "needs V-chains: WTMM 2D and WTMM 2D, ROI produce it; the "
+    assert state == StepState(False, "needs maxima lines: WTMM 2D and WTMM 2D, ROI produce it; the "
                                      "current analysis (CDF edges) does not")
     state = next_step_state(_steps("cdf_edges"), FIELD, "hline_holder")
     assert state.reason == ("needs a per-point α: Mallat–Zhong edges produces it; the current "

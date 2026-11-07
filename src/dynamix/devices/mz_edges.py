@@ -10,7 +10,7 @@ field itself as a torus (periodic), ``extrema2``'s detection (level 1 optionally
 (``core.mz_edges`` over ``mzlib``), kept selectable for comparison with the research scripts;
 Dither, Interpolate and Mode are its own knobs. Both run the dyadic spline wavelet.
 
-Both emit the app's extrema/line_id schema per dyadic scale 2**l (l = 1..J). Cross-scale V-chains
+Both emit the app's extrema/line_id schema per dyadic scale 2**l (l = 1..J). Cross-scale maxima lines
 are Mallat-Hwang SVII machinery (reserved script 11) -- "chains" is stamped empty deliberately. A
 LastWave result carries ``_display_offset = (-0.5, -0.5)``: its maxima and its coarse channel
 register half a pixel west and north of the pixel index they are stored at.

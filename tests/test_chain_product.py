@@ -7,7 +7,7 @@ stamps, worker-side, EQSelect's draw-ready representation -- ordered CSR point a
 per-chain metric table -- so every downstream filter is an index selection and every draw is a
 bounded concatenation. This module is that representation's builder.
 
-The H side enumerates each scale's ordered H-line runs (``dynamix.core.hlines.hline_runs`` is the
+The H side enumerates each scale's ordered chain runs (``dynamix.core.hlines.hline_runs`` is the
 ordering authority); the V side flattens ``result["chains"]``. Metrics must agree with the
 existing per-chain estimators (``dynamix.core.chain_stats``) to float tolerance -- a filter that
 switches from the dict path to the metric table must keep/drop the SAME chains.
@@ -43,7 +43,7 @@ def _chain(xs, ys, mods, scales):
 
 
 def _fixture():
-    """Two scales: layer 0 has two H-lines + one singleton, layer 1 one H-line.
+    """Two scales: layer 0 has two chains + one singleton, layer 1 one chain.
     Two V chains, both finest-anchored at points that exist in their scale's layer."""
     scales = [1.0, 2.0]
     l0 = _layer([1.0, 0.8, 0.6, 0.5, 0.4, 0.9], [0, 0, 0, 1, 1, -1], y=0)

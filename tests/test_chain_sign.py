@@ -3,7 +3,7 @@
 """The sign at each modulus maximum. The gradient maxima have no sign, so each is mapped back
 onto the transform of the smoother itself (``operator = none``) at its own position and scale;
 the WTMM carries it per maximum as ``sign`` when its Sign knob is on, and the canvas draws the
-H-chains in two colours by it, a second swatch for the negative one."""
+chains in two colours by it, a second swatch for the negative one."""
 from __future__ import annotations
 
 import numpy as np

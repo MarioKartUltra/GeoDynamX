@@ -154,7 +154,7 @@ class MapView(QtWidgets.QWidget):
         self._selected_row = None
         self._fallback_row = None
         self._overlay_items: list = []
-        #: ``blocks`` False draws an extrema row as the Raster tab does (H-line polylines, dots,
+        #: ``blocks`` False draws an extrema row as the Raster tab does (chain polylines, dots,
         #: arrows at the WTMMM); True draws xsmurf's blocks image, which the other keys style.
         self.extrema_style = {"blocks": False, "colour": "modulus", "mode": "linear", "q": 1.0,
                               "subpixel": False, "ticks": True, "heads": False}
@@ -496,7 +496,7 @@ class MapView(QtWidgets.QWidget):
         return np.asarray(tx), np.asarray(ty)
 
     def _line_items(self, row_id):
-        """An extrema row's (H-lines, isolated dots, arrows), rebuilt when the row changes
+        """An extrema row's (chains, isolated dots, arrows), rebuilt when the row changes
         from the blocks drawing."""
         items = self._vectors.get(row_id)
         if items is not None and not (len(items) == 3 and isinstance(items[0], pg.PlotDataItem)):
@@ -523,15 +523,15 @@ class MapView(QtWidgets.QWidget):
         return mx, my
 
     def _draw_extrema(self, row_id, content, opacity, z) -> None:
-        """An extrema row as the Raster tab draws it: every H-line a polyline in the layer's
-        H-chain colour, isolated maxima as dots, and arrows along the argument at the WTMMM
+        """An extrema row as the Raster tab draws it: every chain a polyline in the layer's
+        chain colour, isolated maxima as dots, and arrows along the argument at the WTMMM
         (or at every maximum, or none: the layer's own arrow mode)."""
         from dynamix.geo.extrema_draw import to_axes
 
         result, s = content.result, content.scale_idx
         levels = result.get("extrema") or []
         if not levels:
-            self._hide(row_id, "no H-chains")
+            self._hide(row_id, "no chains")
             return
         if self.extrema_style.get("blocks"):
             self._draw_extrema_blocks(row_id, content, opacity, z)

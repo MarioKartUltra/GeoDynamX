@@ -189,7 +189,7 @@ def test_a_single_band_tool_on_a_stack_does_not_apply(builtins):
 
 
 class _DropAll:
-    """A filter that needs V-chains and drops every extremum: after a chainless analysis it does
+    """A filter that needs maxima lines and drops every extremum: after a chainless analysis it does
     not apply, so it must reach no selection."""
 
     name = "drop_all_t"

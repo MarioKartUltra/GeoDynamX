@@ -270,7 +270,7 @@ def test_pm_edges_gets_edges_and_filtered_rows(win, qtbot):
 
 
 def test_the_vector_view_entry_carries_the_edges_gate(win, qtbot):
-    """The arrangement scene reads ``edges_hidden`` off its entry to drop the H-lines/dots."""
+    """The arrangement scene reads ``edges_hidden`` off its entry to drop the chains/dots."""
     child = _tool_layer(win, qtbot, "cdf_edges", n_levels=2)
     seen = []
 

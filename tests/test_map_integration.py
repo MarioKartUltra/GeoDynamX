@@ -131,7 +131,7 @@ def test_a_picked_chain_highlights_on_the_map(geo_window, qtbot):
     child = _roi_child(win, qtbot, "wtmm2d")
     win._set_center_view("map")
     assert win._active_result.get("chains")
-    win.right_panel.trails_check.setChecked(True)                  # Show V-chains
+    win.right_panel.trails_check.setChecked(True)                  # Show maxima lines
     win._group_palette.add_pick((child.layer_id, 0), shift=False)   # the Raster tab's pick
     assert win.map_view._vectors[f"chn:{child.layer_id}"][2].isVisible()
 
@@ -185,7 +185,7 @@ def test_stack_flags_for_the_3d_entries(geo_window, qtbot):
     win = geo_window
     child = _roi_child(win, qtbot, "wtmm2d")
     stack = win.project.layer_stack
-    win.right_panel.trails_check.setChecked(True)                  # Show V-chains
+    win.right_panel.trails_check.setChecked(True)                  # Show maxima lines
     stack.node(f"ext:{child.layer_id}").visible = False
     flags = win._stack_entry_flags(child)
     assert flags["show_extrema"] is False and flags["show_chains"] is True
@@ -776,8 +776,8 @@ def test_show_v_chains_and_the_layers_v_chains_row_are_one_switch(geo_window, qt
     child = _roi_child(win, qtbot, "wtmm2d")
     win._set_center_view("map")
     stack, rid = win.project.layer_stack, f"chn:{child.layer_id}"
-    assert win._row_label(rid).endswith(" · V-chains")
-    assert win._row_label(f"ext:{child.layer_id}").endswith(" · H-chains")
+    assert win._row_label(rid).endswith(" · maxima lines")
+    assert win._row_label(f"ext:{child.layer_id}").endswith(" · chains")
     drawn = lambda: rid in win.map_view._vectors and win.map_view._vectors[rid][0].isVisible()
     assert not stack.node(rid).visible and not win.right_panel.trails_check.isChecked()
     assert not drawn()                                       # off by default, on both views

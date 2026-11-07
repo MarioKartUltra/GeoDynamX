@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""The WTMM binding: H-chain segmentation and the incidence graph.
+"""The WTMM binding: chain segmentation and the incidence graph.
 
 Splitter reference: wtmm_ebsd/viewer.py:467 ("Split between adjacent WTMMM at the LOCAL MIN of
 |T|") -- reimplemented here fresh, per the design decision, so topology has no wtmm_ebsd
@@ -153,15 +153,15 @@ def build_chain_topology(result: dict) -> TopologyModel:
 
 
 def vchain_index(model) -> dict[str, frozenset[str]]:
-    """H-chain node id -> the ids of the V-chains crossing it, in one pass over the edges.
+    """chain node id -> the ids of the maxima lines crossing it, in one pass over the edges.
 
     A pure function of the model, so it is built once by the ChainTopology transform (where it
     caches with the graph) rather than per redraw inside MinVChains -- rebuilding it on every
     slider move cost 37.8 ms at 128x128 against a 16 ms filter budget.
 
     One pass over ``model.edges``, classified by the two endpoints' anchor kinds, rather than a
-    ``neighbors()`` walk per H-chain -- ``neighbors()``/``edges_of()`` are unindexed linear scans,
-    so the nested version was O(H-chains x edges). Classification goes by anchor KIND on both
+    ``neighbors()`` walk per chain -- ``neighbors()``/``edges_of()`` are unindexed linear scans,
+    so the nested version was O(chains x edges). Classification goes by anchor KIND on both
     endpoints rather than by position (e.a vs e.b), so it stays correct regardless of which side
     the builder puts the child/parent on. Nodes with no anchor -- a hand-asserted fault names
     itself, not an array row -- are unclassifiable here and their edges are skipped.
@@ -195,14 +195,14 @@ def vchain_index(model) -> dict[str, frozenset[str]]:
 
 
 def vchain_counts(result: dict) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Per scale, ``(line ids, counts)``: the sorted line ids of that scale's H-chains (the
-    graph's ``hchain`` nodes) and how many distinct V-chains cross each, which is
+    """Per scale, ``(line ids, counts)``: the sorted line ids of that scale's chains (the
+    graph's ``hchain`` nodes) and how many distinct maxima lines cross each, which is
     ``len(vchain_index(build_chain_topology(result)).get(f"h{si}.{lid}", ()))`` counted off the
     arrays without building the graph.
 
-    The graph orders every labelled point of a line into its walks, so a V-chain crosses the
-    H-chain ``lid`` at scale ``si`` when its point at ``si`` is a point of that line; where several
-    V-chains share one point the graph's position lookup keeps the highest chain index, and so
+    The graph orders every labelled point of a line into its walks, so a maxima line crosses the
+    chain ``lid`` at scale ``si`` when its point at ``si`` is a point of that line; where several
+    maxima lines share one point the graph's position lookup keeps the highest chain index, and so
     does the ``maximum.at`` here. A chain point outside the raster matches no maximum."""
     ny, nx = _checked_shape(result)
     chains = result.get("chains") or []

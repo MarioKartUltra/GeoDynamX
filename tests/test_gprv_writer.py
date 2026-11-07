@@ -184,7 +184,7 @@ def test_a_view_param_leaves_the_record_and_a_keyed_param_changes_it(builtin, tm
 
 def test_a_step_that_does_not_apply_is_left_out(builtin, tmp_path):
     """gprv 0.2 §5.1: only what produced the print. A chain filter after a Hölder map does not
-    apply (no V-chains reach it), so adding it leaves the record as it was."""
+    apply (no maxima lines reach it), so adding it leaves the record as it was."""
     from dynamix.engine.gprv_export import record_for
     from dynamix.model.contracts import step_states
 

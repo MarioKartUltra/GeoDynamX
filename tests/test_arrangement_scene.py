@@ -1960,7 +1960,7 @@ def test_previews_survive_a_mode_switch_and_hide_in_frame_mode():
     assert len(_preview_actors(p)) == 1
 
 
-# ------------------------------------------------------------ H-lines in the world
+# ------------------------------------------------------------ chains in the world
 
 def _hline_result():
     ext0 = {"x": np.array([5, 3, 4, 10, 11, 20], np.int64), "y": np.array([2, 2, 2, 7, 7, 9], np.int64),
@@ -2168,7 +2168,7 @@ def test_geo_dataset_swap_refits_to_the_new_data_but_adding_a_layer_keeps_the_ca
 
 # ------------------------------------------ reference layers ride a 3-D surface
 # A raster shown as a surface rises above the fixed vector lift, so a reference layer at that lift
-# renders UNDER it. Reference layers ride the surface as chains/H-lines do (_surface_ride), from
+# renders UNDER it. Reference layers ride the surface as chains/chains do (_surface_ride), from
 # their pixel-frame vertices.
 
 def test_reference_layer_rides_a_3d_surface_instead_of_sitting_under_it():
@@ -2240,7 +2240,7 @@ def test_a_filter_only_resync_keeps_raster_and_camera_and_updates_vectors(tmp_pa
 
 
 def test_the_edges_row_hides_the_extrema_drawing_and_keeps_the_drape(tmp_path):
-    """``edges_hidden`` (the edges output row's H) takes the extrema H-lines and dots out of the
+    """``edges_hidden`` (the edges output row's H) takes the extrema chains and dots out of the
     Vector/Geo view on the filter-only fast path, keeps them out across a rebuild, and brings
     them back when cleared -- the drape stays the same actor throughout the fast path."""
     scene = Scene(_plotter())
@@ -2323,7 +2323,7 @@ def test_stamped_runs_spare_the_scene_the_landing_walk(monkeypatch):
 
 # --------------------------------------------------------------------- the registered offset
 def _registered_result(offset=None, base=False):
-    """Three maxima on one H-line and an isolated one; ``offset`` is where the result's maxima
+    """Three maxima on one chain and an isolated one; ``offset`` is where the result's maxima
     register relative to their pixel index (the LastWave M–Z engine's half pixel)."""
     ext = {"x": np.array([2, 3, 4, 9], dtype=np.int64), "y": np.array([5, 5, 5, 1], dtype=np.int64),
            "mod": np.ones(4), "arg": np.zeros(4),

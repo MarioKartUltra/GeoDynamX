@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """A scale scrub draws a scale it has drawn before from the canvas's table of the result's
-drawings: the capped H-lines, the maxima masks and the capped V-trails are built once per scale
+drawings: the capped chains, the maxima masks and the capped V-trails are built once per scale
 of a resolved result, and a filter change or a new result starts the table again."""
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Per-(q, a) partition-function tables from V-chains, in the standard and the chain-max modes.
+"""Per-(q, a) partition-function tables from maxima lines, in the standard and the chain-max modes.
 
 The app's own port (spec 09, Phase B) of the vendored ``wtmm_ebsd.partition.build_hd_from_chains``,
 checked against its golden (``tests/golden/vendor/dh_from_chains.npz``). Same schema, same

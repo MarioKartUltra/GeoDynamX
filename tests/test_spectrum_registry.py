@@ -153,3 +153,21 @@ def test_pinned_rows_round_trip_through_the_project_file_and_removed_rows_are_ab
     assert back.state == "pinned" and back.name == "kept" and back.renamed and back.same_fit_as(reg.get(p1))
     assert np.allclose(back.D, reg.get(p1).D) and back.colour == "#123456"
     assert other.latest_of("canonical", {"window": "construction", "tool": "k1", "table": "std"}) == keys[0]
+
+
+def test_a_saved_row_with_a_legacy_set_name_loads_under_the_current_one():
+    """The sample sets were renamed after the literature (chains along an edge, maxima lines across
+    scales): a project saved before carries the old names in a row's table and settings, mapped at load."""
+    from dynamix.model.samples import CHAINS_SUP, LEGACY_SET_NAMES, set_name
+    from dynamix.model.spectra import Spectrum
+
+    assert set_name("WTMMM (chains w/sup)") == CHAINS_SUP and set_name("leaders") == "leaders" and set_name(None) is None
+    row = Spectrum(name="x", full_name="x", kind="canonical", h=[0.1, 0.2], D=[1.0, 1.5],
+                   identity={"tool": {}, "table": "WTMMM (chains w/sup)", "settings": {"set": "WTMMM (chains; no sup)"}},
+                   producer={"window": "w", "tool": {}, "table": "WTMM (complete h-chains) (experimental)"})
+    saved = row.saved()
+    assert saved["identity_full"]["table"] == "WTMMM (chains w/sup)"            # kept as given
+    again = Spectrum.from_saved(saved)
+    assert again.identity["table"] == CHAINS_SUP
+    assert again.identity["settings"]["set"] == LEGACY_SET_NAMES["WTMMM (chains; no sup)"]
+    assert again.producer["table"] == LEGACY_SET_NAMES["WTMM (complete h-chains) (experimental)"]

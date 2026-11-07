@@ -16,7 +16,7 @@ from dynamix.core.extrema_io import flatten_extrema
 
 
 def _fake_te():
-    """A tiny loaded-extrema dict: 2 H-chains (3,2 pts) + 2 V-chains (4,2 pts)."""
+    """A tiny loaded-extrema dict: 2 chains (3,2 pts) + 2 maxima lines (4,2 pts)."""
     h = [np.array([[10.0, 20.0, 1.0], [10.1, 20.1, 1.1], [10.2, 20.2, 1.2]]),
          np.array([[30.0, -5.0, 2.0], [30.1, -5.1, 2.1]])]
     v = [np.array([[10.0, 20.0, 1.0], [10.0, 20.0, 0.5], [10.0, 20.0, 0.2], [10.0, 20.0, 0.1]]),

@@ -7,8 +7,8 @@ was already computed in pixel space -- it never reprojects, resamples, or otherw
 data a WTMM run is sensitive to. Pure, numpy-only helpers do the actual geometry work and are
 testable without a window:
 
-- :func:`hline_polylines` -- every ordered H-line run at one scale as ONE NaN-separated polyline.
-- :func:`vchain_trails` -- every V-chain's scale-drift as ONE NaN-separated polyline.
+- :func:`hline_polylines` -- every ordered chain run at one scale as ONE NaN-separated polyline.
+- :func:`vchain_trails` -- every maxima line's scale-drift as ONE NaN-separated polyline.
 - :func:`lod_stride` -- display decimation so a huge raster still paints at interactive rates.
 - :func:`nice_round_scalebar` -- the 1/2/5 x 10^n "nice length" ladder for the distance scale bar.
 - :func:`colorbar_ticks` -- the same ladder's multiples across a colour bar's range.
@@ -108,12 +108,12 @@ _CLICK_MAX_TRAVEL_PX = 3.0
 #: "viridis" colormap name below) these are exempt from the Theme Rule. RGB TUPLES rather than hex
 #: strings: The chrome-literal grep matches `#rrggbb` text and font-family names, not tuples.
 EXTREMA_COLOR = (200, 200, 200)     # isolated extrema (line_id == -1): light gray
-HCHAIN_COLOR = (235, 235, 235)      # H-chain polylines: white-ish
+HCHAIN_COLOR = (235, 235, 235)      # chain polylines: white-ish
 DEFAULT_COLORMAP = "binary_r"        # a layer's raster colormap until it picks one: black to white
-HCHAIN_NEG_COLOR = (90, 160, 255)    # the H-chain vertices and pixels whose scalar transform is
+HCHAIN_NEG_COLOR = (90, 160, 255)    # the chain vertices and pixels whose scalar transform is
 #                                      negative when the WTMM's Sign knob marked the maxima; the
-#                                      positive ones keep the H-chain and maxima colours
-VTRAIL_COLOR = (255, 160, 40)       # V-chain drift trails: amber family (the default theme's; the
+#                                      positive ones keep the chain and maxima colours
+VTRAIL_COLOR = (255, 160, 40)       # maxima lines: amber family (the default theme's; the
                                     # pen reads theme.current().amber at construction and
                                     # Canvas.apply_theme_roles re-tints it on a theme change)
 
@@ -127,17 +127,17 @@ VTRAIL_COLOR = (255, 160, 40)       # V-chain drift trails: amber family (the de
 #: restated as a second literal.
 POINTS_COLOR = (0x4F, 0xC3, 0xF7)
 
-#: A V-chain a classification device (``dynamix.devices.chain_classify.ChainClassify``) tagged as
+#: A maxima line a classification device (``dynamix.devices.chain_classify.ChainClassify``) tagged as
 #: a probable seam artifact (``chain.get("tags")`` truthy) -- drawn on its OWN item
-#: (:attr:`Canvas.seam_item`) so it keeps its own colour; Show V-chains hides it with every other
-#: V-chain (see :meth:`Canvas.set_result`). Its value matches the theme's ``seam`` role exactly, deliberately,
+#: (:attr:`Canvas.seam_item`) so it keeps its own colour; Show maxima lines hides it with every other
+#: maxima line (see :meth:`Canvas.set_result`). Its value matches the theme's ``seam`` role exactly, deliberately,
 #: the same way ``ROI_BOUNDS_COLOR`` below matches ``amber`` -- own constant, not a reuse of
-#: ``VTRAIL_COLOR``: a plain drift trail and a flagged one are different things to look at, and
+#: ``VTRAIL_COLOR``: a plain maxima line and a flagged one are different things to look at, and
 #: sharing a constant would mean re-tinting either could never happen without re-tinting both.
 #: ``tests/test_shell_boundaries.py`` pins the relationship to ``theme.seam``.
-SEAM_COLOR = (255, 112, 67)         # seam-flagged V-chain trails
+SEAM_COLOR = (255, 112, 67)         # seam-flagged maxima lines
 
-#: A V-chain a classification device EXCLUDED (``result["chains_excluded"]``, the
+#: A maxima line a classification device EXCLUDED (``result["chains_excluded"]``, the
 #: ``action="exclude"`` path) -- drawn dashed (see :attr:`Canvas.ghost_item`'s pen) and
 #: desaturated so discarded evidence stays visible without competing with what survived.
 #: Visibility is gated on ``result.get("_show_ghosts", True)``, not the trails toggle: a ghost is
@@ -160,7 +160,7 @@ ANALYZER_COLOR = (63, 174, 90)      # psi (deriv_order=1): DESIGN.md's wavelet-b
 #:
 #: Its VALUE is the theme's amber accent, and deliberately (the spec grants ROI selection the
 #: One-Accent exception: "the box IS a selection"). It is its own constant rather than a reuse of
-#: ``VTRAIL_COLOR`` -- an ROI boundary and a V-chain trail are different things, and sharing one
+#: ``VTRAIL_COLOR`` -- an ROI boundary and a maxima line are different things, and sharing one
 #: constant would mean re-tinting either could never be done without re-tinting the other.
 #: ``tests/test_shell_boundaries.py`` pins BOTH to the theme accent, so the relationship is a
 #: decision a future re-tint has to make on purpose (the convention that test established).
@@ -372,7 +372,7 @@ def _hline_base_geometry(base: dict, shape, runs=None):
 
 
 def hline_vertex_indices(ext: dict, shape) -> np.ndarray:
-    """The positions into ``ext``'s arrays along every ordered H-line run at one scale, runs
+    """The positions into ``ext``'s arrays along every ordered chain run at one scale, runs
     separated by ``-1``: the vertex order :func:`hline_polylines` draws, as indices, so a
     per-maximum channel (``sign``) reads along the drawn lines."""
     ny, nx = shape
@@ -408,14 +408,14 @@ def hline_vertex_indices(ext: dict, shape) -> np.ndarray:
 
 
 def hline_polylines(ext: dict, shape) -> tuple[np.ndarray, np.ndarray]:
-    """NaN-separated x/y arrays over every ordered H-line run at one scale.
+    """NaN-separated x/y arrays over every ordered chain run at one scale.
 
     Mirrors the topology call site (``topology/wtmm.py`` ~55-80): a scratch grid maps every point
     to its row index, ``_order_lines`` groups and orders the LABELLED points (``line_id == -1``
     singletons are excluded upstream -- see its own docstring), and a branching line's several
     walk-restarts come back as separate contiguous runs of the same ``line_id``, split on
     ``np.diff(seg)``. Each run (including the boundary between two distinct lines) is followed by
-    a NaN row, so one ``PlotDataItem`` with ``connect="finite"`` renders every H-line at this
+    a NaN row, so one ``PlotDataItem`` with ``connect="finite"`` renders every chain at this
     scale in a single draw call without stitching unrelated runs together.
     """
     idx = hline_vertex_indices(ext, shape)
@@ -487,7 +487,7 @@ def _gather_polylines(px, py, off, idx, pts_keep):
 
 
 def vchain_trails(chains) -> tuple[np.ndarray, np.ndarray]:
-    """NaN-separated x/y arrays, one drift polyline per V-chain (chain index k <-> scale index k)."""
+    """NaN-separated x/y arrays, one drift polyline per maxima line (chain index k <-> scale index k)."""
     xs: list[np.ndarray] = []
     ys: list[np.ndarray] = []
     nan = np.array([np.nan])
@@ -750,8 +750,8 @@ from dynamix.shell.session_timing import measure as _timed, enabled as _timing_e
 
 
 class Canvas(pg.GraphicsLayoutWidget):
-    """Raster + vectorized WTMM overlay, one ``ViewBox``: image, H-chains, isolated extrema,
-    optional V-chain trails, and two corner-anchored reading overlays (distance + wavelet)."""
+    """Raster + vectorized WTMM overlay, one ``ViewBox``: image, chains, isolated extrema,
+    optional maxima lines, and two corner-anchored reading overlays (distance + wavelet)."""
 
     @_timed("paint_ms")
     def paintEvent(self, event):
@@ -931,11 +931,11 @@ class Canvas(pg.GraphicsLayoutWidget):
 
         # Raster-view extrema as PIXELS: each
         # surviving extremum lights its own cell of the ORIGINAL grid, xsmurf ext-image
-        # style -- H-line members in HCHAIN_COLOR, orphan dots in EXTREMA_COLOR. Built in
+        # style -- chain members in HCHAIN_COLOR, orphan dots in EXTREMA_COLOR. Built in
         # set_result; the rect carries the ROI/window offset and center registration.
         self.extrema_raster_item = pg.ImageItem()
         self.view.addItem(self.extrema_raster_item)
-        # The isolated maxima (no H-line) as their own raster, hidden unless asked for.
+        # The isolated maxima (no chain) as their own raster, hidden unless asked for.
         self.isolated_raster_item = pg.ImageItem()
         self.view.addItem(self.isolated_raster_item)
         self.isolated_raster_item.setVisible(False)
@@ -955,7 +955,7 @@ class Canvas(pg.GraphicsLayoutWidget):
         self.vtrail_item.setVisible(False)
         self.view.addItem(self.vtrail_item)
 
-        # Seam-flagged V-chain trails (see SEAM_COLOR above), shown and hidden with the others by
+        # Seam-flagged maxima lines (see SEAM_COLOR above), shown and hidden with the others by
         # `_show_trails` (`_apply_trails_visibility`).
         self.seam_item = pg.PlotDataItem(pen=pg.mkPen(rgb(current().seam)), connect="finite")
         self.view.addItem(self.seam_item)
@@ -1371,9 +1371,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
         v_idx, v_total = capped_v(prod, sel["keep_v"], self.draw_cap)
         notes = []
         if len(h_idx) < h_total:
-            notes.append(f"drawing {len(h_idx)} of {h_total} H-chains")
+            notes.append(f"drawing {len(h_idx)} of {h_total} chains")
         if len(v_idx) < v_total:
-            notes.append(f"drawing {len(v_idx)} of {v_total} V-chains")
+            notes.append(f"drawing {len(v_idx)} of {v_total} maxima lines")
         self.cap_note = (" · ".join(notes) + " — tighten filters to see the rest"
                          if notes else None)
         # H display prefers the subpixel columns (the interpolate knob); V trails stay on
@@ -1384,7 +1384,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
                 _gather_polylines(prod["v_x"], prod["v_y"], prod["v_off"], v_idx, None))
 
     def _masked_hline_geometry(self, base, ext, shape, runs=None):
-        """H-line polylines as the BASE layer's cached ordering with the filter applied as a NaN
+        """chain polylines as the BASE layer's cached ordering with the filter applied as a NaN
         mask: the `_order_lines` walk over millions of points is paid once per computed stack
         (``result["_ext_base"]`` is id-stable across filter tweaks -- ``ScaleSelect``'s stamp),
         and every tweak after that is an O(n) membership test -- EQSelect's
@@ -1951,7 +1951,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self._paint_maxima_rasters()           # every maximum pixel takes the extrema colour
 
     def set_show_isolated(self, visible: bool) -> None:
-        """Show or hide the isolated maxima (no H-line) -- their raster, in the raster view."""
+        """Show or hide the isolated maxima (no chain) -- their raster, in the raster view."""
         self._show_isolated = bool(visible)
         self._apply_maxima_visibility()
 
@@ -2807,7 +2807,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
 
     def set_result(self, result: dict, scale_idx: int) -> None:
         """Redraw the per-scale overlay: isolated extrema (``line_id == -1``) as points, every
-        ordered H-line as one NaN-separated polyline, (if enabled) V-chain drift trails, and (for
+        ordered chain as one NaN-separated polyline, (if enabled) maxima lines, and (for
         an ROI result carrying missing data) the COI contamination outline at this scale.
 
         **Flagged, grouped and excluded chains split off the ordinary trail.** A classification
@@ -2844,7 +2844,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         empty, so this path is bit-for-bit what it was before ROIs existed.
 
         **A result's maxima may register off their pixel index.** ``result["_display_offset"]
-        = (dx, dy)`` (pixels, x then y) moves the maxima pixels, dots, H-lines and gradient
+        = (dx, dy)`` (pixels, x then y) moves the maxima pixels, dots, chains and gradient
         arrows by that much on top of the offset above; the chain trails, the ROI outline and
         the COI outline stay where the offset above puts them. No key, no move.
         """
@@ -2916,9 +2916,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # Honest "drawing N of M" when the cap withheld lines (never a silent truncation).
         notes = []
         if h_total > h_kept:
-            notes.append(f"drawing {h_kept} of {h_total} H-chains")
+            notes.append(f"drawing {h_kept} of {h_total} chains")
         if v_total > v_kept:
-            notes.append(f"drawing {v_kept} of {v_total} V-chains")
+            notes.append(f"drawing {v_kept} of {v_total} maxima lines")
         self.cap_note = (" · ".join(notes) + " — tighten filters to see the rest"
                          if notes else self.cap_note)
 
@@ -2969,9 +2969,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
     def _build_scale_drawing(self, result: dict, ext: dict, shape, sel_hxy=None) -> tuple:
         """One scale's overlay in the result's own sample grid, before the display affine:
         ``(dots_x, dots_y, hx, hy, hx_neg, hy_neg, h_kept, h_total, on, isolated, on_sign)``, the
-        isolated maxima as dots, the H-lines capped at :attr:`draw_cap` and split by sign with the
+        isolated maxima as dots, the chains capped at :attr:`draw_cap` and split by sign with the
         line counts the cap kept and found, and the flat pixel positions (``row * nx + col``) of
-        the maxima on an H-line and isolated. ``sel_hxy`` is the selection fast path's H
+        the maxima on an chain and isolated. ``sel_hxy`` is the selection fast path's H
         geometry, which caps itself.
 
         The polyline helpers are memoized on their input object's identity
@@ -2988,7 +2988,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
             hx, hy = self._masked_hline_geometry(base, ext, shape, result.get("_ext_base_runs"))
         else:
             hx, hy = self._cached_geometry("hline", ext, lambda: hline_polylines(ext, shape))
-        # Draw cap: bound the H-line points handed to pyqtgraph -- without it a dense DEM finest
+        # Draw cap: bound the chain points handed to pyqtgraph -- without it a dense DEM finest
         # scale pushes >1M points per redraw (~80 ms, profiled), enough to lag a scale/filter
         # scrub well behind EQSelect. Longest lines kept; the shortfall becomes a status note.
         h_kept = h_total = 0
@@ -3011,7 +3011,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
                 h_kept, h_total = h_kept + kept_neg, h_total + total_neg
 
         # The raster-pixel maxima: the same visible truth the polylines carry, in pixel form on
-        # the result's own grid. Members from the drawn H-line vertices (pre-cap), orphans from
+        # the result's own grid. Members from the drawn chain vertices (pre-cap), orphans from
         # the iso dots.
         ny_r, nx_r = int(shape[0]), int(shape[1])
         on = np.empty(0, dtype=np.int64)
@@ -3135,7 +3135,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self._apply_trails_visibility()
 
     def _apply_trails_visibility(self) -> None:
-        """Show V-chains is the one switch for every V-chain drawn here: the plain trails, the
+        """Show maxima lines is the one switch for every maxima line drawn here: the plain lines, the
         seam-flagged and group-painted ones, the excluded ghosts and the picked highlight."""
         on = self._show_trails
         for item in (self.vtrail_item, self.seam_item, self.selection_item,

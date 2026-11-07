@@ -54,7 +54,7 @@ def test_ships_to_moves_a_step_that_applies_only_to_the_siblings_analysis(builti
     wtmm = (DeviceRef("wtmm2d", {}),)
     mz = (DeviceRef("mz_edges", {}),)
     assert ships_to("chain_holder", hmap, wtmm)
-    assert not ships_to("chain_holder", hmap, mz)          # mz_edges makes no V-chains
+    assert not ships_to("chain_holder", hmap, mz)          # mz_edges makes no maxima lines
     assert ships_to("orientation_wedge", hmap, mz)
     assert not ships_to("orientation_wedge", wtmm, mz)     # it applies to both: it stays
     assert ships_to("hline_modulus", mz, wtmm, FIELD, {"frac": 0.0, "mode": "sup_all_scales"})
