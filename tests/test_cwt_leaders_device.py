@@ -121,6 +121,12 @@ def test_the_maxima_measure_covers_only_the_wtmms_maxima(dev):
         assert np.all(only["_leaders"][j][both] <= every["_leaders"][j][both] + 1e-6)
         smaller_somewhere |= bool(np.any(only["_leaders"][j][both] < every["_leaders"][j][both] - 1e-6))
     assert smaller_somewhere
+    # the result carries the maxima it measured, one level per scale, so the views draw them at the
+    # scale shown; the measure over every pixel has none
+    assert every["extrema"] == [] and len(only["extrema"]) == len(only["scales"])
+    for j, level in enumerate(only["extrema"]):
+        pts = set(zip(np.asarray(level["x"]).tolist(), np.asarray(level["y"]).tolist()))
+        assert pts == {(int(c), int(r)) for r, c in np.argwhere(only["_support"][j])}
 
 
 def test_a_region_equals_the_whole_field_cut_to_it(dev):
@@ -139,6 +145,23 @@ def test_a_region_equals_the_whole_field_cut_to_it(dev):
     for j in range(len(whole["scales"])):
         ref = whole["_leaders"][j, r:r + h, c:c + w]
         np.testing.assert_allclose(got["_leaders"][j], ref, rtol=2e-3, atol=1e-4)
+
+
+def test_a_region_on_the_maxima_measure_carries_its_maxima_cut_to_it(dev):
+    """The region's result keeps the per-scale maxima inside the region, region-local, one level
+    per scale, the pixels its own support marks."""
+    from dynamix.roi.runner import run_on_region
+
+    f = _field(fbm2d(192, 0.5, seed=5), name="roi")
+    params = _params(dev, n_oct=3, measure="wtmm")
+    r, c, h, w = 64, 70, 48, 40
+    got = run_on_region([(dev, params)], f, (r, c, h, w))
+    assert got["_shape"] == (h, w) and len(got["extrema"]) == len(got["scales"])
+    for j, level in enumerate(got["extrema"]):
+        x, y = np.asarray(level["x"]), np.asarray(level["y"])
+        assert x.size > 0 and x.min() >= 0 and x.max() < w and y.min() >= 0 and y.max() < h
+        pts = set(zip(x.tolist(), y.tolist()))
+        assert pts == {(int(cc), int(rr)) for rr, cc in np.argwhere(got["_support"][j])}
 
 
 def test_the_sample_sets_reach_the_windows_with_their_weights(dev):

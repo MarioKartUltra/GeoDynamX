@@ -174,14 +174,16 @@ class CwtLeaders:
         sup_from = int(params["sup_from"]) * int(params["n_voice"])
         measured = mod
         maxima_hits: set = set()
+        extrema: list = []                   # the maxima measure's per-scale maxima, what the views draw
         if params["measure"] == "wtmm":
             # the per-scale maxima alone: the WTMM's extrema stage off the shared CWT stage, without the
             # maxima lines and the partition tables the device never reads
             res = run_wtmm2d(field, dict(backend, **{k: params[k] for k in _MAXIMA}), progress=progress,
                              cancel=cancel, stage_cache=stage_cache, extrema_only=True)
             maxima_hits = set(res.get("cache_hits", ()))
+            extrema = list(res["extrema"][:len(scales)])
             measured = np.full(mod.shape, np.nan, dtype=np.float32)
-            for i, ext in enumerate(res["extrema"][:len(scales)]):
+            for i, ext in enumerate(extrema):
                 y, x = np.asarray(ext["y"], dtype=np.int64), np.asarray(ext["x"], dtype=np.int64)
                 measured[i, y, x] = mod[i, y, x]
         # The leader and, beside it, the scale its supremum sits at: a cusp's is the leader's own
@@ -352,7 +354,7 @@ class CwtLeaders:
         samples = {"scales": scales, "cells": cells, "d": 2, "fit_range": fit_range, "sets": sets}
         hd = self._structure_table(samples, _SET_OF[method])
         return {
-            "h_map": h_map, "r2_map": r2_map, "chains": [], "extrema": [], "scales": scales,
+            "h_map": h_map, "r2_map": r2_map, "chains": [], "extrema": extrema, "scales": scales,
             "params": dict(params),
             "samples": samples, "hd_std": hd, "hd_cmax": hd, "hd_source": _HD_SOURCE_OF[method], "hd_kind": "structure",
             "_leaders": leaders, "_p_leaders": p_leaders, "_sup_scale": sup_scale, "_valid": valid, "_radii": radii,
@@ -380,9 +382,14 @@ class CwtLeaders:
                     stage_cache=None) -> dict:
         """The region's own result: the whole window computed, then every per-scale array and map
         cut to the core and the independent-disc counts recounted there."""
+        from dynamix.roi.runner import crop_result_to_roi
+
         m, _m, h, w = (int(v) for v in core_rect)
         res = self.compute(window, params, progress=progress, cancel=cancel, stage_cache=stage_cache)
         cut = (slice(m, m + h), slice(m, m + w))
+        if res["extrema"]:
+            res["extrema"] = crop_result_to_roi({"extrema": res["extrema"]}, m, h, w,
+                                                np.asarray(window.values).shape[:2])["extrema"]
         res["_leaders"] = res["_leaders"][:, cut[0], cut[1]]
         res["_sup_scale"] = res["_sup_scale"][:, cut[0], cut[1]]
         if res.get("_support") is not None:
