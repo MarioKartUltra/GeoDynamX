@@ -243,6 +243,7 @@ class CycleButton(QtWidgets.QPushButton):
         self._spec, self._value = spec, value
         self._refresh()
         self.clicked.connect(self._advance)
+        self.setToolTip("Click: the next choice · right-click: the list")
 
     def set_value(self, v) -> None:
         self._value = v

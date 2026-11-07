@@ -1767,3 +1767,28 @@ def test_a_dropped_fft_tool_starts_at_the_settings_precision(qtbot, registered_b
     with qtbot.waitSignal(zone.chainEdited) as sig:
         zone.dropEvent(event)
     assert sig.args[0][0]["params"]["precision"] == "f64"
+
+
+def test_a_param_whose_active_when_does_not_hold_is_hidden_with_its_label(qtbot):
+    """A knob that does not apply under the current settings (the q smoothers' q outside a q wavelet,
+    the fractional B-spline's α outside one) is hidden, label and warning icon with it, and shows
+    again when the setting changes; its value is kept."""
+    from dynamix.devices.wtmm import WTMM2D
+    from dynamix.model.device import defaults_for
+    from dynamix.shell.workflow_zone import DeviceBox
+
+    dev = WTMM2D()
+    params = defaults_for(dev)
+    box = DeviceBox(0, dev, params)
+    qtbot.addWidget(box)
+    box.show()
+    alpha, q = box.controls["alpha"], box.controls["q_tsallis"]
+    assert not alpha.isVisible() and not q.isVisible()                 # the Mexican hat has neither
+    assert all(not w.isVisible() for w in box._knob_widgets["alpha"])     # its label too
+    assert not box._warning_icons["alpha"].isVisible()
+    box._on_control_changed("wavelet", "frac_bspline")
+    assert alpha.isVisible() and alpha.isEnabled() and not q.isVisible()
+    assert all(w.isVisible() for w in box._knob_widgets["alpha"])
+    box._on_control_changed("wavelet", "q_gaussian")
+    assert q.isVisible() and not alpha.isVisible()
+    assert box._params["alpha"] == params["alpha"]                       # kept while hidden

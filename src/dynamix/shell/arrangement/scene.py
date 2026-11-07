@@ -483,6 +483,23 @@ def _graticule_geometry(mode: str, vexag: float):
     return points, np.array(lines_cells, dtype=np.int64)
 
 
+def _maxima_rgba(result, ext0, xs, ys, base_rgb=None) -> np.ndarray:
+    """``(n, 4)`` uint8 for the finest-scale maxima at pixels ``(xs, ys)``: ``base_rgb`` (the
+    extrema colour when None), the group's colour where a tagged maxima line's chain passes --
+    the one painter (:func:`dynamix.geo.extrema_draw.paint_rgb`), so the Vector view shows the
+    groups the Raster tab and the Map show."""
+    from dynamix.geo.extrema_draw import paint_rgb
+
+    n = len(xs)
+    if base_rgb is None:
+        base_rgb = np.tile(np.asarray(EXTREMA_COLOR, dtype=np.uint8), (n, 1))
+    chains = result.get("chains") if isinstance(result, dict) else None
+    rgba = np.empty((n, 4), dtype=np.uint8)
+    rgba[:, :3] = paint_rgb(base_rgb, chains, 0, xs, ys, ext=ext0) if n else base_rgb
+    rgba[:, 3] = 255
+    return rgba
+
+
 def _chain_color(chain: dict, default_vtrail=None) -> tuple[int, int, int]:
     """One chain's UNMASKED display color -- priority order per the design ("session palette
     carried: seam flags stay seam-colored; committed groups their group colors") and the contract: a committed group's OWN color wins first (``chain["group_color"]``, an ``[r, g, b]``
@@ -2396,8 +2413,13 @@ class Scene:
             dot_pts.append(pts[lonely])
         if dot_pts:
             name = self._extrema_actor_name(layer_id)
-            self._plotter.add_mesh(pv.PolyData(np.concatenate(dot_pts)), color=EXTREMA_COLOR,
-                                   style="points", point_size=4.0, name=name, reset_camera=False)
+            lone = np.flatnonzero(lonely)                   # the base ordering's vertices
+            xs = np.concatenate([ex[iso], vert_pos[lone] % int(field.nx)])
+            ys = np.concatenate([ey[iso], vert_pos[lone] // int(field.nx)])
+            poly = pv.PolyData(np.concatenate(dot_pts))
+            poly.point_data["rgba"] = _maxima_rgba(result, ext0, xs, ys)
+            self._plotter.add_mesh(poly, scalars="rgba", rgba=True, style="points", point_size=4.0,
+                                   name=name, reset_camera=False)
             names.append(name)
         return True
 
@@ -2481,7 +2503,9 @@ class Scene:
                     pts = self._scene_points(field, ex[dot_idx], ey[dot_idx],
                                              sub=_placement_of(result, ext0, dot_idx))
                     name = self._extrema_actor_name(layer_id)
-                    self._plotter.add_mesh(pv.PolyData(pts), color=EXTREMA_COLOR, style="points",
+                    poly = pv.PolyData(pts)
+                    poly.point_data["rgba"] = _maxima_rgba(result, ext0, ex[dot_idx], ey[dot_idx])
+                    self._plotter.add_mesh(poly, scalars="rgba", rgba=True, style="points",
                                             point_size=4.0, name=name, reset_camera=False)
                     names.append(name)
                 if runs:
@@ -2509,17 +2533,20 @@ class Scene:
     def _build_extrema_blocks(self, layer_id, field, result, ext0, k, ex, ey, names,
                               opacity=1.0) -> None:
         """The extrema as xsmurf draws them: every maximum its own point, none joined,
-        coloured by modulus, with an argument tick from each (3 px plus up to 30 px by
-        modulus, along the gradient direction)."""
-        from dynamix.geo.extrema_draw import modulus_scalars, tick_ends
+        coloured by modulus (viridis) and by its chain's group through the one painter, with an
+        argument tick from each (3 px plus up to 30 px by modulus, along the gradient
+        direction)."""
+        from dynamix.geo.extrema_draw import colour_index, modulus_scalars, tick_ends
 
         sub = _placement_of(result, ext0, np.arange(k))
         pts = self._scene_points(field, ex[:k], ey[:k], sub=sub)
         name = self._extrema_actor_name(layer_id)
         mod = np.asarray(ext0.get("mod", np.ones(k)), dtype=np.float64)[:k]
         cloud = pv.PolyData(pts)
-        cloud["m"] = modulus_scalars(mod)
-        self._plotter.add_mesh(cloud, scalars="m", cmap="viridis", style="points",
+        lut = np.asarray(pv.LookupTable(cmap="viridis", n_values=256).values, dtype=np.uint8)[:, :3]
+        base = lut[colour_index(modulus_scalars(mod))]
+        cloud.point_data["rgba"] = _maxima_rgba(result, ext0, ex[:k], ey[:k], base_rgb=base)
+        self._plotter.add_mesh(cloud, scalars="rgba", rgba=True, style="points",
                                point_size=5.0, render_points_as_spheres=False,
                                opacity=opacity, show_scalar_bar=False, name=name,
                                reset_camera=False)

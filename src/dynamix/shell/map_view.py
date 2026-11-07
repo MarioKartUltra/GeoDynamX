@@ -32,11 +32,9 @@ _BRUSHES: list = []
 
 
 def _colour_index(scalars) -> np.ndarray:
-    """[0, 1] modulus scalars as indices into a 256-entry table; a non-finite scalar (a zero
-    modulus under a negative power) lands on an end of the table instead of outside it."""
-    k = np.nan_to_num(np.asarray(scalars, dtype=np.float64) * 255, nan=0.0, posinf=255.0,
-                      neginf=0.0)
-    return np.clip(k.astype(int), 0, 255)
+    from dynamix.geo.extrema_draw import colour_index
+
+    return colour_index(scalars)
 
 
 def _viridis_brushes() -> np.ndarray:
@@ -156,7 +154,7 @@ class MapView(QtWidgets.QWidget):
         self._overlay_items: list = []
         #: ``blocks`` False draws an extrema row as the Raster tab does (chain polylines, dots,
         #: arrows at the WTMMM); True draws xsmurf's blocks image, which the other keys style.
-        self.extrema_style = {"blocks": False, "colour": "modulus", "mode": "linear", "q": 1.0,
+        self.extrema_style = {"blocks": True, "colour": "modulus", "mode": "linear", "q": 1.0,
                               "subpixel": False, "ticks": True, "heads": False}
         self.plot.scene().sigMouseMoved.connect(self._on_mouse_moved)
         self.plot.scene().sigMouseClicked.connect(self._on_clicked)
@@ -454,19 +452,16 @@ class MapView(QtWidgets.QWidget):
     def _extrema_image(result, s, ext, cols, rows, mod, st, nx, ny) -> np.ndarray:
         """``(nx, ny, 4)`` RGBA, indexed (column, row): each maximum lights its own cell,
         coloured by modulus (viridis), by its chain's group, or white."""
-        from dynamix.geo.extrema_draw import group_rgb, modulus_scalars
+        from dynamix.geo.extrema_draw import colour_index, modulus_scalars, paint_rgb
 
         n = len(cols)
         if st["colour"] == "flat":
             rgb = np.full((n, 3), 255, dtype=np.uint8)
         else:
             lut = pg.colormap.get("viridis").getLookupTable(nPts=256)[:, :3]
-            k = _colour_index(modulus_scalars(mod, st["mode"], st["q"]))
+            k = colour_index(modulus_scalars(mod, st["mode"], st["q"]))
             rgb = np.asarray(lut, dtype=np.uint8)[k]
-            if st["colour"] == "group":
-                own = group_rgb(result.get("chains"), s, cols, rows)
-                grouped = own[:, 0] >= 0
-                rgb[grouped] = own[grouped].astype(np.uint8)
+        rgb = paint_rgb(rgb, result.get("chains"), s, cols, rows, ext=ext)
         img = np.zeros((nx, ny, 4), dtype=np.uint8)
         ci = np.clip(np.rint(cols).astype(np.intp), 0, nx - 1)
         ri = np.clip(np.rint(rows).astype(np.intp), 0, ny - 1)

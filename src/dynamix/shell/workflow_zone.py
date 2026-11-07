@@ -401,6 +401,8 @@ class DeviceBox(QtWidgets.QFrame):
         self._field = field
         self._params = params
         self.controls: dict[str, QtWidgets.QWidget] = {}
+        self._knob_widgets: dict[str, list] = {}
+        self._inapplicable: set[str] = set()
         self._derived_labels: dict[str, QtWidgets.QLabel] = {}
         self._warning_icons: dict[str, QtWidgets.QLabel] = {}
         self.inactive_reason = ""
@@ -505,6 +507,7 @@ class DeviceBox(QtWidgets.QFrame):
                     lambda value, name=p.name: self._on_control_changed(name, value))
                 cell.addWidget(control)
                 self.controls[p.name] = control
+                self._knob_widgets[p.name] = [mini, control]
                 derived = self._derived_text(p.name, params[p.name])
                 if derived is not None:
                     derived_label = QtWidgets.QLabel(derived)
@@ -536,17 +539,24 @@ class DeviceBox(QtWidgets.QFrame):
         self._refresh_warnings()
 
     def _apply_active_when(self) -> None:
-        """Grey out every knob whose ``Param.active_when`` does not hold for the current params
-        (e.g. tucker's Tape axis outside the 1-D tape embedding). The value is kept and still
-        keyed -- this only says the knob does not apply right now."""
+        """Hide every knob whose ``Param.active_when`` does not hold for the current params (the
+        q smoothers' q outside a q wavelet, the fractional B-spline's α outside one, tucker's Tape
+        axis outside the 1-D tape embedding), its label with it, and disable it as before; its
+        warning icon stays hidden through ``_refresh_warnings``. The value is kept and still keyed
+        -- this only says the knob does not apply right now."""
+        self._inapplicable = set()
         for p in self.device.params:
             cond = getattr(p, "active_when", None)
             control = self.controls.get(p.name)
             if cond is None or control is None:
                 continue
             conds = (cond,) if isinstance(cond[0], str) else cond     # one pair, or several
-            control.setEnabled(all(self._params.get(other) in allowed
-                                   for other, allowed in conds))
+            holds = all(self._params.get(other) in allowed for other, allowed in conds)
+            control.setEnabled(holds)
+            if not holds:
+                self._inapplicable.add(p.name)
+            for widget in self._knob_widgets.get(p.name, (control,)):
+                widget.setVisible(holds)
 
     @property
     def step_index(self) -> int:
@@ -586,7 +596,7 @@ class DeviceBox(QtWidgets.QFrame):
         hook = getattr(self.device, "knob_warnings", None)
         found = hook(self._field, self._params) if hook is not None else {}
         for name, icon in self._warning_icons.items():
-            set_knob_warning(icon, found.get(name))
+            set_knob_warning(icon, None if name in self._inapplicable else found.get(name))
 
     def set_selected(self, value: bool) -> None:
         self.setProperty("selected", "true" if value else "false")

@@ -10772,8 +10772,8 @@ both ``Canvas`` signals report the
         show_outline = state.get(f"roi:{layer.roi_id}", (True, 1.0))[0] if layer.roi_id else True
         if not any(r in state for r in (raster_id, f"ext:{lid}", f"chn:{lid}") if r):
             return {"rank": 0, "raster_opacity": 1.0, "vector_opacity": 1.0,
-                    "show_raster": True, "show_extrema": True, "show_chains": True,
-                    "show_outline": show_outline, "extrema_style": "polylines"}
+                    "show_raster": True, "show_extrema": True, "show_chains": False,
+                    "show_outline": show_outline, "extrema_style": "blocks"}
         rv, ro = state.get(raster_id, (False, 1.0)) if raster_id else (False, 1.0)
         ev, eo = state.get(f"ext:{lid}", (False, 1.0))
         cv, co = state.get(f"chn:{lid}", (False, 1.0))
@@ -10783,7 +10783,7 @@ both ``Canvas`` signals report the
                 "raster_opacity": ro,
                 "vector_opacity": max(eo if ev else 0.0, co if cv else 0.0),
                 "show_raster": rv, "show_extrema": ev, "show_chains": cv,
-                "show_outline": show_outline, "extrema_style": "polylines"}
+                "show_outline": show_outline, "extrema_style": "blocks"}
 
     def _arrangement_shown(self) -> bool:
         """Whether the Vector/Globe scene is the centre view on screen."""

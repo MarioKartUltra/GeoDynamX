@@ -2345,7 +2345,7 @@ def _vector_points(result):
     actors = scene._plotter.renderer.actors
     hline = next(actors[n] for n in actors if "hline" in n)
     return (np.asarray(hline.GetMapper().GetInput().points),
-            np.asarray(actors[scene._extrema_actor_name(1)].GetMapper().GetInput().points))
+            np.asarray(pv.wrap(actors[scene._extrema_actor_name(1)].GetMapper().GetInput()).points))
 
 
 @pytest.mark.parametrize("base", [False, True])
@@ -2424,3 +2424,46 @@ def test_frame_mode_shows_a_plain_image_with_its_rows_running_downward():
                        "status": "ok"}])
     bounds = scene._plotter.actors["layer-1-raster"].bounds
     assert bounds[3] <= 0.0 and bounds[2] < bounds[3]       # the drape lies at negated y, rows downward
+
+
+def _grouped_result():
+    """Three maxima on one chain tagged with a group through its maxima line, and a lone one."""
+    res = _registered_result()
+    res["chains"] = [{"x": np.array([3]), "y": np.array([5]), "mod": np.ones(1),
+                      "tags": ["group:edge"], "group_color": (220, 60, 60)}]
+    return res
+
+
+def _extrema_rgba(result, extrema_style):
+    scene = Scene(_plotter())
+    scene.set_frame_mode(True)
+    scene.set_layers([{"layer": Layer(layer_id=1, name="F", source_id="mem:f"),
+                       "field": _frame_field(), "result": result, "status": "ok",
+                       "signature": "s1", "extrema_style": extrema_style}])
+    actor = scene._plotter.renderer.actors[scene._extrema_actor_name(1)]
+    mesh = pv.wrap(actor.GetMapper().GetInput())
+    return np.asarray(mesh.points), np.asarray(mesh.point_data["rgba"])
+
+
+def test_the_blocks_paint_every_maximum_and_a_tagged_lines_whole_chain_takes_its_group_colour():
+    """The one painter of the maxima, on the Vector view: in the raster representation every
+    maximum is its own point, coloured by modulus, and the chain a tagged maxima line passes
+    through takes the group's colour over that, as the Raster tab and the Map paint it."""
+    pts, rgba = _extrema_rgba(_grouped_result(), "blocks")
+    assert len(pts) == 4 and rgba.shape == (4, 4) and (rgba[:, 3] == 255).all()
+    assert (rgba[:3, :3] == (220, 60, 60)).all()                     # the chain of three
+    assert tuple(rgba[3, :3]) != (220, 60, 60)                        # the lone one: viridis
+    _pts, plain = _extrema_rgba(_registered_result(), "blocks")
+    assert (plain[:, :3] == plain[0, :3]).all()                       # equal moduli, one colour
+
+
+def test_the_polyline_dots_take_the_group_colour_too():
+    """In the vector representation a maximum left alone by the chain filter is a dot; a dot on
+    a tagged line's chain carries the group colour, a lone one the extrema colour."""
+    res = _grouped_result()
+    res["extrema"][0]["line_id"] = np.array([0, -1, 0, -1], dtype=np.int64)   # the middle one alone
+    res["chains"][0]["x"] = np.array([4]); res["chains"][0]["y"] = np.array([5])
+    pts, rgba = _extrema_rgba(res, "polylines")
+    assert len(pts) == 2 or len(pts) == 4                             # the dots, or every point
+    colours = {tuple(c) for c in rgba[:, :3]}
+    assert (220, 60, 60) in colours and tuple(EXTREMA_COLOR) in colours

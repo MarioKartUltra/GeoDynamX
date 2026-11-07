@@ -540,41 +540,25 @@ ARROW_COLOR = (242, 193, 78)
 
 
 def _group_pixels(result: dict, scale_idx: int, ext: dict, nx: int) -> list:
-    """``[(flat pixel indices, (r, g, b)), ...]`` per group colour at scale ``scale_idx``: every pixel
-    of a chain (the extrema's ``line_id``) that holds the point a tagged maxima line passes through
-    at this scale (its ``x[scale_idx]``, ``y[scale_idx]``; a line starts at the finest scale and runs
-    to its own a_max). The maxima line's ``group:`` tags and ``group_color`` are the group painter's
-    and the Skeleton line's (spec 30 §3.12, spec 50)."""
+    """``[(flat pixel indices, (r, g, b)), ...]`` per group colour at scale ``scale_idx``: the
+    one painter's rule (:func:`dynamix.geo.extrema_draw.group_rgb` with the scale's extrema), every
+    pixel of a chain a tagged maxima line passes through in the group's colour."""
+    from dynamix.geo.extrema_draw import group_rgb
+
     chains = result.get("chains") or []
-    tagged = [c for c in chains if any(str(t).startswith("group:") for t in (c.get("tags") or ()))]
-    if not tagged or ext is None or "line_id" not in ext:
+    if not chains or ext is None or "line_id" not in ext:
         return []
     ex = np.asarray(ext["x"], dtype=np.int64)
     ey = np.asarray(ext["y"], dtype=np.int64)
-    lid = np.asarray(ext["line_id"], dtype=np.int64)
     if ex.size == 0:
         return []
-    flat_ext = ey * int(nx) + ex
-    order = np.argsort(flat_ext, kind="stable")
-    sorted_flat = flat_ext[order]
-    lines_by_colour: dict = {}
-    for c in tagged:
-        xs, ys = np.asarray(c["x"]), np.asarray(c["y"])
-        if scale_idx >= xs.size:
-            continue
-        f = int(ys[scale_idx]) * int(nx) + int(xs[scale_idx])
-        pos = int(np.searchsorted(sorted_flat, f))
-        if pos >= sorted_flat.size or sorted_flat[pos] != f:
-            continue
-        line = int(lid[order[pos]])
-        if line < 0:
-            continue
-        colour = tuple(int(v) for v in (c.get("group_color") or (128, 128, 128)))
-        lines_by_colour.setdefault(colour, set()).add(line)
+    rgb = group_rgb(chains, scale_idx, ex, ey, ext=ext)
+    flat = ey * int(nx) + ex
     out = []
-    for colour, lines in lines_by_colour.items():
-        mask = np.isin(lid, np.fromiter(lines, dtype=np.int64))
-        out.append((flat_ext[mask], colour))
+    grouped = rgb[:, 0] >= 0
+    for colour in {tuple(int(v) for v in row) for row in rgb[grouped]}:
+        mask = grouped & np.all(rgb == np.asarray(colour), axis=1)
+        out.append((flat[mask], colour))
     return out
 
 

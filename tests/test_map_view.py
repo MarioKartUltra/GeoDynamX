@@ -442,8 +442,34 @@ STYLE_EXT = {**STYLE, "color_hchain": "#ff0000", "color_extrema": "#00ff00", "po
              "arrows": "wtmmm"}
 
 
-def test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour(qtbot):
+def _lines_view(qtbot):
+    """A map drawing the extrema as polylines (the vector representation), off by default."""
     v = _view(qtbot)
+    v.extrema_style["blocks"] = False
+    return v
+
+
+def test_extrema_draw_as_pixel_blocks_by_default_in_their_group_colour(qtbot):
+    """Every view shows the raster representation unless asked for the vector lines: the Map's
+    default is the block image, and a maximum on the chain a tagged maxima line passes through
+    takes the group's colour there."""
+    v = _view(qtbot)
+    assert v.extrema_style["blocks"] is True
+    res = _line_result()
+    res["chains"] = [{"x": np.array([12]), "y": np.array([5]), "mod": np.array([3.0]),
+                      "tags": ["group:edge"], "group_color": (220, 60, 60)}]
+    v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
+                 lambda rid: RowContent("extrema", result=res, grid_field=_utm(), style=STYLE_EXT))
+    blocks = v._vectors["ext:1"][0]
+    img = blocks.image                                               # (col, row, rgba)
+    lit = img[..., 3] > 0
+    assert lit.sum() == 6                                            # one pixel per maximum
+    assert all(tuple(img[c, 5, :3]) == (220, 60, 60) for c in (10, 11, 12, 13, 14))   # the chain
+    assert tuple(img[30, 20, :3]) != (220, 60, 60)                   # the lone maximum keeps its colour
+
+
+def test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour(qtbot):
+    v = _lines_view(qtbot)
     res = _line_result()
     ext = res["extrema"][0]
     for k, more in (("x", [20, 21]), ("y", [8, 8]), ("mod", [1.0, 1.0]), ("arg", [0.0, 0.0]),
@@ -462,7 +488,7 @@ def test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour(qtbot):
 def test_isolated_maxima_are_dots_and_arrows_sit_only_on_the_wtmmm(qtbot):
     from dynamix.core.anisotropy import wtmmm_by_scale
 
-    v = _view(qtbot)
+    v = _lines_view(qtbot)
     res = _line_result()
     v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
                  lambda rid: RowContent("extrema", result=res, grid_field=_utm(),
@@ -484,7 +510,7 @@ def test_isolated_maxima_are_dots_and_arrows_sit_only_on_the_wtmmm(qtbot):
 
 
 def test_arrows_follow_the_layers_arrow_mode(qtbot):
-    v = _view(qtbot)
+    v = _lines_view(qtbot)
     v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
                  lambda rid: RowContent("extrema", result=_line_result(), grid_field=_utm(),
                                         style={**STYLE_EXT, "arrows": "off"}))
@@ -494,7 +520,7 @@ def test_arrows_follow_the_layers_arrow_mode(qtbot):
 
 
 def test_extrema_lines_are_not_redrawn_for_a_copy_of_the_result(qtbot):
-    v = _view(qtbot)
+    v = _lines_view(qtbot)
     field, res = _utm(), _line_result()
     v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
                  lambda rid: RowContent("extrema", result=res, grid_field=field, style=STYLE_EXT))
@@ -508,7 +534,7 @@ def test_extrema_lines_are_not_redrawn_for_a_copy_of_the_result(qtbot):
 
 
 def test_h_lines_take_the_layers_line_width(qtbot):
-    v = _view(qtbot)
+    v = _lines_view(qtbot)
     v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
                  lambda rid: RowContent("extrema", result=_line_result(), grid_field=_utm(),
                                         style={**STYLE_EXT, "line_width": 2.5}))
