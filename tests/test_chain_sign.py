@@ -89,3 +89,29 @@ def test_the_negative_h_chain_colour_is_a_layer_style_with_its_own_swatch():
     keys = [k for k, _label, _rgb in _SWATCH_SPECS]
     assert keys == ["color_hchain", "color_hchain_neg", "color_vtrail", "color_extrema", "color_arrows"]
     assert "color_hchain_neg" in _SWATCH_TIPS
+
+
+def test_the_canvas_paints_the_chains_of_a_tagged_maxima_line_in_the_groups_colour(qtbot):
+    """A Skeleton line or a group painter tags maxima lines; at the scale shown every pixel of the
+    chain the tagged line passes through takes the group's colour, the other chains the extrema
+    colour; a line that ends before this scale paints nothing; a filter-dropped pixel stays unpainted."""
+    from dynamix.shell.canvas import Canvas, EXTREMA_COLOR
+
+    canvas = Canvas()
+    ext = {"x": np.array([2, 3, 4, 5, 2, 3, 4, 5], dtype=np.int64),
+           "y": np.array([3, 3, 3, 3, 5, 5, 5, 5], dtype=np.int64),
+           "mod": np.ones(8), "arg": np.zeros(8), "line_id": np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)}
+    edge = {"x": np.array([3, 3]), "y": np.array([3, 3]), "mod": np.ones(2), "tags": ["group:edge"], "group_color": (220, 60, 60)}
+    short = {"x": np.array([4]), "y": np.array([5]), "mod": np.ones(1), "tags": ["group:noise"], "group_color": (60, 110, 230)}
+    result = {"extrema": [ext, ext], "chains": [edge, short], "_shape": (8, 8), "scales": np.array([1.0, 2.0])}
+    canvas.set_result(result, 0)
+    pixels = canvas.extrema_raster_item.image                       # (x, y, rgba)
+    assert [pixels[x, 3].tolist() for x in (2, 3, 4, 5)] == [[220, 60, 60, 255]] * 4
+    assert [pixels[x, 5].tolist() for x in (2, 3, 4, 5)] == [[60, 110, 230, 255]] * 4
+    canvas.set_result(result, 1)                                    # the short line ended at the finest scale
+    pixels = canvas.extrema_raster_item.image
+    assert pixels[3, 3].tolist() == [220, 60, 60, 255] and pixels[3, 5].tolist() == [*EXTREMA_COLOR, 255]
+    canvas.set_result({**result, "chains": []}, 0)
+    assert canvas.extrema_raster_item.image[3, 3].tolist() == [*EXTREMA_COLOR, 255]
+    canvas.clear_overlays()
+    assert canvas._maxima_groups == []

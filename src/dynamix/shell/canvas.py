@@ -539,6 +539,45 @@ def classify_chains(chains) -> tuple[list, list, dict[tuple, list]]:
 ARROW_COLOR = (242, 193, 78)
 
 
+def _group_pixels(result: dict, scale_idx: int, ext: dict, nx: int) -> list:
+    """``[(flat pixel indices, (r, g, b)), ...]`` per group colour at scale ``scale_idx``: every pixel
+    of a chain (the extrema's ``line_id``) that holds the point a tagged maxima line passes through
+    at this scale (its ``x[scale_idx]``, ``y[scale_idx]``; a line starts at the finest scale and runs
+    to its own a_max). The maxima line's ``group:`` tags and ``group_color`` are the group painter's
+    and the Skeleton line's (spec 30 §3.12, spec 50)."""
+    chains = result.get("chains") or []
+    tagged = [c for c in chains if any(str(t).startswith("group:") for t in (c.get("tags") or ()))]
+    if not tagged or ext is None or "line_id" not in ext:
+        return []
+    ex = np.asarray(ext["x"], dtype=np.int64)
+    ey = np.asarray(ext["y"], dtype=np.int64)
+    lid = np.asarray(ext["line_id"], dtype=np.int64)
+    if ex.size == 0:
+        return []
+    flat_ext = ey * int(nx) + ex
+    order = np.argsort(flat_ext, kind="stable")
+    sorted_flat = flat_ext[order]
+    lines_by_colour: dict = {}
+    for c in tagged:
+        xs, ys = np.asarray(c["x"]), np.asarray(c["y"])
+        if scale_idx >= xs.size:
+            continue
+        f = int(ys[scale_idx]) * int(nx) + int(xs[scale_idx])
+        pos = int(np.searchsorted(sorted_flat, f))
+        if pos >= sorted_flat.size or sorted_flat[pos] != f:
+            continue
+        line = int(lid[order[pos]])
+        if line < 0:
+            continue
+        colour = tuple(int(v) for v in (c.get("group_color") or (128, 128, 128)))
+        lines_by_colour.setdefault(colour, set()).add(line)
+    out = []
+    for colour, lines in lines_by_colour.items():
+        mask = np.isin(lid, np.fromiter(lines, dtype=np.int64))
+        out.append((flat_ext[mask], colour))
+    return out
+
+
 def _arrow_segments(x, y, arg, length) -> tuple:
     """Pairs-connected ``(xs, ys)`` for arrows from ``(x, y)`` along ``arg`` (radians, pixel
     frame: data y is the row, so this draws uphill on screen): a shaft of ``length`` (a
@@ -1976,6 +2015,12 @@ a bounded gather of at most :attr:`draw_cap` chains per
             pixels[flat] = colour
             if sign is not None:
                 pixels[flat[sign < 0]] = neg_colour
+            if item is self.extrema_raster_item:
+                # the groups' colours on the chains' pixels the base coat already painted (a pixel a
+                # filter dropped stays unpainted)
+                for flats, group_rgb in getattr(self, "_maxima_groups", ()):
+                    hit = flats[pixels[flats] != 0]
+                    pixels[hit] = np.array([*group_rgb, 255], dtype=np.ubyte).view(np.uint32)[0]
             item.setImage(rgba.transpose(1, 0, 2), autoLevels=False)
             item.setRect(rect)
         self._apply_maxima_visibility()
@@ -2298,6 +2343,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self.extrema_raster_item.clear()
         self.isolated_raster_item.clear()
         self._maxima_masks = None
+        self._maxima_groups = []
         self.extrema_item.setData([], [])
         self.arrow_item.setData([], [])
         self._last_arrows = None
@@ -2883,6 +2929,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self._maxima_masks = ((ny_r, nx_r), on, isolated,
                               QtCore.QRectF(max_col - 0.5 * px, max_row - 0.5 * py, nx_r * px, ny_r * py),
                               on_sign)
+        # The chains painted by group at this scale (the paper's Fig. 9c): a chain whose WTMMM lies on a
+        # tagged maxima line takes the group's colour, pixel by pixel.
+        self._maxima_groups = _group_pixels(result, scale_idx, ext, nx_r)
         self._paint_maxima_rasters()
 
         # Split by `tags` -- see the docstring above for why. `chain.get("tags")` is absent on
