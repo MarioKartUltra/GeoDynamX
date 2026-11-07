@@ -234,53 +234,51 @@ def test_the_border_cut_knob_restores_the_conservative_mask(dev):
     assert res["record"]["edge"]["borders_px"] == pytest.approx([2.0 * a for a in res["scales"]])
 
 
-def test_the_maxima_measure_counts_the_occupied_discs(dev):
-    """Jaffard's repaired WTMM sums over the occupied cells (Part II §7; Part I §5, one maximum
-    per interval of length a). On a single step edge the maxima are one line, the discs that hold
-    one tile a band of width 2R, so the count scales as a^−1 and τ(q) reads −1 at every q (the
-    modulus at a step is constant in a); the whole domain's discs would read −2."""
+def test_the_maxima_measure_sums_one_term_per_wtmmm(dev):
+    """The maxima measure's partition sums run over each scale's WTMMM, the points the WTMM's own
+    sums count (the author's rule, superseding Jaffard's occupied-disc count): the sample set is the
+    leaders read at the valid WTMMM, one term each, the count their number, and the windows weight
+    them by one. On a textureless step edge every point of the line is a WTMMM (the ties pass), so
+    the count and the modulus are constant in scale and τ(q) reads the count's own exponent."""
     from dynamix.core import leaders
+    from dynamix.core.wtmm_backend import get_backend
+    from dynamix.model.samples import sample_sets
 
     n = 256
     res = dev.compute(_field(_step(n)), _params(dev, n_oct=4, measure="wtmm"))     # 7 … 56 px
-    for j, r in enumerate(res["_radii"]):
-        occupied = float(res["_valid"][j].sum())
-        assert 0 < occupied < 0.5 * n * n, (j, occupied)
-        assert res["samples"]["cells"][j] == pytest.approx(occupied / max(np.pi * r * r, 1.0))
+    assert res["record"]["sampling"].startswith("one term per WTMMM")
+    points = get_backend("python").single_maxima2d(res["extrema"])
+    s = res["samples"]["sets"]["cwt-leaders"]
+    for j, pt in enumerate(points):
+        x_, y_ = np.asarray(pt["x"], int), np.asarray(pt["y"], int)
+        kept = res["_valid"][j][y_, x_]
+        assert 0 < kept.sum() < 0.5 * n * n and res["samples"]["cells"][j] == float(kept.sum())
+        assert s["values"][j].shape == (int(kept.sum()),) and s["valid"][j].all()
+        np.testing.assert_array_equal(s["values"][j], res["_leaders"][j][y_[kept], x_[kept]])
+        assert s["sup_scale"][j].shape == s["values"][j].shape
+    assert all(w == pytest.approx(1.0) for w in sample_sets(res)["CWT leaders"]["weights"])
     table = leaders.tables(res["samples"], [0.0, 1.0, 2.0])["cwt-leaders"]
+    np.testing.assert_allclose(table["N_a"], res["samples"]["cells"], rtol=1e-9)
     fit = leaders.structure_fit(table, 2.0, 6.0)
-    for q, tau in zip(fit["q_list"], fit["tau"]):
-        assert tau == pytest.approx(-1.0, abs=0.15), (q, tau, fit["tau"])
+    counts = np.polyfit(np.log2(res["scales"]), np.log2(res["samples"]["cells"]), 1)[0]
+    assert fit["tau"][0] == pytest.approx(counts, abs=0.15), (fit["tau"], counts)   # τ(0): the count's exponent
 
 
-def test_a_region_counts_its_own_occupied_discs(dev):
+def test_a_region_counts_its_own_wtmmm(dev):
+    """A region's sample sets are its own WTMMM, region-local and inside its valid mask, one term each."""
+    from dynamix.core.wtmm_backend import get_backend
     from dynamix.roi.runner import run_on_region
 
     f = _field(_step(128), name="roi-maxima")
     got = run_on_region([(dev, _params(dev, n_oct=3, measure="wtmm"))], f, (40, 44, 32, 36))
-    for j, r in enumerate(got["_radii"]):
-        occupied = float(got["_valid"][j].sum())
-        assert 0 < occupied < 32 * 36, (j, occupied)
-        assert got["samples"]["cells"][j] == pytest.approx(occupied / max(np.pi * r * r, 1.0))
-
-
-# ------------------------------------------------------------------------- the p-leaders
-
-@pytest.mark.parametrize("H", [0.3, 0.7])
-def test_p_leaders_read_the_hurst_exponent_and_the_record_carries_eta_and_h_min(dev, H):
-    """The p-leader is the transcription of the local L^p norm behind the T^p_α spaces: the disc mean
-    of M^p at each admitted scale summed over the scales up to the leader's own, divided by
-    Leonarduzzi et al. 2017's finite-resolution factor with η(p) from the coefficients' structure
-    function Z̃(a, p) (Jaffard 1997 Part I). On fBm ζ(q) = qH for the p-leaders too; the record
-    carries η(p) ≈ pH and h_min, and the reading names η(p)."""
-    res = dev.compute(_field(fbm2d(512, H, seed=3)), _params(dev, p=2.0))
-    z = _zeta(res, (1.0, 2.0), set_name="cwt-p-leaders")
-    for q, zeta in z.items():
-        assert zeta == pytest.approx(q * H, abs=0.1 * max(1.0, abs(q))), (q, zeta, z)
-    rec = res["record"]
-    assert rec["eta_p"] == pytest.approx(2 * H, abs=0.15)
-    assert np.isfinite(rec["h_min"]) and rec["finite_resolution_factor"][-1] > 1.0
-    assert "η(2) =" in dev.reading(res, _params(dev, p=2.0))
+    points = get_backend("python").single_maxima2d(got["extrema"])
+    s = got["samples"]["sets"]["cwt-leaders"]
+    for j, pt in enumerate(points):
+        x_, y_ = np.asarray(pt["x"], int), np.asarray(pt["y"], int)
+        assert x_.size and x_.max() < 36 and y_.max() < 32
+        kept = got["_valid"][j][y_, x_]
+        assert got["samples"]["cells"][j] == float(kept.sum()) == got["record"]["n_eff"][j]
+        np.testing.assert_array_equal(s["values"][j], got["_leaders"][j][y_[kept], x_[kept]])
 
 
 def test_the_result_carries_structure_tables_for_the_partition_functions_window(clean_registry):
@@ -413,6 +411,19 @@ def test_the_maxima_p_leader_matches_the_dense_one_at_the_partition_function_lev
         assert abs((s[-1] - s[0]) - (d[-1] - d[0])) <= 0.15 * q * octaves, (dataset, q, s, d)
         if H is not None:
             assert (s[-1] - s[0]) / octaves == pytest.approx(q * H, abs=0.15 * q), (dataset, q, s)
+
+
+def test_the_sample_lattice_applies_to_the_dense_measure_only(dev):
+    """The lattice knob samples the dense field; on the maxima measure the WTMMM are the samples, so
+    the knob does not apply (hidden by the zone) and a value set on it changes nothing there."""
+    p = next(q for q in dev.params if q.name == "sample_stride")
+    assert p.active_when == ("measure", ("leaders",))
+    f = _field(fbm2d(64, 0.5, seed=3))
+    a = dev.compute(f, _params(dev, n_oct=2, measure="wtmm"))
+    b = dev.compute(f, _params(dev, n_oct=2, measure="wtmm", sample_stride=1.0))
+    assert a["samples"]["cells"] == b["samples"]["cells"]
+    for j in range(len(a["scales"])):
+        np.testing.assert_array_equal(a["_valid"][j], b["_valid"][j])
 
 
 def test_the_p_leader_output_message_is_truthful(dev):

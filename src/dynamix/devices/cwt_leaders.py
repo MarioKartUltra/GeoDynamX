@@ -85,7 +85,8 @@ class CwtLeaders:
         Param("sup_from", ParamKind.INT, default=0, min=0, max=9, label="Finest octave in the sup",
               level="advanced"),
         Param("sample_stride", ParamKind.FLOAT, default=0.0, min=0.0, max=1.0,
-              label="Sample lattice (× R; 0 = every pixel)", level="advanced"),
+              label="Sample lattice (× R; 0 = every pixel)", level="advanced",
+              active_when=("measure", ("leaders",))),
         Param("fit_min", ParamKind.FLOAT, default=0.0, min=0.0, max=4096.0, units="px",
               label="Fit from (scale; 0 = auto)", level="advanced"),
         Param("fit_max", ParamKind.FLOAT, default=0.0, min=0.0, max=4096.0, units="px",
@@ -289,7 +290,7 @@ class CwtLeaders:
                 m &= core.disc_boxsum(missing, float(radii[j] + c * scales[j]))[0] <= 0
             if borders[j] > 0:
                 m &= inside >= borders[j]
-            if float(params["sample_stride"]) > 0:
+            if float(params["sample_stride"]) > 0 and not on_maxima:
                 stride = max(1, int(round(float(params["sample_stride"]) * radii[j])))
                 lattice = np.zeros_like(m)
                 lattice[::stride, ::stride] = True
@@ -299,6 +300,14 @@ class CwtLeaders:
         # field the whole domain's discs, scaling as a^-2 as the dyadic device's cube count does;
         # on the maxima measure the occupied discs, Jaffard's sum over occupied cells.
         cells = n_eff = [float(v.sum()) / max(math.pi * r * r, 1.0) for v, r in zip(valid, radii)]
+        # On the maxima measure the samples are each scale's WTMMM, the points the WTMM's own partition
+        # sums count, with the leaders read at them: one term per WTMMM, their number the count (the
+        # author's rule); the dense stacks stay for the maps.
+        wtmmm_sets = None
+        if on_maxima:
+            wtmmm_sets, cells = _wtmmm_samples(extrema, leaders, p_leaders, sup_scale, valid,
+                                               bool(params.get("smooth", False)))
+            n_eff = cells
 
         lo, hi = float(params["fit_min"]), float(params["fit_max"])
         # The default range: discs of at least 3 px and at least 16 independent discs (the dyadic
@@ -331,6 +340,8 @@ class CwtLeaders:
                                 "sup_scale": [sup_scale[j] for j in range(len(scales))]}}
         if p_leaders is not None:
             sets["cwt-p-leaders"] = {"values": [p_leaders[j] for j in range(len(scales))], "valid": valid}
+        if wtmmm_sets is not None:
+            sets = wtmmm_sets
         record = {
             "method": self.name, "operator": params["operator"], "measure": params["measure"],
             "wavelet": params["wavelet"], "smoother_params": smoother_params(params),
@@ -347,6 +358,8 @@ class CwtLeaders:
                          "factor)^(1/p)") if with_p else None,
             "finite_resolution_factor": factors,
             "n_eff": n_eff, "cells": cells, "edge": {"used": edge, "padding": padding, "borders_px": borders},
+            "sampling": ("one term per WTMMM of each scale" if on_maxima
+                         else "every valid pixel, the independent discs as the count"),
             "fit_range": fit_range, "sample_stride": float(params["sample_stride"]),
             "cwt_cache_hits": sorted(stage["cache_hits"]), "maxima_cache_hits": sorted(maxima_hits),
             "warnings": warnings,
@@ -419,6 +432,10 @@ class CwtLeaders:
         if res["_p_leaders"] is not None:
             sets["cwt-p-leaders"] = {"values": [res["_p_leaders"][j] for j in range(len(res["scales"]))],
                                      "valid": res["_valid"]}
+        if res.get("_support") is not None:
+            sets, cells = _wtmmm_samples(res["extrema"], res["_leaders"], res["_p_leaders"], res["_sup_scale"],
+                                         res["_valid"], bool(params.get("smooth", False)))
+            n_eff = cells
         res["samples"] = dict(res["samples"], cells=cells, sets=sets)
         res["hd_std"] = res["hd_cmax"] = self._structure_table(res["samples"], _SET_OF[res["record"]["h_from"]])
         res.pop("_views", None)
@@ -466,7 +483,8 @@ class CwtLeaders:
         parts = [f"{rec['operator']} of {rec['wavelet']}" + (" · WTMM maxima" if rec["measure"] == "wtmm" else ""),
                  f"{len(scales)} scales {scales[0]:.3g}–{scales[-1]:.3g} px",
                  f"R {radii[0]:.1f}–{radii[-1]:.1f} px", f"fit {lo:.3g}–{hi:.3g} px",
-                 f"N_eff {min(cells):.0f}–{max(cells):.0f}"]
+                 (f"WTMMM {min(cells):.0f}–{max(cells):.0f}" if rec["measure"] == "wtmm"
+                  else f"N_eff {min(cells):.0f}–{max(cells):.0f}")]
         if rec["eta"]:
             parts.append(f"η {rec['eta']:g}")
         if np.isfinite(rec["h_min"]):
@@ -522,6 +540,32 @@ class CwtLeaders:
                                      "paint": paint if on_maxima else "every pixel"},
                           "params": {**result["params"], "method": method, "paint": paint}}
         return views[key]
+
+
+def _wtmmm_samples(extrema, leaders, p_leaders, sup_scale, valid, smooth: bool) -> tuple:
+    """The maxima measure's sample sets: each scale's WTMMM (xsmurf's ``ssm``, the maxima of the
+    modulus along the chains, the points the WTMM's partition sums count and the chainer links)
+    with the leader, the p-leader and the scale of the sup read at them, the valid ones kept; one
+    term per WTMMM, so the cell count per scale is their number. ``(sets, cells)`` in the Samples
+    schema, every set's values 1-D per scale."""
+    from dynamix.core.wtmm_backend import get_backend
+
+    points = get_backend("python").single_maxima2d(list(extrema), smooth=smooth)
+    values, p_values, sups, keeps, cells = [], [], [], [], []
+    for j, pt in enumerate(points):
+        x, y = np.asarray(pt["x"], dtype=np.int64), np.asarray(pt["y"], dtype=np.int64)
+        keep = valid[j][y, x] & np.isfinite(leaders[j][y, x])
+        x, y = x[keep], y[keep]
+        values.append(np.asarray(leaders[j][y, x], dtype=np.float32))
+        sups.append(np.asarray(sup_scale[j][y, x], dtype=np.float32))
+        if p_leaders is not None:
+            p_values.append(np.asarray(p_leaders[j][y, x], dtype=np.float32))
+        keeps.append(np.ones(x.size, dtype=bool))
+        cells.append(float(x.size))
+    sets = {"cwt-leaders": {"values": values, "valid": keeps, "sup_scale": sups}}
+    if p_leaders is not None:
+        sets["cwt-p-leaders"] = {"values": p_values, "valid": [k.copy() for k in keeps]}
+    return sets, cells
 
 
 def _on_chains(h_map, r2_map, support) -> tuple:
