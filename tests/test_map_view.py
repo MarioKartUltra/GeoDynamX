@@ -572,6 +572,33 @@ def test_the_scale_bars_units_choice_fixes_its_unit(qtbot):
     assert _bar(v)[1].endswith(" km")
 
 
+def test_a_frame_in_microns_reads_on_the_distance_bar_in_the_bars_units(qtbot):
+    """An SEM map placed without a map CRS has micron axes: the Map's distance bar converts them
+    like the Raster tab's (auto picks μm, mm is mm, px is the layer's pixels at its pixel size,
+    native is the frame's own μm) instead of reading the map units as pixels."""
+    rows, cols = (np.arange(40) + 0.5) * 0.79, (np.arange(50) + 0.5) * 0.79
+    image = RasterField(name="cl", values=np.zeros((40, 50)),
+                        frame=LocalFrame(dx=0.79, dy=0.79, units="µm"), x_axis=cols, y_axis=rows)
+    v = _view(qtbot, crs=None)
+    v.show_stack([(Row("src:a", "raster"), True, 1.0)],
+                 lambda rid: RowContent("raster", field=image, style=STYLE))
+    v.set_pixel_metres(0.79e-6)
+    v.view.setRange(xRange=(0.0, 20.0), yRange=(0.0, 16.0), padding=0)
+    assert v._unit_metres == pytest.approx(1e-6)
+    for choice, ending in (("auto", " μm"), ("mm", " mm"), ("px", " px"), ("native", " μm"), ("μm", " μm")):
+        v.scale_bar.set_style({"units": choice})
+        v._update_scale_bar()
+        assert _bar(v)[1].endswith(ending), (choice, _bar(v)[1])
+    v.scale_bar.set_style({"units": "μm"})
+    v._update_scale_bar()
+    size, text = _bar(v)
+    assert text == "5 μm" and size == pytest.approx(5.0)          # a quarter of ~20 μm, in map units
+    v.scale_bar.set_style({"units": "px"})
+    v._update_scale_bar()
+    size, text = _bar(v)
+    assert text == "5 px" and size == pytest.approx(5 * 0.79)      # 5 pixels of 0.79 μm
+
+
 def test_a_plain_image_draws_its_rows_downward_and_a_georeferenced_field_keeps_the_map_s_y(qtbot):
     rows, cols = np.arange(40) + 0.5, np.arange(50) + 0.5
     image = RasterField(name="i", values=np.zeros((40, 50)), frame=LocalFrame(units="px"),

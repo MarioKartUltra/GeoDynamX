@@ -13,7 +13,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from dynamix.geo.placement import field_crs, image_transform, reproject_for_display
-from dynamix.shell.units import in_units
+from dynamix.shell.units import _SI, _SI_NAME, in_units
 from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR, _arrow_segments,
                                   hline_polylines, lod_stride, nice_round_scalebar)
 from dynamix.shell.theme import RESTRAINED_DARK
@@ -194,7 +194,9 @@ class MapView(QtWidgets.QWidget):
         if isinstance(frame, GeographicFrame):
             return None
         units = str(getattr(frame, "units", "") or "").lower()
-        if units in ("m", "metre", "metres", "meter", "meters"):
+        if units in _SI:                     # nm, µm (either mu), mm, cm, m, km: an SEM map's microns
+            return _SI[units]
+        if units in ("metre", "metres", "meter", "meters"):
             return 1.0
         if units in ("km", "kilometre", "kilometres", "kilometer", "kilometers"):
             return 1000.0
@@ -203,6 +205,12 @@ class MapView(QtWidgets.QWidget):
         if units in ("us-ft", "us_survey_foot", "ftus"):
             return 1200.0 / 3937.0
         return 0.0
+
+    def _native_unit(self) -> str:
+        """What the bar's "native" choice reads on this map: a CRS-less frame's own SI unit (an
+        SEM map's microns), the map's metres otherwise."""
+        units = str(getattr(self._frame, "units", "") or "").lower() if self._crs is None else ""
+        return _SI_NAME.get(units, units) if units in _SI else "native"
 
     def set_pixel_metres(self, metres) -> None:
         """Ground metres of one pixel of the selected layer, or None (no ground scale)."""
@@ -236,7 +244,7 @@ class MapView(QtWidgets.QWidget):
         elif per_unit and per_unit > 0:
             _label, metres = nice_round_scalebar(width * per_unit)
             size = metres / per_unit
-            value, unit = in_units(metres, "m", choice)
+            value, unit = in_units(metres, "m", self._native_unit() if choice == "native" else choice)
             text = f"{value:g} {unit}"
         else:
             label, size = nice_round_scalebar(width)

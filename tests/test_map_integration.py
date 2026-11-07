@@ -826,3 +826,37 @@ def test_ridge_wavelet_bar_previews_current_q_without_running(geo_window, qtbot,
     assert win._wavelet_bar_state[0].extra['q_beta'] == 2.
     assert not win.canvas.wavelet_bar._envelope.isEmpty()
     assert not win.is_computing
+
+
+from tests.test_shell_window import stub_devices, window  # noqa: E402,F401
+
+
+def test_the_units_picked_on_one_views_distance_bar_read_on_the_other_views_bar_too(window, qtbot):
+    """Pressing μm on the Raster tab's distance bar reads μm on the Map's bar of the same micron
+    field, and px picked on the Map's bar reads px on the Raster tab's."""
+    import dynamix.shell.main_window as mw
+    from dynamix.core.frames import LocalFrame
+    from dynamix.core.rasterfield import RasterField
+
+    win = window
+    win._start_worker = lambda: None
+    saved = mw.update_settings
+    mw.update_settings = lambda **k: None                             # the choice stays in the test
+    try:
+        rows, cols = (np.arange(40) + 0.5) * 0.79, (np.arange(50) + 0.5) * 0.79
+        field = RasterField(name="cl", values=np.random.default_rng(0).standard_normal((40, 50)),
+                            frame=LocalFrame(dx=0.79, dy=0.79, units="µm"), x_axis=cols, y_axis=rows)
+        win.load_field(field, "mem:cl")
+        win._ensure_map_view()
+        win._center_stack.setCurrentWidget(win.map_view)
+        win._redraw_map()
+        win.canvas.set_scale_bar_style({"units": "μm"})
+        win.canvas.scaleBarStyleChanged.emit(win.canvas.scale_bar_style())   # the menu's path
+        assert win.canvas.scale_bar_label.text().endswith(" μm")
+        assert win.map_view.scale_bar.text.toPlainText().endswith(" μm")
+        win.map_view.scale_bar.set_style({"units": "px"})
+        win.map_view.scale_bar.styleChanged.emit(win.map_view.scale_bar.style())
+        assert win.canvas.scale_bar_label.text().endswith(" px")
+        assert win.map_view.scale_bar.text.toPlainText().endswith(" px")
+    finally:
+        mw.update_settings = saved
