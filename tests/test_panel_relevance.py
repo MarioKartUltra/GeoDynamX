@@ -111,3 +111,22 @@ def test_maxima_reveal_the_isolated_box_and_the_figures_the_cascade_only_with_a_
     assert _shown(win, "isolated") and _shown(win, "Figures") and _shown(win, "arrows")
     assert not _shown(win, "wavelet_cascade")           # no microcanonical ladder in the rack
     assert not _shown(win, "Display mask")   # the Raster tab: no mask here
+
+
+def test_a_result_painted_on_its_maxima_hides_the_flat_maxima_colours_and_keeps_the_colormap(window):
+    """The leaders' h-map painted on the chains of the scale shown colours the maxima through the
+    colormap and the stretch; the Maxima and chains swatches and the isolated toggle, whose flat
+    colours sit beneath it, hide, and come back for the dense reach with the maxima on top."""
+    win = window
+    _load(win, np.random.default_rng(0).normal(size=(20, 24)))
+    painted = {"extrema": [_ext()], "h_map": np.zeros((20, 24)), "_painted_on_maxima": True}
+    win._active_result = painted
+    win._refresh_panel_relevance()
+    assert _shown(win, "colormap") and _shown(win, "stretch") and _shown(win, "reconstruct")
+    for key in ("swatches", "swatch:color_extrema", "swatch:color_hchain", "isolated"):
+        assert not _shown(win, key), key
+    assert _shown(win, "arrows") and _shown(win, "knob:point_size")
+    win._active_result = {**painted, "_painted_on_maxima": False}
+    win._refresh_panel_relevance()
+    for key in ("swatches", "swatch:color_extrema", "swatch:color_hchain", "isolated"):
+        assert _shown(win, key), key

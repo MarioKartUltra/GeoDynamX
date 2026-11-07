@@ -3664,6 +3664,10 @@ both ``Canvas`` signals report the
         has_ext = any(len(e.get("x", ())) for e in ext)
         has_lines = has_ext and any(np.any(np.asarray(e.get("line_id", ())) >= 0) for e in ext)
         has_chains = bool(res.get("chains"))
+        # A result painted on its maxima (the leaders' h-map on the chains of the scale shown) is
+        # its own maxima painter: the flat maxima colours sit beneath it and cannot show, so their
+        # swatches and the isolated toggle hide; the colormap and the stretch are the chains' colours.
+        painted = bool(res.get("_painted_on_maxima"))
         overlays = has_ext or has_chains or points
         style = _display_style_of(self.layer)
         shade = single and style["hillshade"]
@@ -3687,14 +3691,14 @@ both ``Canvas`` signals report the
             "center_mode": diverging,
             "colormap": single, "stretch": single, "colorbar": single,
             "reconstruct": res.get("h_map") is not None,
-            "swatches": has_ext or has_chains,
-            "swatch:color_hchain": has_lines, "swatch:color_vtrail": has_chains,
-            "swatch:color_hchain_neg": has_lines and any("sign" in e for e in ext),
-            "swatch:color_extrema": has_ext,
+            "swatches": (has_ext and not painted) or has_chains,
+            "swatch:color_hchain": has_lines and not painted, "swatch:color_vtrail": has_chains,
+            "swatch:color_hchain_neg": has_lines and not painted and any("sign" in e for e in ext),
+            "swatch:color_extrema": has_ext and not painted,
             "swatch:color_arrows": has_ext and "arg" in ext[0] and style["arrows"] != "off",
             "trails": has_chains,
             "arrows": has_ext and "arg" in ext[0],
-            "wavelet_cascade": cascade, "isolated": has_ext,
+            "wavelet_cascade": cascade, "isolated": has_ext and not painted,
             "hillshade": single, "surface": single,
             "depth": single and style["surface"],
             "Display mask": arrangement and (has_chains or has_ext),
