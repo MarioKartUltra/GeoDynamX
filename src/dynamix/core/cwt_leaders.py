@@ -24,36 +24,43 @@ import numpy as np
 
 _KERNELS: dict = {}
 _NEG = -np.inf
+try:                                                        # the parallel range when numba is present
+    from numba import prange
+except Exception:                                           # pragma: no cover
+    prange = range
 
 
 def _disc_max_py(src, R, out):
     """``out[y, x]`` = max of ``src`` over |Δ|² ≤ R² around (y, x), rows outside the image left
-    out. ``src`` holds −inf where a pixel is missing; ``out`` arrives filled with −inf."""
+    out. ``src`` holds −inf where a pixel is missing; ``out`` arrives filled with −inf. The outer
+    loop runs over the output rows, each thread its own rows (``prange``), the chord maxima by
+    van Herk and Gil–Werman as before."""
     ny, nx = src.shape
     r = int(math.floor(R))
-    for dy in range(-r, r + 1):
-        w = int(math.floor(math.sqrt(R * R - dy * dy)))
-        L = 2 * w + 1
-        n = nx + 2 * w
+    n = nx + 2 * r
+    for y in prange(ny):
         pad = np.empty(n, np.float32)
         g = np.empty(n, np.float32)
         h = np.empty(n, np.float32)
-        for y in range(ny):
+        for dy in range(-r, r + 1):
             ys = y + dy
             if ys < 0 or ys >= ny:
                 continue
+            w = int(math.floor(math.sqrt(R * R - dy * dy)))
+            L = 2 * w + 1
+            m = nx + 2 * w
             for i in range(w):
                 pad[i] = _NEG
-                pad[n - 1 - i] = _NEG
+                pad[m - 1 - i] = _NEG
             for i in range(nx):
                 pad[w + i] = src[ys, i]
-            for i in range(n):                       # prefix maximum within each block of L
+            for i in range(m):                       # prefix maximum within each block of L
                 if i % L == 0 or pad[i] > g[i - 1]:
                     g[i] = pad[i]
                 else:
                     g[i] = g[i - 1]
-            for i in range(n - 1, -1, -1):           # suffix maximum within each block of L
-                if i % L == L - 1 or i == n - 1 or pad[i] > h[i + 1]:
+            for i in range(m - 1, -1, -1):           # suffix maximum within each block of L
+                if i % L == L - 1 or i == m - 1 or pad[i] > h[i + 1]:
                     h[i] = pad[i]
                 else:
                     h[i] = h[i + 1]
@@ -69,34 +76,35 @@ def _disc_argmax_py(src, R, out, arg):
     the pixel holding the maximum, the first one met on ties; ``arg`` arrives filled with −1."""
     ny, nx = src.shape
     r = int(math.floor(R))
-    for dy in range(-r, r + 1):
-        w = int(math.floor(math.sqrt(R * R - dy * dy)))
-        L = 2 * w + 1
-        n = nx + 2 * w
+    n = nx + 2 * r
+    for y in prange(ny):
         pad = np.empty(n, np.float32)
         g = np.empty(n, np.float32)
         h = np.empty(n, np.float32)
         gi = np.empty(n, np.int64)
         hi = np.empty(n, np.int64)
-        for y in range(ny):
+        for dy in range(-r, r + 1):
             ys = y + dy
             if ys < 0 or ys >= ny:
                 continue
             base = ys * nx
+            w = int(math.floor(math.sqrt(R * R - dy * dy)))
+            L = 2 * w + 1
+            m = nx + 2 * w
             for i in range(w):
                 pad[i] = _NEG
-                pad[n - 1 - i] = _NEG
+                pad[m - 1 - i] = _NEG
             for i in range(nx):
                 pad[w + i] = src[ys, i]
-            for i in range(n):
+            for i in range(m):
                 if i % L == 0 or pad[i] > g[i - 1]:
                     g[i] = pad[i]
                     gi[i] = base + i - w
                 else:
                     g[i] = g[i - 1]
                     gi[i] = gi[i - 1]
-            for i in range(n - 1, -1, -1):
-                if i % L == L - 1 or i == n - 1 or pad[i] > h[i + 1]:
+            for i in range(m - 1, -1, -1):
+                if i % L == L - 1 or i == m - 1 or pad[i] > h[i + 1]:
                     h[i] = pad[i]
                     hi[i] = base + i - w
                 else:
@@ -115,20 +123,22 @@ def _disc_argmax_py(src, R, out, arg):
 
 def _disc_sum_py(src, finite, R, total, count):
     """``total[y, x]`` = sum of ``src`` and ``count[y, x]`` = number of finite pixels over the disc
-    |Δ|² ≤ R² around (y, x); ``src`` holds 0 where a pixel is missing and ``finite`` 1 or 0."""
+    |Δ|² ≤ R² around (y, x); ``src`` holds 0 where a pixel is missing and ``finite`` 1 or 0. The
+    outer loop runs over the output rows (``prange``), the chord sums by prefix sums."""
     ny, nx = src.shape
     r = int(math.floor(R))
-    for dy in range(-r, r + 1):
-        w = int(math.floor(math.sqrt(R * R - dy * dy)))
-        L = 2 * w + 1
-        n = nx + 2 * w
+    n = nx + 2 * r
+    for y in prange(ny):
         cs = np.zeros(n + 1, np.float64)
         cc = np.zeros(n + 1, np.int64)
-        for y in range(ny):
+        for dy in range(-r, r + 1):
             ys = y + dy
             if ys < 0 or ys >= ny:
                 continue
-            for i in range(n):
+            w = int(math.floor(math.sqrt(R * R - dy * dy)))
+            L = 2 * w + 1
+            m = nx + 2 * w
+            for i in range(m):
                 inside = w <= i < w + nx
                 cs[i + 1] = cs[i] + (src[ys, i - w] if inside else 0.0)
                 cc[i + 1] = cc[i] + (finite[ys, i - w] if inside else 0)
@@ -138,7 +148,8 @@ def _disc_sum_py(src, finite, R, total, count):
 
 
 def _kernels() -> dict:
-    """Lazily njit(cache=True)-compile the disc kernels; the Python bodies when numba is absent."""
+    """Lazily njit(cache=True, parallel=True)-compile the disc kernels, the output rows spread
+    over the cores; the Python bodies when numba is absent."""
     if not _KERNELS:
         try:
             from numba import njit
@@ -147,9 +158,9 @@ def _kernels() -> dict:
             _KERNELS["argmax"] = _disc_argmax_py
             _KERNELS["sum"] = _disc_sum_py
         else:
-            _KERNELS["max"] = njit(cache=True)(_disc_max_py)
-            _KERNELS["argmax"] = njit(cache=True)(_disc_argmax_py)
-            _KERNELS["sum"] = njit(cache=True)(_disc_sum_py)
+            _KERNELS["max"] = njit(cache=True, parallel=True)(_disc_max_py)
+            _KERNELS["argmax"] = njit(cache=True, parallel=True)(_disc_argmax_py)
+            _KERNELS["sum"] = njit(cache=True, parallel=True)(_disc_sum_py)
     return _KERNELS
 
 
