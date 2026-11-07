@@ -2558,7 +2558,7 @@ def _cached_stage(stage, key_dict, out_dir, field_name, compute_fn, save_fn, loa
 
 
 def _run_wtmm2d_scalar(field, resolved: dict, *, out_dir, backend, progress,
-                       cancel=None, stage_cache=None, defer_partition=False) -> dict:
+                       cancel=None, stage_cache=None, defer_partition=False, extrema_only=False) -> dict:
     backend = backend if backend is not None else get_backend("python")
     field_hash = _field_data_hash(field)
     scales = compute_scales2d(resolved["n_oct"], resolved["n_voice"], resolved["a_min"])
@@ -2743,6 +2743,13 @@ def _run_wtmm2d_scalar(field, resolved: dict, *, out_dir, backend, progress,
                              floors=floors)
 
     _ck()
+    if extrema_only:
+        # The per-scale maxima alone (the CWT leaders' maxima measure): no maxima lines, no tables.
+        out = {"chains": [], "extrema": extrema, "scales": scales, "hd_std": None, "hd_cmax": None,
+               "npz_path": None, "params": resolved, "cache_hits": cache_hits}
+        if border_info is not None:
+            out["_border_cut"] = border_info
+        return out
     chains = run_stage("chains", chains_key, out_dir, field.name, compute_chains,
                         _save_chains, lambda p: _load_chains(p, scales),
                         cache_hits, progress)
@@ -2857,8 +2864,13 @@ def _json_safe_params(resolved: dict) -> dict:
 
 
 def run_wtmm2d(field, params: dict, *, out_dir=None, backend=None, progress=None,
-               cancel=None, stage_cache=None, defer_partition=False) -> dict:
+               cancel=None, stage_cache=None, defer_partition=False, extrema_only=False) -> dict:
     """Staged pipeline orchestrator (pure, headless): cwt -> extrema -> chains -> partition.
+
+    ``extrema_only`` stops after the extrema stage (the Border cut applied): the per-scale maxima
+    a consumer wants without the maxima lines and the partition tables, such as the CWT leaders'
+    maxima measure; the result then carries ``extrema``, ``scales``, ``params`` and ``cache_hits``,
+    with ``chains`` empty and no tables.
 
     Resolves ``params`` against the contract defaults (see
     :data:`_WTMM2D_PARAM_DEFAULTS`) -- ``mode="scalar"``, ``svd_mode="sigma_max"``,
@@ -2950,7 +2962,7 @@ def run_wtmm2d(field, params: dict, *, out_dir=None, backend=None, progress=None
         )
     return _run_wtmm2d_scalar(field, resolved, out_dir=out_dir, backend=backend,
                               progress=progress, cancel=cancel, stage_cache=stage_cache,
-                              defer_partition=defer_partition)
+                              defer_partition=defer_partition, extrema_only=extrema_only)
 
 
 def cwt2d_scalar(image, scales, *, wavelet: str = "gaussian", pad: int = 32,

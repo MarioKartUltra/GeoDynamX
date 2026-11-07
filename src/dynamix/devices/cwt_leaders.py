@@ -175,8 +175,10 @@ class CwtLeaders:
         measured = mod
         maxima_hits: set = set()
         if params["measure"] == "wtmm":
+            # the per-scale maxima alone: the WTMM's extrema stage off the shared CWT stage, without the
+            # maxima lines and the partition tables the device never reads
             res = run_wtmm2d(field, dict(backend, **{k: params[k] for k in _MAXIMA}), progress=progress,
-                             cancel=cancel, stage_cache=stage_cache)
+                             cancel=cancel, stage_cache=stage_cache, extrema_only=True)
             maxima_hits = set(res.get("cache_hits", ()))
             measured = np.full(mod.shape, np.nan, dtype=np.float32)
             for i, ext in enumerate(res["extrema"][:len(scales)]):

@@ -657,3 +657,31 @@ def test_on_the_maxima_measure_the_h_map_paints_the_chains_and_the_reach_is_a_vi
     every = dev.compute(_field(fbm2d(64, 0.5, seed=24)), _params(dev, p=0.0))
     assert every["_support"] is None and every["record"]["paint"] == "every pixel"
     assert dev.view(every, {**_params(dev, p=0.0), "paint": "reach"}) is every   # no maxima: nothing to switch
+
+
+def test_the_maxima_measure_takes_the_extrema_alone_and_the_method_is_a_view_through_the_engine(builtins, monkeypatch):
+    """On the maxima measure the device needs the per-scale maxima only: the WTMM runs its CWT and
+    extrema stages off the shared stage cache and never links the maxima lines nor builds the
+    partition tables; a Method switch through the engine is a view on the cached result, and a
+    change of p recomputes the leaders without a second CWT."""
+    from conftest import make_field, make_layer
+    from dynamix.core import wtmm_backend as backend_module
+    from dynamix.engine.cache import Cache
+    from dynamix.engine.resolve import resolve
+
+    def refuse(*_a, **_k):
+        raise AssertionError("the maxima measure must not link maxima lines or build partition tables")
+    monkeypatch.setattr(backend_module.PythonWTMMBackend, "chains2d", refuse)
+    monkeypatch.setattr(backend_module.PythonWTMMBackend, "partition2d", refuse)
+    field = make_field(fbm2d(128, 0.5, seed=31))
+    P = {"wavelet": "gaussian", "n_oct": 3, "a_min": 1.0, "edge": "reflect", "p": 2.0, "measure": "wtmm"}
+    cache = Cache()
+    res = resolve(make_layer(("cwt_leaders", P)), field, cache).result
+    assert res["record"]["measure"] == "wtmm" and res["_support"] is not None and res["chains"] == []
+    viewed = resolve(make_layer(("cwt_leaders", {**P, "method": "p-leaders"})), field, cache).result
+    assert viewed["params"]["method"] == "p-leaders" and viewed["_leaders"] is res["_leaders"]    # a cache hit, viewed
+    assert viewed["hd_std"]["set"] == "cwt-p-leaders"
+    again = resolve(make_layer(("cwt_leaders", {**P, "p": 3.0})), field, cache).result
+    assert again["record"]["p"] == 3.0 and again["_leaders"] is not res["_leaders"]
+    assert "cwt" in again["record"]["cwt_cache_hits"] and "cwt" in again["record"]["maxima_cache_hits"]
+    assert "extrema" in again["record"]["maxima_cache_hits"]                     # the maxima stage, served again
