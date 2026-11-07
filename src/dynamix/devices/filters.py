@@ -66,6 +66,15 @@ class ScaleSelect:
         out = dict(result)
         out["extrema"] = [layers[idx]]
         out["_scale_idx"] = idx
+        # A result whose rasters have a view per level (the CWT leaders' h-map painted on the scale
+        # shown) names its device under ``_level_device``; its ``level_view`` gives the level's.
+        device_name = result.get("_level_device")
+        if device_name:
+            from dynamix.model.device import DEVICES
+
+            hook = getattr(DEVICES.get(device_name), "level_view", None)
+            if hook is not None:
+                out.update(hook(result, idx))
         # Geometry-reuse anchor: downstream filters mint a NEW extrema dict on every tweak, so
         # identity-keyed geometry caches always miss. This is the id-STABLE unfiltered layer (the
         # cached transform's own object) -- the canvas orders its chains once under this key and

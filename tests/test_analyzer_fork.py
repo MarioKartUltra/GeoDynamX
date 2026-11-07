@@ -212,7 +212,7 @@ def test_derived_shipping_is_the_table_apart_from_the_readers_of_chains_and_alph
         return tuple(out)
 
     expected = dict(_CONSUMER_PRODUCERS)
-    for c in ("chain_holder", "chain_modulus", "chain_length", "chain_classify", "group_paint",
+    for c in ("chain_holder", "chain_modulus", "chain_length", "chain_line", "chain_classify", "group_paint",
               "group_filter", "chain_topology", "min_vchains"):
         expected[c] = ("wtmm2d", "wtmm2d_roi")
     expected["hline_holder"] = ("mz_edges",)

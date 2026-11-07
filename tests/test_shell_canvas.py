@@ -1607,6 +1607,24 @@ def test_the_extrema_colour_paints_every_maximum_pixel_and_isolated_ones_hide_by
     assert tuple(canvas.isolated_raster_item.image[40, 5, :3]) == (0, 0, 255)
 
 
+def test_a_result_painted_on_its_maxima_puts_the_flat_maxima_beneath_it(qtbot):
+    """The leaders' h-map painted on the chains of the scale shown is its own maxima painter: the
+    flat maxima rasters go beneath such a result (showing only where it has no reading) and come
+    back above an ordinary one."""
+    from dynamix.shell.canvas import Canvas
+
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.set_field(np.zeros((64, 64)))
+    canvas.set_result(_synthetic_result(), 0)
+    assert canvas.extrema_raster_item.zValue() >= canvas.image_item.zValue()
+    canvas.set_result({**_synthetic_result(), "_painted_on_maxima": True}, 0)
+    assert canvas.extrema_raster_item.zValue() < canvas.image_item.zValue()
+    assert canvas.isolated_raster_item.zValue() < canvas.image_item.zValue()
+    canvas.set_result(_synthetic_result(), 0)
+    assert canvas.extrema_raster_item.zValue() >= canvas.image_item.zValue()
+
+
 def test_the_canvas_pens_follow_the_applied_theme(qtbot):
     """The V-trail, ROI-bounds and seam pens are Theme-Rule carve-outs whose values come from the
     theme's amber and seam roles: they follow the theme applied, not the module constants."""

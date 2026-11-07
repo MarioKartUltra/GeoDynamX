@@ -360,8 +360,20 @@ class CwtLeaders:
             "_leaders": leaders, "_p_leaders": p_leaders, "_sup_scale": sup_scale, "_valid": valid, "_radii": radii,
             "_fit": list(fit), "_support": support, "_reach": (h_map_reach, r2_map_reach),
             "_frame": getattr(field, "frame", None), "_shape": tuple(values.shape),
+            "_level_device": self.name, "_painted_on_maxima": bool(on_maxima and record["paint"] == "chains"),
             "record": record, "warnings": warnings,
         }
+
+    def level_view(self, result: dict, idx: int) -> dict:
+        """The scale step's view of the level ``idx``: on the maxima measure under Paint = chains the
+        h-map paints the maxima of the scale shown (the reach read at them), so the painted skeleton
+        follows the Transport; nothing to change otherwise."""
+        support = result.get("_support")
+        if support is None or not result.get("_painted_on_maxima") or result.get("_reach") is None:
+            return {}
+        idx = int(np.clip(int(idx), 0, len(support) - 1))
+        h_map, r2_map = _on_chains(*result["_reach"], support[idx])
+        return {"h_map": h_map, "r2_map": r2_map}
 
     def wavelet_profile(self, params: dict, scale_px: float, level: int):
         """The analysing wavelet's section and λ* at ``scale_px`` (the wavelet scale bar and the
@@ -505,6 +517,7 @@ class CwtLeaders:
                 self._structure_table(result["samples"], _SET_OF[method])
             views[key] = {**result, "h_map": h_map, "r2_map": r2_map, "hd_std": hd, "hd_cmax": hd,
                           "hd_source": _HD_SOURCE_OF[method], "_reach": reach,
+                          "_painted_on_maxima": bool(on_maxima and paint == "chains"),
                           "record": {**result["record"], "h_from": method,
                                      "paint": paint if on_maxima else "every pixel"},
                           "params": {**result["params"], "method": method, "paint": paint}}

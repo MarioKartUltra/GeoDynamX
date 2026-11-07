@@ -2917,6 +2917,12 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # tagged maxima line takes the group's colour, pixel by pixel.
         self._maxima_groups = _group_pixels(result, scale_idx, ext, nx_r)
         self._paint_maxima_rasters()
+        # A result painted on its maxima (the leaders' h-map on the chains of the scale shown) is
+        # its own maxima painter: the flat maxima rasters go beneath it and show only where it has
+        # no reading, instead of covering its colours with a second skeleton.
+        z = self.image_item.zValue() - 0.5 if result.get("_painted_on_maxima") else 0.0
+        self.extrema_raster_item.setZValue(z)
+        self.isolated_raster_item.setZValue(z)
 
         # Split by `tags` -- see the docstring above for why. `chain.get("tags")` is absent on
         # every pre-Task-4 chain, so `seam_chains` is empty and `plain_chains == chains` there.

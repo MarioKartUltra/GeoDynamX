@@ -680,6 +680,20 @@ def test_on_the_maxima_measure_the_h_map_paints_the_chains_and_the_reach_is_a_vi
     every = dev.compute(_field(fbm2d(64, 0.5, seed=24)), _params(dev, p=0.0))
     assert every["_support"] is None and every["record"]["paint"] == "every pixel"
     assert dev.view(every, {**_params(dev, p=0.0), "paint": "reach"}) is every   # no maxima: nothing to switch
+    # The painted h-map follows the Transport: the scale step takes the device's view of the level,
+    # the reach read at the maxima of the scale shown, so the one skeleton on screen is that scale's;
+    # the views mark themselves painted on their maxima for the canvas, the reach and the dense
+    # measure do not.
+    from dynamix.devices.filters import ScaleSelect
+    assert res["_painted_on_maxima"] is True and res["_level_device"] == "cwt_leaders"
+    at2 = dev.level_view(res, 2)
+    assert np.array_equal(np.isfinite(at2["h_map"]), support[2] & np.isfinite(reach_h))
+    assert np.allclose(at2["h_map"][support[2]], reach_h[support[2]], equal_nan=True)
+    shown = ScaleSelect().apply(res, {"scale_idx": 2})
+    assert np.array_equal(np.isfinite(shown["h_map"]), np.isfinite(at2["h_map"])) and shown["_scale_idx"] == 2
+    assert v["_painted_on_maxima"] is False and dev.level_view(v, 2) == {}
+    assert every["_painted_on_maxima"] is False and dev.level_view(every, 1) == {}
+    assert np.array_equal(np.isfinite(ScaleSelect().apply(v, {"scale_idx": 2})["h_map"]), np.isfinite(reach_h))
 
 
 def test_the_maxima_measure_takes_the_extrema_alone_and_the_method_is_a_view_through_the_engine(builtins, monkeypatch):
