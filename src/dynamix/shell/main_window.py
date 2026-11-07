@@ -1639,6 +1639,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._skeleton_button.clicked.connect(self._on_skeleton_button_clicked)
         self.right_panel.add_section("Skeleton", self._skeleton_button)
         self._refresh_skeleton_button()
+        self._refresh_skeleton_dialog()
 
         # The interactive multifractal-spectrum fitter -- the Skeleton
         # section's shape exactly (a single button; everything else lives in its own floating
@@ -3340,6 +3341,49 @@ both ``Canvas`` signals report the
         self._topology_panel.set_chain_graph_count(len(topo.edges) if built else None)
 
     # -- skeleton dialog -------------------------------------------
+    def _skeleton_lines(self) -> list:
+        """The active chain's Skeleton line steps (spec 50 §3.1), each with its step index and the
+        parameters the dialog draws and writes; bypassed steps left out."""
+        names = getattr(self, "_names", None) or []
+        params = getattr(self, "_params", None) or []
+        bypassed = getattr(self, "_bypassed", None) or [False] * len(names)
+        return [{"step": i, "slope": float(params[i].get("slope", 0.0)),
+                 "intercept": float(params[i].get("intercept", 0.0)),
+                 "side": str(params[i].get("side", "slower")), "group": str(params[i].get("group", "") or "")}
+                for i, name in enumerate(names) if name == "chain_line" and not bypassed[i]]
+
+    def _on_skeleton_line_changed(self, step: int, slope: float, intercept: float) -> None:
+        """A reference line dragged in the dialog: the Skeleton line step takes the new exponent and
+        intercept through the knob path, as a turned knob would."""
+        if self.layer is None or step >= len(getattr(self, "_names", ()) or ()):
+            return
+        self._on_param_changed(int(step), "slope", float(slope))
+        self._on_param_changed(int(step), "intercept", float(intercept))
+
+    def _on_skeleton_line_requested(self, side: str, slope: float, intercept: float) -> None:
+        """"Add reference line" in the dialog: a Skeleton line step at the end of the chain, seeded
+        from the data, tagging the ``side``."""
+        if self.layer is None or self.strips is None:
+            return
+        before = len(self._names)
+        self.add_device("chain_line")
+        if len(self._names) <= before:
+            return
+        slot = len(self._names) - 1
+        for name, value in (("side", str(side)), ("slope", float(slope)), ("intercept", float(intercept))):
+            self._set_step_param_silently(slot, name, value)
+        self._on_param_changed(slot, "action", "tag")
+
+    def _refresh_skeleton_dialog(self) -> None:
+        """An open skeleton dialog follows the active result: the new chains and the chain's
+        Skeleton line steps, in the same window."""
+        dialog = self._skeleton_dialog
+        if dialog is None:
+            return
+        chains = self._active_result.get("chains") if self._active_result is not None else None
+        if chains:
+            dialog.set_chains(chains, self._skeleton_lines())
+
     def _refresh_skeleton_button(self) -> None:
         """Enable/disable "Skeleton plot…" off the ACTIVE layer's own latest result
         (``self._active_result``, the exact field ``_refresh_topology_panel`` already reads) --
@@ -3390,8 +3434,10 @@ both ``Canvas`` signals report the
             return          # the button is disabled in this state -- a defensive no-op
         if self._skeleton_dialog is not None:
             self._skeleton_dialog.close()
-        dialog = SkeletonDialog(chains, self._skeleton_px_size(), parent=self)
+        dialog = SkeletonDialog(chains, self._skeleton_px_size(), parent=self, lines=self._skeleton_lines())
         dialog.selectionRequested.connect(self._on_skeleton_selection_requested)
+        dialog.lineChanged.connect(self._on_skeleton_line_changed)
+        dialog.lineRequested.connect(self._on_skeleton_line_requested)
         self._skeleton_dialog = dialog
         self._push_skeleton_selection()      # seed it with whatever is already selected
         dialog.show()
@@ -5475,6 +5521,7 @@ both ``Canvas`` signals report the
         # a project's stale links from BEFORE this open never linger on screen either.
         self._refresh_topology_panel()
         self._refresh_skeleton_button()
+        self._refresh_skeleton_dialog()
         self._refresh_spectrum_button()
         self._refresh_dh_button()
         self._refresh_samples_buttons()
@@ -9134,6 +9181,7 @@ both ``Canvas`` signals report the
         self._feed_map_bar()                   # whichever tab is up: a stale bar never lingers
         self._refresh_topology_panel()
         self._refresh_skeleton_button()
+        self._refresh_skeleton_dialog()
         self._refresh_spectrum_button()
         self._refresh_dh_button()
         self._refresh_samples_buttons()

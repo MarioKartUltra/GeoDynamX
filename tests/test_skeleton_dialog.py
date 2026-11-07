@@ -361,3 +361,87 @@ def test_a_light_ground_never_takes_a_white_centred_map():
     for theme in (RESTRAINED_DARK, load_theme("light"), load_theme("mid_grey")):
         centre = pg.colormap.get(_colour_map(theme)).map(np.array([0.5]), mode="byte")[0, :3]
         assert contrast(theme.ground, "#%02x%02x%02x" % tuple(centre)) >= 3.0, theme.name
+
+
+# ------------------------------------------------- the segmentation (spec 50 §3.3): groups, reference lines, seeds
+
+def _two_populations():
+    """Twelve lines decaying as a^0 and twelve as a^{-0.7}, the first group tagged like a Skeleton
+    line tags them."""
+    lines = [_chain(6, 0.0, seed=2000 + i) for i in range(12)] + [_chain(6, -0.7, seed=3000 + i) for i in range(12)]
+    for ch in lines[:12]:
+        ch["tags"] = ["group:edge"]
+        ch["group_color"] = (220, 60, 60)
+    return lines
+
+
+def test_colour_by_group_draws_each_group_in_its_colour_and_the_rest_muted(qtbot):
+    dialog = SkeletonDialog(_two_populations())
+    qtbot.addWidget(dialog)
+    assert dialog.groups() == {"edge": 12, "": 12}
+    assert "12 in edge" in dialog.readout.text() and "12 untagged" in dialog.readout.text()
+    dialog.colour_combo.setCurrentText("group")
+    assert list(dialog._group_items) == [(220, 60, 60)]
+    assert len(_runs_of(dialog._group_items[(220, 60, 60)])) == 12 and len(_runs_of(dialog._unfit_item)) == 12
+    assert all(len(_runs_of(item)) == 0 for item in dialog._bin_items)
+    dialog.colour_combo.setCurrentText("slope")
+    assert len(_runs_of(dialog._group_items[(220, 60, 60)])) == 0 and len(_drawn_runs(dialog)) == 24
+
+
+def test_the_seed_sits_in_the_valley_between_two_populations_and_at_the_median_of_one(qtbot):
+    two = SkeletonDialog(_two_populations())
+    qtbot.addWidget(two)
+    assert -0.6 < two.seed_slope() < -0.1
+    one = SkeletonDialog([_chain(6, 0.3, seed=i) for i in range(20)])
+    qtbot.addWidget(one)
+    assert one.seed_slope() == pytest.approx(0.3, abs=0.05)
+    # the intercept seed: the median end point less the slope's share, log₂ M(a_max) − h_s log₂ a_max
+    flat = SkeletonDialog([_chain(6, 0.0, seed=i) for i in range(20)])
+    qtbot.addWidget(flat)
+    assert flat.seed_intercept(0.0) == pytest.approx(0.0, abs=0.05)
+    assert flat.seed_intercept(-0.5) == pytest.approx(2.5, abs=0.05)
+
+
+def test_add_reference_line_asks_for_the_slower_side_first_then_the_faster(qtbot):
+    dialog = SkeletonDialog(_two_populations())
+    qtbot.addWidget(dialog)
+    with qtbot.waitSignal(dialog.lineRequested) as got:
+        dialog.add_line_button.click()
+    side, slope, intercept = got.args
+    assert side == "slower" and -0.6 < slope < -0.1 and np.isfinite(intercept)
+    second = SkeletonDialog(_two_populations(), lines=[{"step": 2, "slope": -0.35, "intercept": 0.0, "side": "slower"}])
+    qtbot.addWidget(second)
+    with qtbot.waitSignal(second.lineRequested) as got:
+        second.add_line_button.click()
+    assert got.args[0] == "faster"
+
+
+def test_a_reference_line_is_a_draggable_segment_whose_drag_end_reports_slope_and_intercept(qtbot):
+    from PySide6 import QtCore
+    lines = [{"step": 3, "slope": -0.4, "intercept": 5.0, "side": "faster", "group": "quiet"}]
+    dialog = SkeletonDialog(_two_populations(), lines=lines)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert len(dialog._rois) == 1 and "faster: h_s = -0.40, log₂ M_s = 5.00" in dialog.readout.text()
+    roi = dialog._rois[0]
+    slope, intercept = dialog.line_of(roi)
+    assert slope == pytest.approx(-0.4, abs=1e-6) and intercept == pytest.approx(5.0, abs=1e-6)
+    handles = roi.getHandles()
+    roi.movePoint(handles[1], QtCore.QPointF(5.0, 4.0), finish=False)        # parent (view) coordinates
+    with qtbot.waitSignal(dialog.lineChanged) as got:
+        roi.sigRegionChangeFinished.emit(roi)
+    step, new_slope, new_intercept = got.args
+    assert step == 3 and new_slope == pytest.approx((4.0 - 5.0) / 5.0, abs=1e-6) and new_intercept == pytest.approx(5.0, abs=1e-6)
+    assert "faster: h_s = -0.20" in dialog.readout.text()
+    dialog._normalize_check.setChecked(True)
+    assert not roi.isVisible()
+    dialog.set_chains(_two_populations()[:12], lines=[])
+    assert dialog._rois == [] and dialog.groups() == {"edge": 12} and len(dialog._chains) == 12
+
+
+def test_a_pixel_size_offsets_the_reference_line_but_not_its_reported_slope_and_intercept(qtbot):
+    lines = [{"step": 0, "slope": 0.5, "intercept": 1.0, "side": "slower"}]
+    dialog = SkeletonDialog(_two_populations(), px_size=4.0, lines=lines)
+    qtbot.addWidget(dialog)
+    slope, intercept = dialog.line_of(dialog._rois[0])
+    assert slope == pytest.approx(0.5, abs=1e-6) and intercept == pytest.approx(1.0, abs=1e-6)

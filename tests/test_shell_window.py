@@ -2261,3 +2261,16 @@ def test_open_takes_several_files_at_once(window, tmp_path, monkeypatch):
     window._on_open_clicked()
     assert len(window.project.sources) == 2
     assert window.field is not None and list(window.project.sources)[-1] == window.layer.source_id
+
+
+def test_the_window_lists_its_skeleton_line_steps_for_the_dialog(qtbot, clean_registry):
+    """The dialog's reference lines are the chain's Skeleton line steps, bypassed ones left out."""
+    from dynamix.shell.main_window import MainWindow
+
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win._names = ["wtmm2d", "chain_line", "chain_holder", "chain_line"]
+    win._params = [{}, {"slope": -0.4, "intercept": 5.2, "side": "faster", "group": "quiet"}, {"cutoff": 0.0},
+                   {"slope": 0.25, "intercept": 5.2, "side": "slower", "group": ""}]
+    win._bypassed = [False, False, False, True]
+    assert win._skeleton_lines() == [{"step": 1, "slope": -0.4, "intercept": 5.2, "side": "faster", "group": "quiet"}]

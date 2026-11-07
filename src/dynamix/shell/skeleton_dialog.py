@@ -141,15 +141,33 @@ class SkeletonDialog(QtWidgets.QDialog):
     #: Chain indices (into the ``chains`` list this dialog was built with) whose OLS h falls in
     #: [h_lo, h_hi] -- emitted by a "Select h-range" click.
     selectionRequested = QtCore.Signal(list)
+    #: A reference line's drag finished: the Skeleton line step's index in the layer's chain, the
+    #: new slope (the reference exponent h_s) and intercept (log₂ M_s), in the chains' own units.
+    lineChanged = QtCore.Signal(int, float, float)
+    #: "Add reference line" clicked: the side to tag and the seeds, slope from the valley of the
+    #: lines' own exponents and intercept from their end points (spec 50 §3.3, §4c).
+    lineRequested = QtCore.Signal(str, float, float)
 
-    def __init__(self, chains, px_size: float | None = None, parent=None):
+    def __init__(self, chains, px_size: float | None = None, parent=None, lines=None):
         super().__init__(parent, TOOL_WINDOW)
         show_while_inactive(self)
         self.setModal(False)
-        self._chains = list(chains)
         self._px_log2 = math.log2(px_size) if px_size else 0.0
         self._normalize = False
         self._selected: set[int] = set()
+        self._colour_mode = "slope"
+        self._lines: list = [dict(line) for line in (lines or ())]
+        self._rois: list = []
+        self._group_items: dict = {}
+        self._take_chains(chains)
+        self._build_ui()
+        self._init_static_plot()
+        self._draw_reference_lines()
+        self._update_axis_labels()
+        self._update_readout()
+
+    def _take_chains(self, chains) -> None:
+        self._chains = list(chains)
         self._h = chain_stats.stats_for(self._chains, "ols")
         finite = self._h[np.isfinite(self._h)]
         self._h_lo = float(finite.min()) if finite.size else -1.0
@@ -158,9 +176,20 @@ class SkeletonDialog(QtWidgets.QDialog):
         self._drawn_n = min(n, MAX_DRAWN)
         cap_note = f" [capped from {n}]" if n > MAX_DRAWN else ""
         self.setWindowTitle(f"WTMM skeleton — log₂ scale vs log₂|W|{cap_note}")
-        self._build_ui()
+
+    def set_chains(self, chains, lines=None) -> None:
+        """The layer landed anew (a reference line moved, a filter changed): the same window takes
+        the new chains and the chain's Skeleton line steps, keeps its mode and its view."""
+        self._take_chains(chains)
+        self._lines = [dict(line) for line in (lines or ())]
+        self._selected = set()
+        for item in (*self._bin_items, self._unfit_item, self._highlight_item, *self._group_items.values()):
+            self._main.removeItem(item)
+        self._group_items = {}
+        self._hist.removeItem(self._hist_item)
         self._init_static_plot()
-        self._update_axis_labels()
+        self._draw_reference_lines()
+        self._update_readout()
 
     def _build_ui(self) -> None:
         theme = current()
@@ -210,7 +239,29 @@ class SkeletonDialog(QtWidgets.QDialog):
         controls.addWidget(self._select_button)
         controls.addStretch(1)
         layout.addLayout(controls)
-        fit_to_screen(self, 960, 560)
+        # The segmentation row (spec 50 §3.3): colour the lines by their group, add a reference line
+        # seeded from the data; the lines themselves are the draggable ROIs on the plot.
+        seg = QtWidgets.QHBoxLayout()
+        seg.addWidget(QtWidgets.QLabel("Colour by"))
+        self.colour_combo = QtWidgets.QComboBox()
+        self.colour_combo.addItems(["slope", "group"])
+        self.colour_combo.setToolTip("slope: each line's own Hölder exponent on the colour bar; group: the group a "
+                                     "Skeleton line or a group painter tagged the line with, grey where none")
+        self.colour_combo.currentTextChanged.connect(self._on_colour_mode)
+        seg.addWidget(self.colour_combo)
+        self.add_line_button = QtWidgets.QPushButton("Add reference line")
+        self.add_line_button.setToolTip("Append a Skeleton line step to the layer's chain, its exponent seeded from the "
+                                        "valley between the two populations of the lines' own exponents (the median when "
+                                        "there is one population) and its intercept from the lines' end points; the first "
+                                        "tags the lines decaying slower than it, the second the ones decaying faster")
+        self.add_line_button.clicked.connect(self._on_add_line)
+        seg.addWidget(self.add_line_button)
+        seg.addStretch(1)
+        layout.addLayout(seg)
+        self.readout = QtWidgets.QLabel("")
+        self.readout.setWordWrap(True)
+        layout.addWidget(self.readout)
+        fit_to_screen(self, 960, 620)
 
     def _make_h_spin(self) -> QtWidgets.QDoubleSpinBox:
         """EQ§4's own spin shape: 3 decimals, range padded ±1.0 past the data's own finite
@@ -277,11 +328,160 @@ class SkeletonDialog(QtWidgets.QDialog):
 
     def _update_geometry(self) -> None:
         drawn = np.arange(self._drawn_n)
-        for b, item in enumerate(self._bin_items):
-            item.setData(*self._polylines(drawn[self._bin_of == b]))
-        self._unfit_item.setData(*self._polylines(drawn[self._bin_of < 0]))
+        if self._colour_mode == "group":
+            # One item per group colour; the lines of no group on the muted item; the slope bins empty.
+            for item in self._bin_items:
+                item.setData([], [])
+            by_colour: dict = {}
+            loose = []
+            for i in drawn:
+                ch = self._chains[i]
+                tags = [str(t) for t in (ch.get("tags") or ()) if str(t).startswith("group:")]
+                if tags:
+                    colour = tuple(int(v) for v in (ch.get("group_color") or (128, 128, 128)))
+                    by_colour.setdefault(colour, []).append(i)
+                else:
+                    loose.append(i)
+            for colour in list(self._group_items):
+                if colour not in by_colour:
+                    self._main.removeItem(self._group_items.pop(colour))
+            for colour, indices in by_colour.items():
+                item = self._group_items.get(colour)
+                if item is None:
+                    item = pg.PlotDataItem(pen=pg.mkPen(pg.mkColor(*colour), width=_LINE_WIDTH), connect="finite",
+                                           antialias=True)
+                    self._main.addItem(item)
+                    self._group_items[colour] = item
+                item.setData(*self._polylines(np.asarray(indices, dtype=int)))
+            self._unfit_item.setData(*self._polylines(np.asarray(loose, dtype=int)))
+        else:
+            for item in self._group_items.values():
+                item.setData([], [])
+            for b, item in enumerate(self._bin_items):
+                item.setData(*self._polylines(drawn[self._bin_of == b]))
+            self._unfit_item.setData(*self._polylines(drawn[self._bin_of < 0]))
         self._update_highlight()
         self._main.autoRange()
+
+    # -- the segmentation (spec 50 §3.3) ----------------------------------------------------
+
+    def _on_colour_mode(self, mode: str) -> None:
+        self._colour_mode = str(mode)
+        self._update_geometry()
+
+    def groups(self) -> dict:
+        """``{group name: count}`` over every chain, from the ``group:`` tags; the untagged count under
+        the empty name."""
+        counts: dict = {}
+        for ch in self._chains:
+            names = [str(t)[len("group:"):] for t in (ch.get("tags") or ()) if str(t).startswith("group:")]
+            if names:
+                for name in names:
+                    counts[name] = counts.get(name, 0) + 1
+            else:
+                counts[""] = counts.get("", 0) + 1
+        return counts
+
+    def seed_slope(self) -> float:
+        """The reference exponent the data suggests: the valley between the two most populated modes
+        of the lines' own exponents when there are two, the median otherwise (spec 50 §4c)."""
+        h = self._h[np.isfinite(self._h)]
+        if h.size == 0:
+            return 0.0
+        if h.size < 8:
+            return float(np.median(h))
+        lo, hi = np.percentile(h, [2, 98])
+        if hi <= lo:
+            return float(np.median(h))
+        counts, edges = np.histogram(h, bins=24, range=(lo, hi))
+        centres = 0.5 * (edges[1:] + edges[:-1])
+        smooth = np.convolve(counts, np.ones(3) / 3.0, mode="same")
+        peaks = [i for i in range(1, smooth.size - 1) if smooth[i] >= smooth[i - 1] and smooth[i] >= smooth[i + 1]
+                 and smooth[i] > 0.1 * smooth.max()]
+        if len(peaks) < 2:
+            return float(np.median(h))
+        top = sorted(sorted(peaks, key=lambda i: smooth[i], reverse=True)[:2])
+        between = smooth[top[0]:top[1] + 1]
+        low = np.flatnonzero(between <= between.min() + 1e-12)        # the floor between the modes, its middle
+        valley = top[0] + int(low[len(low) // 2])
+        return float(centres[valley])
+
+    def seed_intercept(self, slope: float) -> float:
+        """log₂ M_s for ``slope``: the median over the lines of log₂ M(a_max) − slope · log₂ a_max."""
+        ends = []
+        for ch in self._chains:
+            ls = np.asarray(ch.get("log2_scales", ()), dtype=np.float64)
+            lm = np.asarray(ch.get("log2_mod", ()), dtype=np.float64)
+            ok = np.isfinite(ls) & np.isfinite(lm)
+            if ok.any():
+                k = int(np.flatnonzero(ok)[-1])
+                ends.append(float(lm[k] - slope * ls[k]))
+        return float(np.median(ends)) if ends else 0.0
+
+    def _on_add_line(self) -> None:
+        sides = [str(line.get("side")) for line in self._lines]
+        side = "faster" if "slower" in sides and "faster" not in sides else "slower"
+        slope = self.seed_slope()
+        self.lineRequested.emit(side, slope, self.seed_intercept(slope))
+
+    def _draw_reference_lines(self) -> None:
+        """One draggable segment per Skeleton line step, in the side's colour, spanning the drawn
+        scales; its drag end emits :attr:`lineChanged` with the slope and intercept in the chains'
+        own units (the plot's x carries the pixel-size offset, taken off here)."""
+        from dynamix.devices.chain_filters import _LINE_COLORS
+
+        for roi in self._rois:
+            self._main.removeItem(roi)
+        self._rois = []
+        if not self._lines:
+            return
+        xs = np.concatenate([np.asarray(ch.get("log2_scales", ()), dtype=np.float64) for ch in self._chains]
+                            or [np.array([0.0, 1.0])])
+        xs = xs[np.isfinite(xs)]
+        x0, x1 = (float(xs.min()), float(xs.max())) if xs.size else (0.0, 1.0)
+        if x1 <= x0:
+            x1 = x0 + 1.0
+        for line in self._lines:
+            slope, intercept = float(line.get("slope", 0.0)), float(line.get("intercept", 0.0))
+            colour = _LINE_COLORS.get(str(line.get("side", "slower")), (200, 200, 200))
+            roi = pg.LineSegmentROI([[x0 + self._px_log2, slope * x0 + intercept],
+                                     [x1 + self._px_log2, slope * x1 + intercept]],
+                                    pen=pg.mkPen(pg.mkColor(*colour), width=2.0, style=QtCore.Qt.PenStyle.DashLine))
+            roi.setZValue(20)
+            roi.setVisible(not self._normalize)
+            roi.sigRegionChangeFinished.connect(lambda r, step=int(line["step"]): self._on_roi_moved(step, r))
+            self._main.addItem(roi)
+            self._rois.append(roi)
+
+    def line_of(self, roi) -> tuple:
+        """``(slope, intercept)`` of a reference segment in the chains' own units."""
+        pts = [roi.mapToParent(pos) for _name, pos in roi.getLocalHandlePositions()]   # the view's own coordinates
+        (xa, ya), (xb, yb) = ((pt.x() - self._px_log2, pt.y()) for pt in pts[:2])
+        if xb == xa:
+            return float("nan"), float("nan")
+        slope = (yb - ya) / (xb - xa)
+        return float(slope), float(ya - slope * xa)
+
+    def _on_roi_moved(self, step: int, roi) -> None:
+        slope, intercept = self.line_of(roi)
+        if np.isfinite(slope):
+            for line in self._lines:
+                if int(line["step"]) == step:
+                    line["slope"], line["intercept"] = slope, intercept
+            self._update_readout()
+            self.lineChanged.emit(step, slope, intercept)
+
+    def _update_readout(self) -> None:
+        counts = self.groups()
+        parts = [f"{len(self._chains)} maxima lines"]
+        for name, n in sorted(counts.items(), key=lambda kv: (kv[0] == "", kv[0])):
+            parts.append(f"{n} untagged" if name == "" else f"{n} in {name}")
+        for line in self._lines:
+            parts.append(f"{line.get('side')}: h_s = {float(line.get('slope', 0.0)):.2f}, "
+                         f"log₂ M_s = {float(line.get('intercept', 0.0)):.2f}")
+        if np.isfinite(self._h).sum() >= 2:
+            parts.append(f"seed h_s = {self.seed_slope():.2f}")
+        self.readout.setText(" · ".join(parts))
 
     def _update_highlight(self) -> None:
         drawable = sorted(i for i in self._selected if i < self._drawn_n)
@@ -299,6 +499,8 @@ class SkeletonDialog(QtWidgets.QDialog):
         self._normalize = bool(checked)
         self._update_axis_labels()
         self._update_geometry()
+        for roi in self._rois:                      # a reference line means nothing on the fan
+            roi.setVisible(not self._normalize)
 
     def _on_select_clicked(self) -> None:
         lo, hi = sorted((self._h_lo_spin.value(), self._h_hi_spin.value()))
