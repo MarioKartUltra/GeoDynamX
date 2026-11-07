@@ -468,7 +468,7 @@ _CHAIN_PRODUCERS = ("wtmm2d", "wtmm2d_roi", "mz_edges", "wavelet_skeleton", "cdf
                     "pm_edges")
 _CONSUMER_PRODUCERS = {name: _CHAIN_PRODUCERS for name in (
     "scale_select", "orientation_wedge", "modulus_threshold", "hline_length",
-    "hline_modulus", "hline_holder", "chain_holder", "chain_modulus", "chain_length", "chain_classify",
+    "hline_modulus", "hline_holder", "chain_holder", "chain_modulus", "chain_length", "chain_line", "chain_classify",
     "chain_topology", "min_vchains", "group_paint", "group_filter")}
 
 
