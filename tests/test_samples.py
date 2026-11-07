@@ -164,3 +164,22 @@ def test_the_histogram_map_keeps_the_cells_whose_chain_spans_every_fitted_level(
     assert histogram_h_map({}) is None
     thin = {**result, "levels_map": np.full((4, 4), 3.0, dtype=np.float32)}
     assert not np.isfinite(histogram_h_map(thin)).any()                      # no full chain: nothing to count
+
+
+def test_the_lines_tagged_with_a_group_publish_their_own_sets_beside_the_whole_skeleton():
+    """A Skeleton line's sides (or a group painter's commits) tag maxima lines; each group's lines
+    become sample sets of their own, named after the base set, so two populations fit from one result."""
+    from dynamix.model.samples import CHAINS, CHAINS_SUP, DESCRIPTIONS
+
+    scales = np.array([2.0, 4.0, 8.0, 16.0])
+    chains = _chains(scales)
+    chains[0] = {**chains[0], "tags": ["group:edge"]}
+    chains[3] = {**chains[3], "tags": ["seam", "group:edge"]}
+    chains[1] = {**chains[1], "tags": ["group:noise"]}
+    sets = sample_sets({"scales": scales, "chains": chains})
+    assert f"{CHAINS_SUP} · edge" in sets and f"{CHAINS} · noise" in sets
+    assert [len(m) for m in sets[f"{CHAINS} · edge"]["mods"]] == [2, 2, 2, 2]
+    assert [len(m) for m in sets[f"{CHAINS_SUP} · noise"]["mods"]] == [1, 1, 1, 1]
+    assert [len(m) for m in sets[CHAINS]["mods"]] == [4, 4, 3, 3]                   # the whole skeleton stays
+    assert DESCRIPTIONS[f"{CHAINS} · edge"].endswith("tagged with the group edge.")
+    assert DESCRIPTIONS.get("no such set", "") == "" and DESCRIPTIONS.get(f"{CHAINS_SUP} · noise")

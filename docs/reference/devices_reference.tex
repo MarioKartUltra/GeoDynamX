@@ -1794,6 +1794,13 @@ linking is reserved work.
 \dev{chain\_holder}.\texttt{estimator} & ols & ols / max & per-chain $h$: log--log OLS slope, or the max-modulus scaling read \\
 \dev{chain\_modulus}.\texttt{threshold} & $-99$ & $[-99,32]$ & keep chains whose max $\log_2|W| \ge$ threshold \\
 \dev{chain\_length}.\texttt{min\_len} & 2 & $[2,64]$ & minimum scales spanned \\
+\dev{chain\_line}.\texttt{slope} & 0 & $[-5,5]$ & the reference exponent $h_s$: the power law $M_s a^{h_s}$ a maxima line is judged against (Kestener et al.\ 2010) \\
+\dev{chain\_line}.\texttt{intercept} & 0 & $[-60,60]$ & $\log_2 M_s$, the reference line at $a = 1$; read only by the end-point rule \\
+\dev{chain\_line}.\texttt{side} & slower & slower / faster & the lines decaying slower than the reference (exponent above $h_s$) or faster \\
+\dev{chain\_line}.\texttt{rule} & exponent & exponent / at\_max & the line's own exponent against $h_s$, or its end point $\log_2 M(a_{\max})$ against the line (eq.\ 12) \\
+\dev{chain\_line}.\texttt{estimator} & ols & ols / max & the line's exponent, as the Line H\"older filter reads it \\
+\dev{chain\_line}.\texttt{action} & tag & tag / keep & tag the side as a group and keep every line, or keep the side alone \\
+\dev{chain\_line}.\texttt{group} & (the side) & text & the group's name on the tagged lines and their sample sets \\
 \bottomrule
 \end{longtable}
 

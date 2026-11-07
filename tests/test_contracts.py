@@ -400,6 +400,7 @@ DECLARATIONS = {
     "chain_holder": (((VCHAINS,),), _V, set()),
     "chain_modulus": (((VCHAINS,),), _V, set()),
     "chain_length": (((VCHAINS,),), _V, set()),
+    "chain_line": (((VCHAINS,),), _V, set()),
     "chain_classify": (((VCHAINS,),), _V, set()),
     "group_paint": (((VCHAINS,),), _V, set()),
     "group_filter": (((VCHAINS,),), _V, set()),

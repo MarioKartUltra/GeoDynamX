@@ -39,8 +39,25 @@ def set_name(name):
 LABELS = {"leaders": "leaders", "p-leaders": "p-leaders", "wse": "WSE leaders",
           "coefficients": "coefficients", "cwt-leaders": "CWT leaders", "cwt-p-leaders": "CWT p-leaders"}
 
+class _Descriptions(dict):
+    """The descriptions by set name; a group's set ("<set> · <group>", the maxima lines a Skeleton
+    line or a group painter tagged) describes itself from its base set's sentence."""
+
+    def __missing__(self, key):
+        base, sep, group = str(key).rpartition(" · ")
+        if sep and base in self:
+            return f"{self[base]} Restricted to the maxima lines tagged with the group {group}."
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+
 #: What each set holds, in one sentence, by its name on a menu (a chooser's tooltips).
-DESCRIPTIONS = {
+DESCRIPTIONS = _Descriptions({
     CHAINS: "The WTMMM linked across scales into maxima lines, one modulus per line per scale: the lines "
             "Z(q, a) runs over in the no-sup (std) table (lines of at least min_chain_len scales; the set here "
             "keeps every line).",
@@ -61,7 +78,7 @@ DESCRIPTIONS = {
     "CWT leaders": "The leaders of the continuous transform: at each scale the largest modulus over the "
                    "finer scales within a disc around each pixel.",
     "CWT p-leaders": "The p-leaders of the continuous transform: the ℓᵖ disc sums over the finer scales "
-                     "in place of the largest modulus."}
+                     "in place of the largest modulus."})
 
 
 def _flat(values, valid) -> list:
@@ -157,6 +174,18 @@ def sample_sets(result: dict) -> dict:
         for name, table in ((CHAINS_SUP, _sup_matrix(M)), (CHAINS, M)):
             out[name] = {"mods": [table[np.isfinite(table[:, k]), k] for k in range(n_sc)],
                          "scales": scales, "weights": None}
+        # The groups the lines are tagged with (a Skeleton line's sides, a group painter's commits): each
+        # group's own tables, so two populations fit side by side from one result (spec 50 §3.2).
+        groups: dict = {}
+        for ch in chains:
+            for tag in (ch.get("tags") or ()):
+                if str(tag).startswith("group:"):
+                    groups.setdefault(str(tag)[len("group:"):], []).append(ch)
+        for gname, gchains in groups.items():
+            Mg = _modulus_matrix(gchains, n_sc)
+            for name, table in ((CHAINS_SUP, _sup_matrix(Mg)), (CHAINS, Mg)):
+                out[f"{name} · {gname}"] = {"mods": [table[np.isfinite(table[:, k]), k] for k in range(n_sc)],
+                                            "scales": scales, "weights": None}
     raw = _single_maxima(result)
     if raw:
         out[RAW] = {"mods": raw, "scales": scales, "weights": None}

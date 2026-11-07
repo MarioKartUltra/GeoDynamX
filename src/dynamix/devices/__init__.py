@@ -29,7 +29,7 @@ from dynamix.devices.cwt_leaders import CwtLeaders
 from dynamix.devices.lineal_path import LinealPath
 from dynamix.devices.derived_vectors import DerivedVectors
 from dynamix.devices.chain_classify import ChainClassify
-from dynamix.devices.chain_filters import (ChainHolderFilter, ChainLengthFilter,
+from dynamix.devices.chain_filters import (ChainHolderFilter, ChainLengthFilter, ChainLineFilter,
                                            ChainModulusFilter)
 from dynamix.devices.filters import (HLineHolder, HLineLength, HLineModulus, ModulusThreshold,
                                      OrientationWedge, ScaleSelect)
@@ -124,6 +124,7 @@ BUILTIN_DEVICES = (
     ChainHolderFilter,
     ChainModulusFilter,
     ChainLengthFilter,
+    ChainLineFilter,
     ChainClassify,
     GroupPaint,
     GroupFilter,

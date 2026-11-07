@@ -228,3 +228,70 @@ def test_modulus_and_length_readings_are_present_and_kept_count_shaped(stack):
     assert reading.startswith(f"kept {len(out_len['chains'])}/{len(stack['chains'])}")
     hints = ChainLengthFilter().data_hints(out_len, {"min_len": 2})
     assert "min_len" in hints
+
+
+# ------------------------------------------------------------- the Skeleton line (spec 50 §3.1)
+
+def _two_populations(seed=0):
+    """Maxima lines over scales 2⁰..2⁵: six decaying as a^0 (an edge's, log₂ M ≈ 4) and six as a^{−0.7}
+    (a noise's, from log₂ M = 6), plus one one-point line nothing can read."""
+    rng = np.random.default_rng(seed)
+    ls = np.arange(6.0)
+    lines = []
+    for i in range(6):
+        lm = 4.0 + 0.0 * ls + 0.03 * rng.standard_normal(6)
+        lines.append({"x": np.zeros(6, np.int64), "y": np.full(6, i, np.int64), "mod": 2.0 ** lm,
+                      "log2_mod": lm, "log2_scales": ls})
+    for i in range(6):
+        lm = 6.0 - 0.7 * ls + 0.03 * rng.standard_normal(6)
+        lines.append({"x": np.ones(6, np.int64), "y": np.full(6, i, np.int64), "mod": 2.0 ** lm,
+                      "log2_mod": lm, "log2_scales": ls})
+    lines.append({"x": np.zeros(1, np.int64), "y": np.zeros(1, np.int64), "mod": np.array([3.0]),
+                  "log2_mod": np.log2([3.0]), "log2_scales": ls[:1]})
+    return lines
+
+
+def _line_params(**over):
+    from dynamix.devices.chain_filters import ChainLineFilter
+    p = defaults_for(ChainLineFilter())
+    p.update(over)
+    return p
+
+
+def test_the_skeleton_line_tags_the_side_by_the_lines_own_exponent_and_keeps_every_line():
+    from dynamix.devices.chain_filters import ChainLineFilter
+    chains = _two_populations()
+    result = {"chains": chains, "scales": 2.0 ** np.arange(6)}
+    dev = ChainLineFilter()
+    out = dev.apply(result, _line_params(slope=-0.35))
+    tags = [tuple(c.get("tags") or ()) for c in out["chains"]]
+    assert tags[:6] == [("group:slower",)] * 6 and tags[6:] == [()] * 7       # the steep ones and the one-point line untagged
+    assert all(c["group_color"] == (220, 60, 60) for c in out["chains"][:6])
+    assert all("tags" not in c for c in chains) and out["_chains_dropped"] == 0   # the cached lines untouched
+    assert out["_line_summary"]["on_side"] == 6 and out["_line_summary"]["unread"] == 1
+    assert dev.reading(out, _line_params(slope=-0.35)) == "tagged 6/13 as slower · slower than h_s = -0.35 (log₂ M_s = 0.00; own exponent)"
+    faster = dev.apply(result, _line_params(slope=-0.35, side="faster", group="quiet"))
+    assert [c.get("tags") for c in faster["chains"][6:12]] == [["group:quiet"]] * 6
+    assert faster["chains"][6]["group_color"] == (60, 110, 230) and faster["chains"][12].get("tags") is None
+    assert dev.apply({"chains": [], "scales": result["scales"]}, _line_params()) == {"chains": [], "scales": result["scales"]}
+
+
+def test_the_skeleton_line_keeps_a_side_and_reads_the_end_point_at_a_max_when_asked():
+    from dynamix.devices.chain_filters import ChainLineFilter
+    chains = _two_populations()
+    result = {"chains": chains, "scales": 2.0 ** np.arange(6)}
+    dev = ChainLineFilter()
+    kept = dev.apply(result, _line_params(slope=-0.35, action="keep"))
+    assert len(kept["chains"]) == 6 and kept["_chains_dropped"] == 7 and all(c["x"][0] == 0 for c in kept["chains"])
+    # the end points: the flat lines end near log₂ M = 4 at log₂ a = 5, the steep ones near 2.5; a flat
+    # reference at 3.2 splits them, and a steeper one through the steep lines' ends takes the flat ones too
+    ends = dev.apply(result, _line_params(rule="at_max", slope=0.0, intercept=3.2))
+    assert [("group:slower",) == tuple(c.get("tags") or ()) for c in ends["chains"]] == [True] * 6 + [False] * 7
+    both = dev.apply(result, _line_params(rule="at_max", slope=-0.7, intercept=6.1, side="faster"))
+    assert sum(1 for c in both["chains"] if c.get("tags")) == 7                   # the steep ones just under their own line, and the one-point line, which an end point can read
+    hints = dev.data_hints(result, _line_params(slope=0.0))
+    assert set(hints) == {"intercept", "slope"} and hints["intercept"][0] < 3.0 < 4.0 < hints["intercept"][1]
+    assert hints["slope"][0] < -0.6 and hints["slope"][1] > -0.1
+    two = dev.apply(dev.apply(result, _line_params(slope=-0.1)), _line_params(slope=-0.4, side="faster"))
+    names = sorted({t for c in two["chains"] for t in (c.get("tags") or ())})
+    assert names == ["group:faster", "group:slower"]                              # the paper's two lines, one result

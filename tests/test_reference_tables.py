@@ -87,14 +87,14 @@ def test_the_applicability_table_reads_the_contracts(make_tables, builtins):
                         "cdf_edges", "pm_edges"}
     for name in ("orientation_wedge", "modulus_threshold", "hline_length", "hline_modulus"):
         assert after[name] == extrema, name
-    for name in ("chain_topology", "chain_holder", "chain_modulus", "chain_length",
+    for name in ("chain_topology", "chain_holder", "chain_modulus", "chain_length", "chain_line",
                  "chain_classify", "group_filter", "hline_modulus[mode=sup_all_scales]"):
         assert after[name] == chains, name
     assert after["min_vchains"] == topology
     assert after["hline_holder"] == {"mz_edges"}
     assert set(after) == {"chain_topology", "min_vchains", "orientation_wedge",
                           "modulus_threshold", "hline_length", "hline_modulus",
-                          "hline_modulus[mode=sup_all_scales]", "hline_holder", "chain_holder",
+                          "hline_modulus[mode=sup_all_scales]", "hline_holder", "chain_holder", "chain_line",
                           "chain_modulus", "chain_length", "chain_classify", "group_filter"}
 
 

@@ -326,3 +326,130 @@ class ChainLengthFilter:
         lengths = chain_stats.length_for(chains)
         lo, hi = float(lengths.min()), float(lengths.max())
         return {"min_len": (lo, hi, lo)}
+
+#: The two sides' group colours: the paper's red for the lines decaying slower than the reference
+#: (the exponent above h_s), blue for the faster ones (an RGB tuple like the canvas's own).
+_LINE_COLORS = {"slower": (220, 60, 60), "faster": (60, 110, 230)}
+
+
+class ChainLineFilter:
+    """Tag or keep the maxima lines on one side of a reference exponent (Kestener, Conlon, Khalil,
+    Fennell, McAteer, Gallagher and Arnéodo 2010; spec 50 §3.1).
+
+    The reference is the power law M_s a^{h_s}, a straight line of slope h_s in the (log₂ a, log₂ M)
+    plane. A maxima line joins the side "slower" when its modulus decays slower than the reference
+    as the scale grows, the side "faster" otherwise. Two rules read the same line: ``exponent``
+    compares the line's own Hölder exponent (the Line Hölder estimators) with h_s; ``at_max``, the
+    paper's eq. 12 for skeletons whose populations entangle at small scales, compares the line's end
+    point, log₂ M(a_max) against h_s log₂ a_max + log₂ M_s, which brings the intercept in. ``tag``
+    keeps every line and stamps the side's lines with a group (``group:<name>`` and a colour, as the
+    group painter does), so one result carries both populations as sample sets; ``keep`` drops the
+    other side, as the other line filters drop. Two instances give the paper's two lines, the band
+    between them left untagged.
+    """
+
+    name = "chain_line"
+    capabilities = frozenset({"SelfReporting"})
+    chain_consumer = True
+    label = "Skeleton line"
+    families = ("Selection: maxima lines",)
+    consumes = ((VCHAINS,),)
+    produces = ()
+    params = (
+        Param("slope", ParamKind.FLOAT, default=0.0, min=-5.0, max=5.0, soft_min=-1.5, soft_max=1.5,
+              label="Reference exponent h_s"),
+        Param("intercept", ParamKind.FLOAT, default=0.0, min=-60.0, max=60.0, soft_min=-10.0, soft_max=20.0,
+              label="log₂ M_s (the reference at a = 1)"),
+        Param("side", ParamKind.CHOICE, default="slower", choices=("slower", "faster"),
+              choice_labels=("decaying slower than the reference (exponent above h_s)",
+                             "decaying faster than the reference (exponent below h_s)"), label="Side"),
+        Param("rule", ParamKind.CHOICE, default="exponent", choices=("exponent", "at_max"),
+              choice_labels=("the line's own exponent against h_s",
+                             "the end point at a_max against the reference line (eq. 12)"), label="Rule"),
+        Param("estimator", ParamKind.CHOICE, default="ols", choices=("ols", "max"), label="Hölder estimator",
+              active_when=("rule", ("exponent",))),
+        Param("action", ParamKind.CHOICE, default="tag", choices=("tag", "keep"),
+              choice_labels=("tag the side as a group, keep every line", "keep the side, drop the rest"),
+              label="Action"),
+        Param("group", ParamKind.TEXT, default="", label="Group name (empty: the side)", editable=True),
+    )
+
+    @staticmethod
+    def _sides(chains: list, params: dict) -> tuple:
+        """``(above, finite)`` per chain: above the reference (slower) by the rule; finite False where
+        the rule has nothing to read (a one-point line under ``exponent``, no finite point under
+        ``at_max``), and such a line is on neither side."""
+        slope, intercept = float(params["slope"]), float(params["intercept"])
+        if str(params["rule"]) == "exponent":
+            h = chain_stats.stats_for(chains, str(params["estimator"]))
+            finite = np.isfinite(h)
+            return np.where(finite, h >= slope, False), finite
+        above = np.zeros(len(chains), dtype=bool)
+        finite = np.zeros(len(chains), dtype=bool)
+        for i, ch in enumerate(chains):
+            _ids, _ks, ls, lm = chain_stats._concat_log2([ch])
+            ok = np.isfinite(ls) & np.isfinite(lm)
+            if not ok.any():
+                continue
+            k = int(np.flatnonzero(ok)[-1])                     # the coarsest finite point, a_max
+            finite[i] = True
+            above[i] = bool(lm[k] >= slope * ls[k] + intercept)
+        return above, finite
+
+    def apply(self, result: dict, params: dict) -> dict:
+        chains = result.get("chains")
+        if not chains:
+            return result
+        above, finite = self._sides(chains, params)
+        side = str(params["side"])
+        on_side = (above if side == "slower" else ~above) & finite
+        name = str(params.get("group") or "").strip() or side
+        out = dict(result)
+        if str(params["action"]) == "keep":
+            out["chains"] = [c for c, k in zip(chains, on_side) if k]
+            out["_chains_dropped"] = len(chains) - len(out["chains"])
+        else:
+            tag = f"group:{name}"
+            out_chains = list(chains)                           # copies for the tagged ones only
+            for i in np.flatnonzero(on_side):
+                c = dict(chains[i])
+                c["tags"] = [t for t in (c.get("tags") or []) if t != tag] + [tag]
+                c["group_color"] = _LINE_COLORS[side]
+                c["tag_origin"] = "rule:skeleton_line"
+                out_chains[i] = c
+            out["chains"] = out_chains
+            out["_chains_dropped"] = 0
+        out["_line_summary"] = {"rule": str(params["rule"]), "side": side, "group": name, "action": str(params["action"]),
+                                "on_side": int(on_side.sum()), "total": len(chains), "unread": int((~finite).sum()),
+                                "h_s": float(params["slope"]), "log2_M_s": float(params["intercept"])}
+        return out
+
+    def reading(self, result: dict, params: dict) -> str:
+        s = result.get("_line_summary")
+        if s is None:
+            return _UNAVAILABLE
+        what = (f"kept {s['on_side']}/{s['total']}" if s["action"] == "keep"
+                else f"tagged {s['on_side']}/{s['total']} as {s['group']}")
+        rule = "own exponent" if s["rule"] == "exponent" else "end point at a_max"
+        return f"{what} · {s['side']} than h_s = {s['h_s']:.2f} (log₂ M_s = {s['log2_M_s']:.2f}; {rule})"
+
+    def data_hints(self, result: dict, params: dict) -> dict:
+        """``{"intercept": (lo, hi, snap)}``: the range of log₂ M(a_max) − h_s log₂ a_max over the
+        lines, where the reference line's intercept can sit; the snap at the floor keeps every line
+        on the slower side. ``{"slope": (lo, hi, snap)}`` likewise from the lines' own exponents."""
+        chains = result.get("chains") or []
+        if not chains:
+            return {"intercept": _NO_HINT, "slope": _NO_HINT}
+        slope = float(params["slope"])
+        ends = []
+        for ch in chains:
+            _ids, _ks, ls, lm = chain_stats._concat_log2([ch])
+            ok = np.isfinite(ls) & np.isfinite(lm)
+            if ok.any():
+                k = int(np.flatnonzero(ok)[-1])
+                ends.append(float(lm[k] - slope * ls[k]))
+        h = chain_stats.stats_for(chains, str(params.get("estimator", "ols")))
+        h = h[np.isfinite(h)]
+        return {"intercept": (min(ends), max(ends), min(ends)) if ends else _NO_HINT,
+                "slope": (float(h.min()), float(h.max()), float(h.min())) if h.size else _NO_HINT}
+
