@@ -169,7 +169,8 @@ NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientati
               "fft_policy", "ssa2d", "derivative", "frac_bspline_exact", "polyharmonic_exact", "q_fourier",
               "bus", "orientation", "anisotropy", "wtmm_levels", "dwt", "smoothers", "nonconcave", "undersampling", "reach", "edges", "daf",
               "disorder", "analytic_cwt", "ridge", "leaders", "grand_canonical", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
-              "keys", "execution", "deferred", "morse"]
+              "keys", "execution", "deferred", "morse",
+               "phases", "finite_difference", "npoint"]
 
 
 def _normalised(path: pathlib.Path) -> str:

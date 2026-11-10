@@ -526,6 +526,29 @@ dataset leaves each row on its own band.
 \bottomrule
 \end{longtable}
 
+\subsection{\tool{Binarize}{binarize} --- any field into phases}\label{sec:binarize}
+Family Data preparation, a field stage. The tool turns the field it is handed, a raster, a forked
+H\"older map, a produced field, into a label field of \texttt{phases} phases (two by default), float
+labels $0 \ldots k-1$ with NaN where the input was, the indicator field of a two-phase medium
+(Torquato 2002, ch.~2). With two phases the divide comes from the histogram
+(\texttt{divide\_from} $=$ \texttt{histogram}: the floor between the two highest separated modes of
+the smoothed density, the median when one mode stands alone) or from the slider
+(\texttt{divide\_from} $=$ \texttt{slider}, the value of \texttt{divide}); more phases split by
+quantiles or by the comma-separated \texttt{edges}. \texttt{high\_is\_one} puts the values at or
+above the divide in phase 1; off, it reverses the labels. On a stack \texttt{target\_band} names the
+band, and the output is that band's labels alone. The produced field carries the stamp (the
+divides, how they were chosen, the phase fractions, the source range) and the raw source moves
+aside as the Fill does. The strip reads the divide and the fractions.
+
+\subsection{\tool{Finite difference}{finite\_difference} --- increments and gradients}\label{sec:finite-difference}
+Family Data preparation, a field stage. The tool differences the field at \texttt{lag} pixels
+along \texttt{direction} $x$ (the columns), $y$ (the rows), or as the magnitude
+$\sqrt{\Delta_x^2 + \Delta_y^2}$; \texttt{scheme} central, forward or backward; \texttt{order} 1 or
+2 (the second difference); \texttt{boundary} aperiodic (NaN where the stencil leaves the field),
+periodic (the field a torus) or reflect (the mirror without the edge pixel repeated). A stencil
+touching NaN gives NaN. The stamp on the produced field names the five settings. Every band of a
+stack is differenced.
+
 \subsection{\tool{Fill}{fill} --- the inpainting engine as a field stage}
 Fills the declared regions of the host band (or of \texttt{target\_band} on a stack) before the
 analyzer, with \dev{inpaint}'s engine and knobs (below) but no held-out blocks and no Show.
@@ -1183,6 +1206,24 @@ probability that a segment of $r$ pixels dropped along a row or a column lies en
 (\texttt{direction}: horizontal, vertical or the mean of both), for $r = 0 \ldots$ \texttt{r\_max};
 $L(0)$ is the phase fraction and $L$ never increases. It produces a Curve, the pair $(r, L(r))$,
 counted exactly from the phase-1 run lengths without periodic wrap.
+
+\subsection{\tool{N-point statistics}{npoint\_statistics} --- the two-phase medium's correlation functions}\label{sec:npoint}
+Family Microstructure. The tool reads a label field (a Binarize output: integers $0 \ldots k-1$,
+NaN invalid) and gives Torquato's statistics of the two-phase medium on the grid (Torquato 2002,
+ch.~2) for the phase \texttt{phase}: the two-point probability function $S_2(r)$ in a periodic
+estimator (the field a torus) and an aperiodic one (zero-padded, normalised by the valid pairs, so
+nothing wraps), one or both by \texttt{boundary}, with its ring average, its cuts along
+\texttt{directions} ($x$ and $y$, or eight), the autocovariance $\chi(r) = S_2 - \phi^2$ with the
+$1/e$ and integral lengths and the specific surface $s = -\pi S_2'(0)$; the chord-length densities
+of every phase along the rows and the columns (\texttt{chords}; a chord is a run bounded by another
+phase on both ends, in units of the \texttt{quantum}, the painted cell of a H\"older map) and the
+lineal path; the two-point cluster function $C_2(r)$ over 8-connected clusters with the clusters'
+count, the largest's share and whether it spans the field (\texttt{clusters}); the three-point
+function $S_3$ on triangles of \texttt{three\_point} shape, equilateral, right isosceles or
+collinear, all three or none; the Monte Carlo statistics draw \texttt{pairs} samples per lag from
+\texttt{seed}, lags up to \texttt{r\_max}. The result is a Curve, the pair $(r, L(r))$ of the
+phase's lineal path by the lineal-path tool's definition, and the N-point statistics window draws
+the four panels; the Curve window lists $S_2$, $L$, $C_2$ and $S_3$.
 
 \subsection{\tool{Disorder function}{disorder\_function} --- disorder of a striped pattern}\label{sec:disorder-function}
 Family Measures. The tool computes the

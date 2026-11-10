@@ -24,6 +24,9 @@
   "band_select": {
    "field": -173819.80368314264
   },
+  "binarize": {
+   "field": 2761.0
+  },
   "cdf_edges": {
    "chains": 0,
    "edge_channel": 0.0,
@@ -210,6 +213,9 @@
   },
   "fill": {
    "field": -94318.44675307727
+  },
+  "finite_difference": {
+   "field": -3028.1632422985767
   },
   "fractional_integration": {
    "field": -94318.44675307727
@@ -436,6 +442,12 @@
   },
   "noise": {
    "field": -94318.4467732376
+  },
+  "npoint_statistics": {
+   "chains": 0,
+   "levels": [],
+   "mod": [],
+   "raster_out": 675.0
   },
   "orientation_wedge": {
    "chains": 71,

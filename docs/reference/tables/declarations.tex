@@ -11,6 +11,8 @@ Tool & & Consumes & Produces \\ \midrule
 \endhead
 \tool{Noise / dither}{noise} & T & Field or Stack & what it received \\
 \tool{Fill}{fill} & T & Field or Stack & what it received \\
+\tool{Binarize}{binarize} & T & Field or Stack & Field \\
+\tool{Finite difference}{finite\_difference} & T & Field or Stack & what it received \\
 \tool{Periodic extension (DAF)}{periodic\_extension} & T & Field & what it received \\
 \tool{Fractional integration (Fourier)}{fractional\_integration} & T & Field & what it received \\
 \tool{Dyadic interpolation (DD4)}{dyadic\_interpolation} & T & Field or Stack & what it received \\
@@ -55,6 +57,7 @@ Tool & & Consumes & Produces \\ \midrule
 \tool{Back-project points}{backproject} & T & Points & Points \\
 \dev{derived\_vectors} & T & Field or Stack & ExtremaStack + VChains \\
 \tool{Lineal path}{lineal\_path} & T & Field & Curve \\
+\tool{N-point statistics}{npoint\_statistics} & T & Field & Curve \\
 \tool{Disorder function}{disorder\_function} & T & Field & Curve \\
 \tool{Hessian measure (Nathan--Gunaratne)}{hessian\_measure} & T & Field & Curve \\
 \tool{Wavelet ridge (Passot--Newell)}{wavelet\_ridge} & T & Field & Components \\
