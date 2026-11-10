@@ -70,7 +70,7 @@ def test_npcf_assembles_the_result_from_the_runner(monkeypatch, tmp_path):
     2PCF normalised by the randoms (aperiodic) and by the torus's pairs (periodic), and the commands."""
     root = tmp_path / "encore"
     for rel in ("build-metal/encore-cpu", "build-metal/periodic/encore-cpu"):
-        (root / rel).parent.mkdir(parents=True, exist_ok=True); (root / rel).write_text("")
+        (root / rel).parent.mkdir(parents=True, exist_ok=True); (root / rel).write_text("", encoding="utf-8")
     calls = []
 
     def fake_run(binary, catalog, *, outstr, rmin, rmax, nside, orders, root, box=None, metal=None, timeout=3600.0):
