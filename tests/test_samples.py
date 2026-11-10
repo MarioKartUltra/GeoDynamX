@@ -164,6 +164,17 @@ def test_the_histogram_map_keeps_the_cells_whose_chain_spans_every_fitted_level(
     assert histogram_h_map({}) is None
     thin = {**result, "levels_map": np.full((4, 4), 3.0, dtype=np.float32)}
     assert not np.isfinite(histogram_h_map(thin)).any()                      # no full chain: nothing to count
+    # The coarsest levels of the window carry no statistics (sym4's border on a small field): the
+    # device fitted at most four levels and records it; the full chain is the longest it fitted,
+    # so the interior cells count and the three-level edge cells stay on the canvas alone.
+    levels = np.array([[3, 3, 3, 3], [3, 4, 4, 3], [3, 4, 4, 3], [np.nan] * 4], dtype=np.float32)
+    fitted = {"h_map": h, "levels_map": levels,
+              "record": {"levels": {"j_min": 2, "J": 6, "used": {"min": 3, "max": 4}}}}
+    out = histogram_h_map(fitted)
+    assert np.isfinite(out).sum() == 4 and np.array_equal(out[1:3, 1:3], h[1:3, 1:3])
+    whole = {**fitted, "levels_map": np.full((4, 4), 3.0, dtype=np.float32),
+             "record": {"levels": {"j_min": 2, "J": 6, "used": {"min": 3, "max": 3}}}}
+    assert np.isfinite(histogram_h_map(whole)).sum() == 16                   # every cell spans every fitted level
 
 
 def test_the_lines_tagged_with_a_group_publish_their_own_sets_beside_the_whole_skeleton():
