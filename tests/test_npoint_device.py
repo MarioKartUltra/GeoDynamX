@@ -40,8 +40,9 @@ def test_the_analyzer_declares_itself_and_refuses_a_field_that_is_not_labels():
         dev.compute(_field(np.random.default_rng(0).normal(size=(32, 32))), _params(r_max=8))
     with pytest.raises(ValueError, match="label FIELD"):
         dev.compute({"h_map": np.zeros((4, 4))}, _params())
-    assert dev.inactive_params(_params(clusters=False, three_point="off")) == {"pairs", "seed"}
-    assert dev.inactive_params(_params(chords=False)) == {"quantum"}
+    encore_knobs = {"encore_orders", "encore_points", "encore_randoms", "encore_precision", "encore_rmin"}
+    assert dev.inactive_params(_params(clusters=False, three_point="off")) == {"pairs", "seed"} | encore_knobs
+    assert dev.inactive_params(_params(chords=False)) == {"quantum"} | encore_knobs
 
 
 def test_the_result_carries_both_estimators_the_curve_contract_and_a_reading():
@@ -79,8 +80,8 @@ def test_the_window_draws_the_panels_and_the_main_window_button_opens_it(qtbot):
     window = NPointWindow(res)
     qtbot.addWidget(window)
     window.show()
-    assert {name for name in window.plots} == {"S2", "cuts", "chords", "C2"}
-    assert all(len(plot.listDataItems()) >= 1 for plot in window.plots.values())
+    assert {name for name in window.plots} == {"S2", "cuts", "chords", "C2", "enc2", "encN"}
+    assert all(len(window.plots[name].listDataItems()) >= 1 for name in ("S2", "cuts", "chords", "C2"))
     assert window.note.text().startswith("phase 1: φ") and window.figure_record()["window"] == "npoint_statistics"
     window.set_result({})
     assert window.note.text().startswith("no n-point statistics")
@@ -99,3 +100,42 @@ def test_the_main_window_enables_its_button_on_an_npoint_result(qtbot, clean_reg
     win._on_npoint_button_clicked()
     assert win._npoint_window is not None and win._npoint_window.isVisible()
     qtbot.addWidget(win._npoint_window)
+
+
+def test_the_encore_switch_rides_the_backend_and_the_window_draws_its_panels(qtbot, monkeypatch):
+    """With ``encore`` on, the analyzer calls the backend with the tool's phase, orders, lags and
+    estimator, keeps its answer under ``encore`` and in the record, says so in the reading, and the
+    window fills the two encore panels; off, the knobs are inactive and the panels say so."""
+    from dynamix.core import encore_backend as E
+    from dynamix.shell.npoint_window import NPointWindow
+
+    seen = {}
+
+    def fake_npcf(labels, mask, phase, **kw):
+        seen.update(kw, phase=phase, shape=labels.shape)
+        r = np.array([7.0, 17.0, 27.0])
+        est = {"orders": {2: {"nbin": 3, "rmin": 2.0, "rmax": 32.0, "counts": np.array([3.0, 2.0, 1.0])},
+                          3: {"ell": np.array([[0], [1]]), "values": np.array([[1.0, 2.0], [0.5, 0.4]]),
+                              "bin_rows": np.zeros((2, 2), int), "nbin": 3}},
+               "xi0": np.array([0.4, 0.0, -0.1]), "r": r, "edge_correction": "stand-in", "box": None}
+        return {"available": True, "orders": (2, 3), "n_points": 123, "rmin": 2.0, "rmax": 32.0, "nside": 8,
+                "precision": "cpu", "root": "/nowhere", "estimators": {"aperiodic": est},
+                "timings": {"aperiodic": {"data": 0.5, "rand": 0.4}}, "commands": ["encore-cpu -in data.txt"],
+                "warnings": []}
+
+    monkeypatch.setattr(E, "npcf", fake_npcf)
+    dev = NPointStatistics()
+    off = _params(r_max=16, three_point="off", pairs=5_000)
+    assert {"encore_orders", "encore_points", "encore_randoms", "encore_precision", "encore_rmin"} <= dev.inactive_params(off)
+    res = dev.compute(_field(_labels(96)), _params(r_max=32, three_point="off", pairs=5_000, encore=True,
+                                                     encore_orders="2, 3", encore_points=2_000))
+    assert seen["phase"] == 1 and seen["orders"] == [2, 3] and seen["rmax"] == 32.0 and seen["n_points"] == 2000
+    assert seen["boundary"] == "aperiodic" and res["encore"]["available"] and res["record"]["encore"]["n_points"] == 123
+    assert "encore 2,3PCF on 123 points in 0.9 s" in dev.reading(res, _params())
+    window = NPointWindow(res)
+    qtbot.addWidget(window)
+    assert len(window.plots["enc2"].listDataItems()) >= 1 and len(window.plots["encN"].listDataItems()) >= 1
+    assert window.figure_record()["encore"]["orders"] == (2, 3)
+    plain = dev.compute(_field(_labels(96)), off)
+    window.set_result(plain)
+    assert "off" in window.plots["enc2"].titleLabel.text

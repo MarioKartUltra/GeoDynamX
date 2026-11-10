@@ -54,6 +54,15 @@ class NPointStatistics:
               label="Monte Carlo draws"),
         Param("seed", ParamKind.INT, default=0, min=0, max=2**31 - 1, soft_min=0, soft_max=64, label="Seed"),
         Param("quantum", ParamKind.INT, default=1, min=1, max=64, soft_min=1, soft_max=8, label="Chord quantum (px)"),
+        Param("encore", ParamKind.BOOL, default=False, label="encore multipoles"),
+        Param("encore_orders", ParamKind.TEXT, default="2,3", label="encore orders"),
+        Param("encore_points", ParamKind.INT, default=100_000, min=1_000, max=2_000_000, soft_min=10_000,
+              soft_max=300_000, label="encore points"),
+        Param("encore_randoms", ParamKind.BOOL, default=True, label="encore random catalog"),
+        Param("encore_precision", ParamKind.CHOICE, default="cpu", choices=("cpu", "metal_float", "metal_mixed"),
+              label="encore precision"),
+        Param("encore_rmin", ParamKind.FLOAT, default=2.0, min=0.0, max=4096.0, soft_min=1.0, soft_max=16.0,
+              label="encore r min (px)"),
     )
 
     def roi_margin(self, params: dict) -> int:
@@ -65,6 +74,8 @@ class NPointStatistics:
             off.update({"pairs", "seed"})
         if not params.get("chords", True):
             off.add("quantum")
+        if not params.get("encore", False):
+            off.update({"encore_orders", "encore_points", "encore_randoms", "encore_precision", "encore_rmin"})
         return off
 
     def compute(self, field, params: dict, *, progress=None) -> dict:
@@ -85,11 +96,28 @@ class NPointStatistics:
         mask = np.isfinite(values) & (values == phase)
         r_max = min(int(params["r_max"]), min(values.shape) - 1)
         L = lineal_path(mask, r_max, "both")
+        encore = None
+        if params.get("encore", False):
+            from dynamix.core import encore_backend
+
+            orders = [int(t) for t in str(params.get("encore_orders", "2,3")).replace(";", ",").split(",") if t.strip()]
+            encore = encore_backend.npcf(values, np.isfinite(values), phase, orders=orders,
+                                         boundary=str(params["boundary"]), n_points=int(params["encore_points"]),
+                                         seed=int(params["seed"]), rmin=float(params["encore_rmin"]),
+                                         rmax=float(params["r_max"]), precision=str(params["encore_precision"]),
+                                         randoms=bool(params["encore_randoms"]))
+            for w in encore.get("warnings") or []:
+                stats.setdefault("warnings", []).append(str(w))
+            if not encore.get("available"):
+                stats.setdefault("warnings", []).append(f"encore: {encore.get('reason', 'unavailable')}")
         record = {"phase": phase, "boundary": str(params["boundary"]), "r_max": int(params["r_max"]),
                   "directions": int(params["directions"]), "pairs": int(params["pairs"]), "seed": int(params["seed"]),
                   "quantum": int(params["quantum"]), "three_point": str(params["three_point"]),
                   "phi": stats.get("phi"), "warnings": list(stats.get("warnings") or [])}
-        return {**stats, "phase": phase, "quantum": float(params["quantum"]),
+        if encore is not None:
+            record["encore"] = {k: encore.get(k) for k in ("available", "orders", "n_points", "rmin", "rmax", "nside",
+                                                          "precision", "commands", "timings", "root")}
+        return {**stats, "encore": encore, "phase": phase, "quantum": float(params["quantum"]),
                 "r": np.arange(r_max + 1, dtype=np.float64), "L": np.asarray(L, dtype=np.float64),
                 "raster_out": values.astype(np.float32), "record": record,
                 "warnings": list(stats.get("warnings") or []), "_shape": tuple(values.shape)}
@@ -133,6 +161,10 @@ class NPointStatistics:
         if "clusters" in c2:
             parts.append(f"{c2['clusters']} clusters, largest {float(c2.get('largest_frac', float('nan'))):.1%}"
                          + (", spans" if c2.get("spans") else ""))
+        enc = result.get("encore")
+        if enc and enc.get("available"):
+            secs = sum(sum(t.values()) for t in (enc.get("timings") or {}).values())
+            parts.append(f"encore {','.join(str(o) for o in enc['orders'])}PCF on {enc['n_points']} points in {secs:.1f} s")
         if result.get("warnings"):
             parts.append("; ".join(str(w) for w in result["warnings"]))
         return " · ".join(parts)

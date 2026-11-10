@@ -50,14 +50,16 @@ class NPointWindow(QtWidgets.QWidget):
             "cuts": self._figure.addPlot(row=0, col=1, title="S₂ along directions", viewBox=WheelAxisViewBox()),
             "chords": self._figure.addPlot(row=1, col=0, title="chord-length density and lineal path", viewBox=WheelAxisViewBox()),
             "C2": self._figure.addPlot(row=1, col=1, title="C₂ against S₂ and S₃ on shapes", viewBox=WheelAxisViewBox()),
+            "enc2": self._figure.addPlot(row=0, col=2, title="encore 2PCF ξ₀(r)", viewBox=WheelAxisViewBox()),
+            "encN": self._figure.addPlot(row=1, col=2, title="encore NPCF multipoles", viewBox=WheelAxisViewBox()),
         }
         for name, plot in self.plots.items():
-            plot.setLogMode(x=True, y=(name == "chords"))
-            plot.setLabel("bottom", "r (px)" if name != "chords" else "ℓ (px)")
+            plot.setLogMode(x=(name not in ("encN",)), y=(name == "chords"))
+            plot.setLabel("bottom", {"chords": "ℓ (px)", "encN": "bin combination"}.get(name, "r (px)"))
             plot.addLegend(offset=(-5, 5))
         self._result: dict = {}
         self.set_result(result)
-        fit_to_screen(self, 1000, 700)
+        fit_to_screen(self, 1400, 720)
         remember_geometry(self, "npoint_window")
 
     @property
@@ -74,6 +76,7 @@ class NPointWindow(QtWidgets.QWidget):
                 "estimators": list((res.get("S2") or {}).keys()), "phase": res.get("phase"),
                 "r_max": rec.get("r_max"), "pairs": rec.get("pairs"), "seed": rec.get("seed"),
                 "quantum": res.get("quantum"), "three_point": list((res.get("S3") or {}).keys()),
+                "encore": ((res.get("record") or {}).get("encore") if res.get("encore") else None),
                 "curves": [f"npoint_statistics/{name}" for name in ("S2", "chi", "chords", "lineal", "C2", "S3")
                            if name in res or name in ("S2", "chi")]}
 
@@ -88,6 +91,34 @@ class NPointWindow(QtWidgets.QWidget):
         self._draw()
 
     # -- the panels ----------------------------------------------------------------------------
+
+    def _draw_encore(self, res: dict, cold, warm, ink) -> None:
+        """The encore multipoles: ξ₀(r) per estimator at the bin centres, and the N-point
+        coefficients per ℓ over the bin combinations, one line per order and ℓ."""
+        enc = res.get("encore")
+        p2, pn = self.plots["enc2"], self.plots["encN"]
+        if not enc or not enc.get("available"):
+            p2.setTitle("encore 2PCF ξ₀(r): off" if not enc else "encore: unavailable")
+            return
+        p2.setTitle("encore 2PCF ξ₀(r)")
+        p2.addLine(y=0.0, pen=pg.mkPen(current().ink_muted, style=QtCore.Qt.PenStyle.DotLine))
+        for est, entry in enc["estimators"].items():
+            xi = entry.get("xi0")
+            r = entry.get("r")
+            if xi is not None and r is not None:
+                p2.plot(np.asarray(r, float), np.asarray(xi, float), pen=self._pen(cold, est, 1.2), symbol="o",
+                        symbolSize=5, symbolBrush=cold, symbolPen=None, name=f"ξ₀ {est}")
+            for order, d in sorted(entry["orders"].items()):
+                if order < 3 or d["values"].size == 0:
+                    continue
+                x = np.arange(d["values"].shape[1], dtype=float)
+                for row in range(min(d["values"].shape[0], 4)):
+                    ell = ",".join(str(int(v)) for v in d["ell"][row])
+                    colour = pg.mkColor(warm if order == 3 else ink)
+                    colour.setAlpha(255 - 50 * row)
+                    pn.plot(x, d["values"][row], pen=pg.mkPen(colour, width=1.0, style=_STYLES.get(est)),
+                            name=f"{order}PCF ℓ=({ell}) {est}")
+        pn.setLabel("left", "raw DD coefficient")
 
     def _pen(self, colour, estimator: str = "aperiodic", width: float = 1.4):
         return pg.mkPen(colour, width=width, style=_STYLES.get(estimator, QtCore.Qt.PenStyle.SolidLine))
@@ -155,6 +186,7 @@ class NPointWindow(QtWidgets.QWidget):
             rr = np.asarray(s3["r"], float)
             c2.plot(rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
                     symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"S₃ {shape.replace('_', ' ')}")
+        self._draw_encore(res, cold, warm, ink)
         inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans") if k in cl}
         text = [f"phase {phase}: φ {p_phase:.3f}"]
         for estimator, stats in res["S2"].items():
