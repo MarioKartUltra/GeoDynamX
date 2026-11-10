@@ -27,6 +27,8 @@ from dynamix.devices.wavelet_leaders import WaveletLeaders
 from dynamix.devices.directional_scaling import DirectionalScaling
 from dynamix.devices.cwt_leaders import CwtLeaders
 from dynamix.devices.lineal_path import LinealPath
+from dynamix.devices.binarize import Binarize
+from dynamix.devices.finite_difference import FiniteDifference
 from dynamix.devices.derived_vectors import DerivedVectors
 from dynamix.devices.chain_classify import ChainClassify
 from dynamix.devices.chain_filters import (ChainHolderFilter, ChainLengthFilter, ChainLineFilter,
@@ -87,6 +89,8 @@ from dynamix.model.device import DEVICES, register_device
 BUILTIN_DEVICES = (
     Noise,
     Fill,
+    Binarize,
+    FiniteDifference,
     PeriodicExtension,
     FractionalIntegration,
     DyadicInterpolation,

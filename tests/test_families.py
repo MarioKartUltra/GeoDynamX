@@ -60,6 +60,8 @@ def test_an_empty_families_tuple_lists_the_device_in_no_family():
 LABELS = {
     "band_select": "Band select",
     "noise": "Noise / dither",
+    "binarize": "Binarize",
+    "finite_difference": "Finite difference",
     "periodic_extension": "Periodic extension (DAF)",
     "dyadic_interpolation": "Dyadic interpolation (DD4)",
     "daf_smoothing": "DAF low-pass",
@@ -108,7 +110,7 @@ LABELS = {
 
 #: family -> the ids listed under it.
 FAMILY_TREE = {
-    "Data preparation": {"band_select", "noise", "fill", "periodic_extension", "dyadic_interpolation",
+    "Data preparation": {"band_select", "noise", "fill", "binarize", "finite_difference", "periodic_extension", "dyadic_interpolation",
                          "daf_smoothing", "interpolating_wavelet_filter", "fractional_integration"},
     "Edge detection": {"wtmm2d", "wtmm2d_roi", "mz_edges", "cdf_edges", "pm_edges"},
     "Regularity": {"wtmm2d", "wtmm2d_roi", "mz_edges", "holder_measure", "holder_multiaffine",

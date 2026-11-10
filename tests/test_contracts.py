@@ -361,6 +361,8 @@ _E, _V = frozenset({EXTREMA}), frozenset({VCHAINS})
 #: id -> (consumes at default params, what it receives, what it then produces).
 DECLARATIONS = {
     "noise": (((FIELD,), (STACK,)), {STACK}, {STACK}),
+    "binarize": (((FIELD,), (STACK,)), {STACK}, {FIELD}),
+    "finite_difference": (((FIELD,), (STACK,)), {STACK}, {STACK}),
     "periodic_extension": (((FIELD,),), {FIELD}, {FIELD}),
     "band_select": (((STACK,), (FIELD,)), {STACK}, {FIELD}),
     "bus": (((FIELD,), (STACK,)), {FIELD}, {STACK}),
@@ -468,7 +470,7 @@ def test_multiband_chains_apply_as_they_run_today(builtins):
     assert _applies(_steps("band_select"), FIELD) == [True]
     assert _applies(_steps("wtmm2d_roi", "chain_holder"), STACK) == [True, True]
     assert step_states(_steps("wtmm2d"), STACK) == [StepState(
-        False, "needs a single-band field: Band select produces it; the layer's input is a "
+        False, "needs a single-band field: Binarize and Band select produce it; the layer's input is a "
                "band stack")]
     assert step_states(_steps("pca"), FIELD) == [StepState(
         False, "needs a band stack; the layer's input is a single-band field")]

@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Abraham Joseph Okayli Masaryk
+"""Binarize: a label field of two or more phases from any field, the divide seeded by the
+histogram's valley or slid by hand, the phases by quantiles or edges; the stamp on the field."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dynamix.core import phases
+from dynamix.core.rasterfield import RasterField
+from dynamix.devices.binarize import Binarize
+from dynamix.model.device import defaults_for, is_transform
+
+
+def _field(vals, name="f.npy"):
+    return RasterField._from_bare_array(np.asarray(vals, dtype=np.float64), Path(name))
+
+
+def _params(**over):
+    d = defaults_for(Binarize())
+    d.update(over)
+    return d
+
+
+def _bimodal(n=200, seed=0):
+    rng = np.random.default_rng(seed)
+    a = rng.normal(-1.0, 0.25, (n, n // 2))
+    b = rng.normal(1.0, 0.25, (n, n - n // 2))
+    return np.concatenate([a, b], axis=1)
+
+
+def test_the_valley_sits_between_two_modes_and_the_median_stands_in_for_one():
+    d, how = phases.valley(_bimodal())
+    assert how == "valley" and abs(d) < 0.3                                  # the floor between −1 and +1
+    one = np.random.default_rng(1).normal(0.4, 0.2, (100, 100))
+    d, how = phases.valley(one)
+    assert how == "median" and abs(d - np.median(one)) < 1e-12
+    assert phases.valley(np.full((3, 3), np.nan))[1] == "median"             # nothing finite: no crash
+
+
+def test_binarize_labels_keep_nan_and_follow_the_divides_and_the_side():
+    v = np.array([[0.0, 1.0, 2.0], [np.nan, 1.5, 0.5]])
+    out = phases.binarize(v, [1.0])
+    assert out.dtype == np.float32
+    assert np.array_equal(np.isnan(out), np.isnan(v))
+    assert out[0].tolist() == [0.0, 1.0, 1.0] and out[1, 1:].tolist() == [1.0, 0.0]
+    flipped = phases.binarize(v, [1.0], high_is_one=False)
+    assert flipped[0].tolist() == [1.0, 0.0, 0.0]
+    three = phases.binarize(v, [0.75, 1.25])
+    assert three[0].tolist() == [0.0, 1.0, 2.0] and three[1, 1:].tolist() == [2.0, 0.0]
+    q = phases.quantile_divides(np.arange(100.0), 4)
+    np.testing.assert_allclose(q, [24.75, 49.5, 74.25])
+
+
+def test_the_device_is_a_field_stage_whose_output_carries_the_stamp_and_moves_the_source():
+    dev = Binarize()
+    assert is_transform(dev) and dev.field_stage and dev.roi_margin(_params()) == 0
+    field = _field(_bimodal())
+    field.provenance["source"] = "/data/raw.tif"
+    out = dev.compute(field, _params())
+    assert isinstance(out, RasterField)
+    finite = np.isfinite(out.values)
+    assert set(np.unique(out.values[finite])) == {0.0, 1.0}                 # labels, whatever the field's dtype
+    stamp = out.provenance["binarize"]
+    assert stamp["how"] == "valley" and abs(stamp["divides"][0]) < 0.3 and stamp["phases"] == 2
+    assert abs(sum(stamp["fractions"]) - 1.0) < 1e-9 and abs(stamp["fractions"][1] - 0.5) < 0.02
+    assert "source" not in out.provenance and out.provenance["binarize_source"] == "/data/raw.tif"
+    assert out.name.startswith(field.name + "+binarize")
+    assert dev.reading(out, _params()).startswith("divide ")
+    lo, hi, snap = dev.data_hints(out, _params())["divide"]
+    assert lo < snap < hi and abs(snap - stamp["divides"][0]) < 1e-12
+    with pytest.raises(ValueError, match="FIELD"):
+        dev.compute({"h_map": np.zeros((4, 4))}, _params())
+
+
+def test_the_slider_the_quantiles_and_the_edges_rule_when_asked():
+    dev = Binarize()
+    field = _field(np.arange(100.0).reshape(10, 10))
+    slid = dev.compute(field, _params(divide_from="slider", divide=30.0))
+    assert slid.provenance["binarize"]["how"] == "slider"
+    assert np.isclose(np.nanmean(slid.values), 0.7)                          # 70 of 100 values at or above 30
+    quart = dev.compute(field, _params(phases=4))
+    assert quart.provenance["binarize"]["how"] == "quantiles" and set(np.unique(quart.values)) == {0.0, 1.0, 2.0, 3.0}
+    edged = dev.compute(field, _params(phases=3, edges="10, 90"))
+    assert edged.provenance["binarize"]["how"] == "edges"
+    assert np.isclose(np.mean(edged.values == 1.0), 0.8)
+    with pytest.raises(ValueError, match="need 2 edges"):
+        dev.compute(field, _params(phases=3, edges="10"))
+    assert dev.inactive_params(_params()) == {"edges", "divide"}
+    assert dev.inactive_params(_params(divide_from="slider")) == {"edges"}
+    assert dev.inactive_params(_params(phases=3)) == set()
+
+
+def test_a_stack_is_binarized_on_its_chosen_band():
+    dev = Binarize()
+    stack = np.stack([_bimodal(seed=1), np.zeros((200, 200))], axis=-1)
+    field = RasterField._from_bare_array(stack, Path("s.npy"))
+    with pytest.raises(ValueError, match="target_band"):
+        dev.compute(field, _params())
+    out = dev.compute(field, _params(target_band="1"))
+    assert out.values.shape == (200, 200) and out.provenance["binarize"]["band"] == 0
