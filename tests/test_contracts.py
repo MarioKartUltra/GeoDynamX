@@ -409,6 +409,7 @@ DECLARATIONS = {
     "backproject": (((POINTS,),), {POINTS}, {POINTS}),
     "derived_vectors": (((FIELD,), (STACK,)), {STACK}, {EXTREMA, VCHAINS}),
     "lineal_path": (((FIELD,),), {FIELD}, {CURVE}),
+    "npoint_statistics": (((FIELD,),), {FIELD}, {CURVE}),
     "disorder_function": (((FIELD,),), {FIELD}, {CURVE}),
     "hessian_measure": (((FIELD,),), {FIELD}, {CURVE}),
     "wavelet_ridge": (((FIELD,),), {FIELD}, {COMPONENTS}),

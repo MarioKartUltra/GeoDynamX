@@ -77,6 +77,7 @@ LABELS = {
     "holder_multiaffine": "Microcanonical MFA, multiaffine",
     "wavelet_skeleton": "Wavelet skeleton",
     "lineal_path": "Lineal path",
+    "npoint_statistics": "N-point statistics",
     "disorder_function": "Disorder function",
     "hessian_measure": "Hessian measure (Nathan–Gunaratne)",
     "wavelet_ridge": "Wavelet ridge (Passot–Newell)",
@@ -127,7 +128,7 @@ FAMILY_TREE = {
     "Points": {"backproject"},
     "Measures": {"disorder_function", "hessian_measure"},
     "Patterns": {"wavelet_ridge"},
-    "Microstructure": {"lineal_path"},
+    "Microstructure": {"lineal_path", "npoint_statistics"},
     "Other": set(),
     "Labs": set(),                        # experimental plugins declare it; no built-in does
 }

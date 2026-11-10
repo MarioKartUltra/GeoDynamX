@@ -114,6 +114,7 @@ from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA
                                   display_offset, nice_round_scalebar, window_offset)
 from dynamix.shell.components_window import ComponentsWindow
 from dynamix.shell.inpaint_window import InpaintHistogramsWindow
+from dynamix.shell.npoint_window import NPointWindow
 from dynamix.shell.fork_dialog import FastForkSettingsDialog, ForkDialog, fast_fork_choice
 from dynamix.shell.bus_dialog import BusDialog
 from dynamix.shell.sends_dialog import SendsDialog
@@ -404,7 +405,7 @@ def _display_style_of(layer) -> dict:
 #: ``tests/test_roles.py`` asserts.
 _PRIMARY_ANALYZERS = ("wtmm2d", "mz_edges", "wavelet_skeleton", "cdf_edges", "pm_edges",
                       "holder_map", "holder_measure", "holder_multiaffine", "band_recon",
-                      "band_recon_measure", "band_recon_multiaffine", "lineal_path",
+                      "band_recon_measure", "band_recon_multiaffine", "lineal_path", "npoint_statistics",
                       "disorder_function", "hessian_measure", "wavelet_ridge", "wavelet_leaders",
                       "directional_scaling", "cwt_leaders")
 
@@ -1743,6 +1744,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._inpaint_window: InpaintHistogramsWindow | None = None
         self.right_panel.add_section("Inpainting", self._inpaint_button)
         self._refresh_inpaint_button()
+        self._npoint_button = QtWidgets.QPushButton("N-point statistics…")
+        self._npoint_button.clicked.connect(self._on_npoint_button_clicked)
+        self._npoint_window: NPointWindow | None = None
+        self.right_panel.add_section("Microstructure", self._npoint_button)
+        self._refresh_npoint_button()
 
         # The transect list -- NOT view-scoped (a drawn
         # transect is project-level state, meaningful to review/delete/plot regardless of which
@@ -4329,6 +4335,30 @@ both ``Canvas`` signals report the
         window.raise_()
         window.activateWindow()
 
+    def _refresh_npoint_button(self) -> None:
+        res = self._active_result if isinstance(self._active_result, dict) else {}
+        enabled = bool(res.get("S2"))
+        self._npoint_button.setEnabled(enabled)
+        self._npoint_button.setToolTip(
+            "S₂ and χ in both estimators, the chords and the lineal path, the cluster function and S₃ of the "
+            "active label field" if enabled else
+            "No n-point statistics on the active result: run npoint_statistics on a binarized field")
+        if self._npoint_window is not None and self._npoint_window.isVisible():
+            self._npoint_window.set_result(res)
+
+    def _on_npoint_button_clicked(self) -> None:
+        res = self._active_result if isinstance(self._active_result, dict) else {}
+        if not res.get("S2"):
+            return
+        if self._npoint_window is not None:
+            self._npoint_window.close()
+        window = NPointWindow(res, parent=self)
+        window.exportRequested.connect(lambda: self._export_comparison_figure(window, "npoint"))
+        self._npoint_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     def _refresh_inpaint_button(self) -> None:
         res = self._active_result if isinstance(self._active_result, dict) else {}
         enabled = bool(res.get("_hists"))
@@ -5534,6 +5564,7 @@ both ``Canvas`` signals report the
         self._refresh_panel_relevance()
         self._refresh_components_button()
         self._refresh_inpaint_button()
+        self._refresh_npoint_button()
 
     def _theme_files(self) -> dict:
         """Theme name -> file: the bundled ones, then the user's folder (a user file wins)."""
@@ -7145,6 +7176,7 @@ both ``Canvas`` signals report the
         self._refresh_panel_relevance()
         self._refresh_components_button()
         self._refresh_inpaint_button()
+        self._refresh_npoint_button()
         self._set_recipe([], [])
         self._build_strips()
         self.strips.setEnabled(False)
@@ -9194,6 +9226,7 @@ both ``Canvas`` signals report the
         self._refresh_panel_relevance()
         self._refresh_components_button()
         self._refresh_inpaint_button()
+        self._refresh_npoint_button()
         self._sync_holder_raster(result)
         self._sync_output_rows(self.layer)
         # A landing while the Vector/Globe tab is up must reach the scene (a forked wtmm computed

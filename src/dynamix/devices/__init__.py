@@ -29,6 +29,7 @@ from dynamix.devices.cwt_leaders import CwtLeaders
 from dynamix.devices.lineal_path import LinealPath
 from dynamix.devices.binarize import Binarize
 from dynamix.devices.finite_difference import FiniteDifference
+from dynamix.devices.npoint_statistics import NPointStatistics
 from dynamix.devices.derived_vectors import DerivedVectors
 from dynamix.devices.chain_classify import ChainClassify
 from dynamix.devices.chain_filters import (ChainHolderFilter, ChainLengthFilter, ChainLineFilter,
@@ -138,6 +139,7 @@ BUILTIN_DEVICES = (
     StubHolder,
     StubWedge,
     LinealPath,
+    NPointStatistics,
     DisorderFunction,
     HessianMeasure,
     WaveletRidge,

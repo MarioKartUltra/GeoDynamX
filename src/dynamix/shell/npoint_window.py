@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Abraham Joseph Okayli Masaryk
+"""The N-point statistics window: the two-phase medium's S₂ and autocovariance in the periodic and
+the aperiodic estimator, the direction cuts, the chord-length densities with the lineal path, the
+two-point cluster function against S₂, and S₃ on the chosen triangle shapes (Torquato, Random
+Heterogeneous Materials, 2002, ch. 2). Reads the active ``npoint_statistics`` result; nothing
+recomputes here. Lifecycle is main_window's: one window at a time, refreshed from the active result.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6 import QtCore, QtWidgets
+
+from dynamix.shell.plot_zoom import WheelAxisViewBox
+from dynamix.shell.multifractal_window import Q_COLD, Q_WARM
+from dynamix.shell.theme import current
+from dynamix.shell.window_fit import TOOL_WINDOW, fit_to_screen, remember_geometry, show_while_inactive
+
+__all__ = ["NPointWindow"]
+
+_STYLES = {"aperiodic": QtCore.Qt.PenStyle.SolidLine, "periodic": QtCore.Qt.PenStyle.DashLine}
+
+
+class NPointWindow(QtWidgets.QWidget):
+    """Four panels over one result; :meth:`set_result` redraws from a new one."""
+
+    exportRequested = QtCore.Signal()
+
+    def __init__(self, result: dict, parent=None):
+        super().__init__(parent, TOOL_WINDOW)
+        show_while_inactive(self)
+        self.setWindowTitle("N-point statistics")
+        theme = current()
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+        bar = QtWidgets.QHBoxLayout()
+        self.note = QtWidgets.QLabel("")
+        self.note.setWordWrap(True)
+        bar.addWidget(self.note, 1)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.clicked.connect(lambda _c=False: self.exportRequested.emit())
+        bar.addWidget(self.export_button)
+        outer.addLayout(bar)
+        self._figure = pg.GraphicsLayoutWidget()
+        self._figure.setBackground(theme.ground)
+        outer.addWidget(self._figure, 1)
+        self.plots = {
+            "S2": self._figure.addPlot(row=0, col=0, title="S₂(r) and χ(r)/χ(0)", viewBox=WheelAxisViewBox()),
+            "cuts": self._figure.addPlot(row=0, col=1, title="S₂ along directions", viewBox=WheelAxisViewBox()),
+            "chords": self._figure.addPlot(row=1, col=0, title="chord-length density and lineal path", viewBox=WheelAxisViewBox()),
+            "C2": self._figure.addPlot(row=1, col=1, title="C₂ against S₂ and S₃ on shapes", viewBox=WheelAxisViewBox()),
+        }
+        for name, plot in self.plots.items():
+            plot.setLogMode(x=True, y=(name == "chords"))
+            plot.setLabel("bottom", "r (px)" if name != "chords" else "ℓ (px)")
+            plot.addLegend(offset=(-5, 5))
+        self._result: dict = {}
+        self.set_result(result)
+        fit_to_screen(self, 1000, 700)
+        remember_geometry(self, "npoint_window")
+
+    @property
+    def _glw(self) -> QtWidgets.QWidget:
+        """The widget Export figure… renders."""
+        return self._figure
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the estimators drawn, the phase, the lags, the Monte
+        Carlo draws and seed, the chord quantum, and the curves the panels hold."""
+        res = self._result
+        rec = res.get("record") or {}
+        return {"window": "npoint_statistics", "panels": list(self.plots),
+                "estimators": list((res.get("S2") or {}).keys()), "phase": res.get("phase"),
+                "r_max": rec.get("r_max"), "pairs": rec.get("pairs"), "seed": rec.get("seed"),
+                "quantum": res.get("quantum"), "three_point": list((res.get("S3") or {}).keys()),
+                "curves": [f"npoint_statistics/{name}" for name in ("S2", "chi", "chords", "lineal", "C2", "S3")
+                           if name in res or name in ("S2", "chi")]}
+
+    def set_result(self, result: dict) -> None:
+        self._result = result or {}
+        for plot in self.plots.values():
+            plot.clear()
+            plot.legend.clear()
+        if not self._result.get("S2"):
+            self.note.setText("no n-point statistics on the active result")
+            return
+        self._draw()
+
+    # -- the panels ----------------------------------------------------------------------------
+
+    def _pen(self, colour, estimator: str = "aperiodic", width: float = 1.4):
+        return pg.mkPen(colour, width=width, style=_STYLES.get(estimator, QtCore.Qt.PenStyle.SolidLine))
+
+    def _draw(self) -> None:
+        theme = current()
+        res = self._result
+        phi = res.get("phi") or {}
+        phase = int(res.get("phase", 1))
+        p_phase = float(phi.get(phase, phi.get(str(phase), np.nan)))
+        cold, warm, ink = pg.mkColor(*Q_COLD), pg.mkColor(*Q_WARM), pg.mkColor(theme.ink)
+        s2 = self.plots["S2"]
+        for estimator, stats in res["S2"].items():
+            r = np.asarray(stats.get("r_ring", stats["r"]), float)         # each ring's mean lag, exact at small r
+            ok = r > 0
+            s2.plot(r[ok], np.asarray(stats["iso"], float)[ok], pen=self._pen(cold, estimator), name=f"S₂ {estimator}")
+            chi = np.asarray(stats.get("chi", []), float)
+            if chi.size and np.isfinite(chi[0]) and chi[0] != 0:
+                s2.plot(r[ok], (chi / chi[0])[ok], pen=self._pen(warm, estimator), name=f"χ/χ(0) {estimator}")
+        s2.addLine(y=p_phase ** 2, pen=pg.mkPen(theme.ink_muted, style=QtCore.Qt.PenStyle.DotLine))
+        cuts = self.plots["cuts"]
+        first = res["S2"].get("aperiodic") or next(iter(res["S2"].values()))
+        r = np.asarray(first["r"], float)                                   # the cuts sample integer lags along the ray
+        angles = sorted(first.get("cuts", {}), key=float)
+        for i, angle in enumerate(angles):
+            colour = pg.mkColor(*Q_COLD)
+            colour.setAlpha(255 - int(150 * i / max(len(angles), 1)))
+            cuts.plot(r[r > 0], np.asarray(first["cuts"][angle], float)[r > 0], pen=pg.mkPen(colour, width=1.2),
+                      name=f"{float(angle):g}°")
+        chords = self.plots["chords"]
+        for k, (label, per_phase) in enumerate(sorted((res.get("chords") or {}).items(), key=lambda kv: str(kv[0]))):
+            colour = cold if int(label) == phase else warm
+            for direction, style in (("x", QtCore.Qt.PenStyle.SolidLine), ("y", QtCore.Qt.PenStyle.DashLine)):
+                d = per_phase.get(direction) or {}
+                lengths = np.asarray(d.get("lengths", []), float)
+                if lengths.size < 2:
+                    continue
+                step = float(res.get("quantum", 1.0))
+                edges = np.arange(step / 2.0, lengths.max() + 1.5 * step, step)
+                hist, edges = np.histogram(lengths, bins=edges, density=True)
+                centres = 0.5 * (edges[1:] + edges[:-1])
+                keep = hist > 0
+                chords.plot(centres[keep], hist[keep], pen=pg.mkPen(colour, width=1.2, style=style),
+                            name=f"phase {label} chords along {direction} (mean {d.get('mean', float('nan')):.1f})")
+        lineal = res.get("lineal") or {}
+        for label, per_dir in lineal.items():
+            d = per_dir.get("x")
+            if d is None:
+                continue
+            z, L = (np.asarray(d[0], float), np.asarray(d[1], float)) if isinstance(d, (tuple, list)) \
+                else (np.asarray(d.get("z", []), float), np.asarray(d.get("L", []), float))
+            if z.size:
+                keep = (z > 0) & (L > 0)
+                chords.plot(z[keep], L[keep], pen=pg.mkPen(ink if int(label) == phase else theme.ink_muted,
+                                                           width=1.0, style=QtCore.Qt.PenStyle.DotLine),
+                            name=f"phase {label} lineal path L(z)")
+        c2 = self.plots["C2"]
+        c2.plot(r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name="S₂")
+        cl = res.get("C2") or {}
+        if cl.get("values") is not None:
+            rr = np.asarray(cl["r"], float)
+            c2.plot(rr[rr > 0], np.asarray(cl["values"], float)[rr > 0], pen=pg.mkPen(ink, width=1.6),
+                    symbol="o", symbolSize=4, symbolBrush=ink, symbolPen=None, name="C₂ (same cluster)")
+        for shape, s3 in (res.get("S3") or {}).items():
+            rr = np.asarray(s3["r"], float)
+            c2.plot(rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
+                    symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"S₃ {shape.replace('_', ' ')}")
+        inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans") if k in cl}
+        text = [f"phase {phase}: φ {p_phase:.3f}"]
+        for estimator, stats in res["S2"].items():
+            xi = stats.get("xi_e")
+            if xi is not None and np.isfinite(xi):
+                text.append(f"ξ(1/e) {estimator} {xi:.0f} px")
+        if inv:
+            text.append(f"clusters {inv.get('clusters', '?')}, largest {inv.get('largest_frac', float('nan')):.1%}"
+                        f"{', spans the field' if inv.get('spans') else ''}")
+        for w in res.get("warnings") or []:
+            text.append(str(w))
+        self.note.setText(" · ".join(text))
