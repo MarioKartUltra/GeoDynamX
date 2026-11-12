@@ -540,6 +540,21 @@ band, and the output is that band's labels alone. The produced field carries the
 divides, how they were chosen, the phase fractions, the source range) and the raw source moves
 aside as the Fill does. The strip reads the divide and the fractions.
 
+\subsection{\tool{Null model}{null\_model} --- a realization with the field's two-point statistics}\label{sec:null-model}
+Family Data preparation, a field stage. The tool replaces the field by a realization that keeps its
+lower-order statistics and nothing else, so the chain after it measures what those statistics
+already explain. On a label field the phase \texttt{phase} is rebuilt as phase 1 of a two-phase
+field with the same fraction, by \texttt{method}: Yeong and Torquato's annealing (Torquato 2002,
+\S 12.6) toward the phase's $S_2$ along the rows and columns up to \texttt{r\_max}, swapping a
+pixel of each phase and accepting by the Metropolis rule over \texttt{sweeps} trials per pixel; the
+same with the phase's lineal path as a second target; or the level cut of a Gaussian field whose
+correlation is the inverse of (8.63) on the ring-averaged $S_2$, in one transform. On a continuous
+field \texttt{method} $=$ \texttt{phase\_randomized} keeps the amplitude spectrum, hence the
+autocovariance, and draws the phases from \texttt{seed}. Every method treats the field as periodic
+and refuses invalid pixels. The annealed images sample the targets along the axes only and can
+show row and column streaks where the field has short-range order. The strip reads the method, the
+fraction and the largest miss of $S_2$; the stamp on the field records them with the final energy.
+
 \subsection{\tool{Finite difference}{finite\_difference} --- increments and gradients}\label{sec:finite-difference}
 Family Data preparation, a field stage. The tool differences the field at \texttt{lag} pixels
 along \texttt{direction} $x$ (the columns), $y$ (the rows), or as the magnitude
@@ -1233,6 +1248,31 @@ multipoles. The basis is encore's own 3-D isotropic one on a planar catalog. The
 the pair $(r, L(r))$ of the phase's lineal path by the lineal-path tool's definition, and the
 N-point statistics window draws the panels, the encore multipoles among them; the Curve window
 lists $S_2$, $L$, $C_2$ and $S_3$.
+
+\subsection{\tool{Microstructure and bounds}{microstructure} --- pore sizes, clusters and property bounds}\label{sec:microstructure}
+Family Microstructure. The tool reads a label field (a Binarize output) and, for the phase
+\texttt{phase}, gives the descriptors of Torquato (2002) that lie beyond the n-point functions, with
+the bounds they allow. The pore-size distribution $F(\delta)$ of the phase and of the rest (\S 2.6):
+the fraction of the region farther than $\delta$ from the interface, by a distance transform,
+estimated at each $\delta$ over the pixels a ball of that radius fits around, with the mean
+$\langle\delta\rangle$. The small-lag law of $\phi - S_2(r)$ along the axes: its exponent is one for
+a smooth interface, where $\pi$ times the slope is the specific surface (interface length per
+area), and below one for a level set of a rough field, where the exponent is the quantity to read
+and the strip omits the surface. The local volume fraction in a square window of side $L$
+(ch.~11): the coarseness $C(L)$, the exponent of its variance ($-2$ for a short-range medium, above
+it for long-range correlation) and the standard error of $\phi$ from the integral of the
+autocovariance. The clusters under the connection \texttt{rule}, 8 neighbours or 4 (ch.~9): their
+count, the largest's share of the phase, and whether one spans the field along $x$ or $y$; an
+uncorrelated phase spans near a fraction 0.41 under 8 and 0.59 under 4. For the two values
+\texttt{value\_phase} and \texttt{value\_other} of a class A property (conductivity, diffusivity,
+permittivity): the harmonic and arithmetic means, Hashin and Shtrikman's bounds (21.21--21.22), and
+the three-point (21.34--21.35) and planar four-point (21.43--21.44) bounds from the image's own
+three-point parameter $\zeta_2$ (20.63), computed from one transform pair. With \texttt{solve} the
+tool solves the cell problem on the image as a periodic cell and reports the principal values of
+the effective tensor. Lags reach \texttt{r\_max}. The window variance, $\zeta_2$, the bounds beyond
+Hashin and Shtrikman's and the solution treat the image as periodic and are left out, with a
+warning, when it holds invalid pixels. The result is a Curve, the phase's lineal path $(r, L(r))$;
+the Curve window lists $F(\delta)$ of both regions, $\phi - S_2$ along each axis, $C(L)$ and $L$.
 
 \subsection{\tool{Disorder function}{disorder\_function} --- disorder of a striped pattern}\label{sec:disorder-function}
 Family Measures. The tool computes the

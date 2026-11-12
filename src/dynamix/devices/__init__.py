@@ -30,6 +30,8 @@ from dynamix.devices.lineal_path import LinealPath
 from dynamix.devices.binarize import Binarize
 from dynamix.devices.finite_difference import FiniteDifference
 from dynamix.devices.npoint_statistics import NPointStatistics
+from dynamix.devices.microstructure import Microstructure
+from dynamix.devices.null_model import NullModel
 from dynamix.devices.derived_vectors import DerivedVectors
 from dynamix.devices.chain_classify import ChainClassify
 from dynamix.devices.chain_filters import (ChainHolderFilter, ChainLengthFilter, ChainLineFilter,
@@ -91,6 +93,7 @@ BUILTIN_DEVICES = (
     Noise,
     Fill,
     Binarize,
+    NullModel,
     FiniteDifference,
     PeriodicExtension,
     FractionalIntegration,
@@ -140,6 +143,7 @@ BUILTIN_DEVICES = (
     StubWedge,
     LinealPath,
     NPointStatistics,
+    Microstructure,
     DisorderFunction,
     HessianMeasure,
     WaveletRidge,

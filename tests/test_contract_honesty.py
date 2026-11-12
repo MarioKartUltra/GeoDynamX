@@ -163,6 +163,7 @@ RASTER_TOOLS = {
     "noise": {"amplitude": 0.1},
     "binarize": {"divide_from": "slider", "divide": 0.0, "target_band": "b1"},
     "finite_difference": {"boundary": "reflect"},
+    "null_model": {"method": "phase_randomized"},
     "band_select": {"_band_id": "b1"},
     "wtmm2d": {"n_oct": 2, "n_voice": 4, "a_min": 1.0},
     "mz_edges": {"n_levels": 3},

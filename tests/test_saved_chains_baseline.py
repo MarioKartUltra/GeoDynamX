@@ -63,6 +63,10 @@ def _chains(devices) -> dict:
             out[name] = ([{"device": name, "params": {}}], (64, 64, 3))
         elif name in ("wavelet_leaders", "directional_scaling"):   # three levels inside sym4's border need 128 px
             out[name] = ([{"device": name, "params": {"scale_min": 2, "scale_max": 8}}], (128, 128))
+        elif name in ("microstructure", "null_model"):       # read a label field: binarize the input first
+            small = {"microstructure": {"r_max": 16}, "null_model": {"r_max": 8, "sweeps": 2.0}}[name]
+            out[name] = ([{"device": "binarize", "params": {"divide_from": "slider", "divide": 0.0}},
+                          {"device": name, "params": small}], (64, 64))
         elif name == "npoint_statistics":                    # reads a label field: binarize the input first
             out[name] = ([{"device": "binarize", "params": {"divide_from": "slider", "divide": 0.0}},
                           {"device": name, "params": {"r_max": 16, "pairs": 2000, "three_point": "off"}}], (64, 64))

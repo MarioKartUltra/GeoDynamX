@@ -78,6 +78,8 @@ LABELS = {
     "wavelet_skeleton": "Wavelet skeleton",
     "lineal_path": "Lineal path",
     "npoint_statistics": "N-point statistics",
+    "microstructure": "Microstructure and bounds",
+    "null_model": "Null model",
     "disorder_function": "Disorder function",
     "hessian_measure": "Hessian measure (Nathan–Gunaratne)",
     "wavelet_ridge": "Wavelet ridge (Passot–Newell)",
@@ -111,7 +113,7 @@ LABELS = {
 
 #: family -> the ids listed under it.
 FAMILY_TREE = {
-    "Data preparation": {"band_select", "noise", "fill", "binarize", "finite_difference", "periodic_extension", "dyadic_interpolation",
+    "Data preparation": {"band_select", "noise", "fill", "binarize", "null_model", "finite_difference", "periodic_extension", "dyadic_interpolation",
                          "daf_smoothing", "interpolating_wavelet_filter", "fractional_integration"},
     "Edge detection": {"wtmm2d", "wtmm2d_roi", "mz_edges", "cdf_edges", "pm_edges"},
     "Regularity": {"wtmm2d", "wtmm2d_roi", "mz_edges", "holder_measure", "holder_multiaffine",
@@ -128,7 +130,7 @@ FAMILY_TREE = {
     "Points": {"backproject"},
     "Measures": {"disorder_function", "hessian_measure"},
     "Patterns": {"wavelet_ridge"},
-    "Microstructure": {"lineal_path", "npoint_statistics"},
+    "Microstructure": {"lineal_path", "npoint_statistics", "microstructure"},
     "Other": set(),
     "Labs": set(),                        # experimental plugins declare it; no built-in does
 }

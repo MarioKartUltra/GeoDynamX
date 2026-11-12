@@ -379,6 +379,12 @@
    "levels": [],
    "mod": []
   },
+  "microstructure": {
+   "chains": 0,
+   "levels": [],
+   "mod": [],
+   "raster_out": 675.0
+  },
   "min_vchains": {
    "chains": 71,
    "levels": [
@@ -448,6 +454,9 @@
    "levels": [],
    "mod": [],
    "raster_out": 675.0
+  },
+  "null_model": {
+   "field": 675.0
   },
   "orientation_wedge": {
    "chains": 71,

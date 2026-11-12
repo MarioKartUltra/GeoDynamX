@@ -405,7 +405,7 @@ def _display_style_of(layer) -> dict:
 #: ``tests/test_roles.py`` asserts.
 _PRIMARY_ANALYZERS = ("wtmm2d", "mz_edges", "wavelet_skeleton", "cdf_edges", "pm_edges",
                       "holder_map", "holder_measure", "holder_multiaffine", "band_recon",
-                      "band_recon_measure", "band_recon_multiaffine", "lineal_path", "npoint_statistics",
+                      "band_recon_measure", "band_recon_multiaffine", "lineal_path", "npoint_statistics", "microstructure",
                       "disorder_function", "hessian_measure", "wavelet_ridge", "wavelet_leaders",
                       "directional_scaling", "cwt_leaders")
 

@@ -362,6 +362,7 @@ _E, _V = frozenset({EXTREMA}), frozenset({VCHAINS})
 DECLARATIONS = {
     "noise": (((FIELD,), (STACK,)), {STACK}, {STACK}),
     "binarize": (((FIELD,), (STACK,)), {STACK}, {FIELD}),
+    "null_model": (((FIELD,),), {FIELD}, {FIELD}),
     "finite_difference": (((FIELD,), (STACK,)), {STACK}, {STACK}),
     "periodic_extension": (((FIELD,),), {FIELD}, {FIELD}),
     "band_select": (((STACK,), (FIELD,)), {STACK}, {FIELD}),
@@ -410,6 +411,7 @@ DECLARATIONS = {
     "derived_vectors": (((FIELD,), (STACK,)), {STACK}, {EXTREMA, VCHAINS}),
     "lineal_path": (((FIELD,),), {FIELD}, {CURVE}),
     "npoint_statistics": (((FIELD,),), {FIELD}, {CURVE}),
+    "microstructure": (((FIELD,),), {FIELD}, {CURVE}),
     "disorder_function": (((FIELD,),), {FIELD}, {CURVE}),
     "hessian_measure": (((FIELD,),), {FIELD}, {CURVE}),
     "wavelet_ridge": (((FIELD,),), {FIELD}, {COMPONENTS}),
