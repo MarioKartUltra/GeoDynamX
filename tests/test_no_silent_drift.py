@@ -160,6 +160,9 @@ EXTRACTED = {
 #: tests/test_deferred_products.py.
 #: morse: the app's own module, the merge tree and the Morse/Cerf links of the morse_cerf chainer;
 #: pinned in tests/test_chaining_morse.py.
+#: microstructure, reconstruction, effective: the app's own modules after Torquato (2002): the descriptors
+#: beyond the n-point functions, the annealed and Gaussian reconstructions, and the bounds and cell-problem
+#: solver; pinned in tests/test_microstructure.py, test_reconstruction.py and test_effective.py.
 NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientation_net", "space_scale",
               "units", "scale_units", "pointset", "mzlib", "fftbackend", "mz_edges", "chain_pick",
               "chain_stats", "transect", "hlines", "hillshade", "stretch", "chain_product", "chaining",
@@ -170,7 +173,8 @@ NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientati
               "bus", "orientation", "anisotropy", "wtmm_levels", "dwt", "smoothers", "nonconcave", "undersampling", "reach", "edges", "daf",
               "disorder", "analytic_cwt", "ridge", "leaders", "grand_canonical", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
               "keys", "execution", "deferred", "morse",
-               "phases", "finite_difference", "npoint", "encore_backend"]
+               "phases", "finite_difference", "npoint", "encore_backend",
+               "microstructure", "reconstruction", "effective"]
 
 
 def _normalised(path: pathlib.Path) -> str:
