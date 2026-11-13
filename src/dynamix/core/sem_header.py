@@ -9,6 +9,10 @@ it, and each vendor keeps its own block: TESCAN a sidecar ``<name>-<ext>.hdr`` i
 Thermo/FEI an INI block in TIFF tag 34682, Zeiss text in tag 34118, JEOL and Hitachi text
 sidecars. One reader per vendor fills the same :class:`~dynamix.core.frames.LocalFrame`;
 TESCAN is the first.
+
+The same headers record where the stage stood: :func:`stage_pose` reads it into vendor-neutral
+keys, with the vendor's stage sense, for the header placement of
+:func:`dynamix.core.sample_frame.from_stage`.
 """
 from __future__ import annotations
 
@@ -17,6 +21,18 @@ from pathlib import Path
 
 #: Suffixes an image beside a bare ``.hdr`` may carry, ENVI's binaries last (``""``: no suffix).
 _IMAGE_SUFFIXES = (".tif", ".tiff", ".img", ".dat", ".bsq", ".bil", ".bip", ".raw", "")
+
+#: TESCAN's stage sense: when the stage moves by (StageX, StageY), the point an image centres on
+#: moves by (-StageX, +StageY) in the frame coordinates (x along the columns, y down the rows).
+#: Measured on one session's four cathodoluminescence images, where it leaves 23 to 47 µm against
+#: a correlation and the three other senses over 300 µm; assumed for every other session.
+TESCAN_STAGE_SENSE = (-1, +1)
+TESCAN_STAGE_SENSE_STATUS = "assumed beyond that session"
+
+#: The keys :func:`stage_pose` reads, by section.
+_POSE_KEYS = (("MAIN", "Device"), ("MAIN", "Date"), ("MAIN", "Time"), ("SEM", "StageX"),
+              ("SEM", "StageY"), ("SEM", "StageRotation"), ("SEM", "StageTilt"),
+              ("SEM", "ScanRotation"), ("SEM", "ImageShiftX"), ("SEM", "ImageShiftY"))
 
 
 def _first_line(path: Path) -> str:
@@ -52,6 +68,33 @@ def read_tescan(hdr) -> dict:
     strip = int(float(main["ImageStripSize"])) if "ImageStripSize" in main else 0
     return {"vendor": "TESCAN", "file": str(hdr), "pixel_size_m": (px, py), "strip_rows": strip,
             "fields": {s: dict(parser[s]) for s in parser.sections()}}
+
+
+def stage_pose(header) -> dict:
+    """Where the stage stood for the image ``header`` (:func:`read_tescan`'s dict) describes:
+    ``device``, ``date`` and ``time`` as written; ``stage_m`` (x, y) in metres;
+    ``stage_rotation_deg``, ``stage_tilt_deg`` and ``scan_rotation_deg``; ``image_shift`` (x, y);
+    the vendor's ``sense`` and ``sense_status``; and ``keys``, every key read as its text
+    (``"SEM.StageX"``). A key the header lacks reads ``None``."""
+    vendor = (header or {}).get("vendor")
+    if vendor != "TESCAN":
+        raise ValueError(f"no stage reader for {vendor or 'a dataset without a microscope header'}")
+    fields = header.get("fields") or {}
+    keys = {f"{s}.{k}": (fields.get(s) or {}).get(k) for s, k in _POSE_KEYS}
+
+    def number(key):
+        try:
+            return float(keys[key])
+        except (TypeError, ValueError):
+            return None
+
+    return {"vendor": vendor, "device": keys["MAIN.Device"], "date": keys["MAIN.Date"],
+            "time": keys["MAIN.Time"], "stage_m": (number("SEM.StageX"), number("SEM.StageY")),
+            "stage_rotation_deg": number("SEM.StageRotation"),
+            "stage_tilt_deg": number("SEM.StageTilt"),
+            "scan_rotation_deg": number("SEM.ScanRotation"),
+            "image_shift": (number("SEM.ImageShiftX"), number("SEM.ImageShiftY")),
+            "sense": TESCAN_STAGE_SENSE, "sense_status": TESCAN_STAGE_SENSE_STATUS, "keys": keys}
 
 
 def read_sidecar(image) -> "dict | None":

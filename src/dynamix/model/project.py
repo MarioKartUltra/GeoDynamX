@@ -16,6 +16,7 @@ import dataclasses
 import pathlib
 from pathlib import Path
 
+from dynamix.core.sample_frame import Placement, saved_placement
 from dynamix.model.chain import Chain
 from dynamix.model.layer import Layer
 from dynamix.model.layer_stack import LayerStack
@@ -82,12 +83,23 @@ class SourceRef:
     #: IDENTITY (``Project.add_source`` dedups on path AND bands): two groups imported from
     #: one file are two datasets. Additive (``.get`` on load).
     bands: list | None = None
+    #: The sample this dataset is a member of (a ``SampleRecord.sample_id``), ``None`` for none.
+    #: Additive (``.get`` on load).
+    sample: str | None = None
+    #: Where this dataset sits relative to another member of its sample
+    #: (:class:`~dynamix.core.sample_frame.Placement`). Beside the data: no source identity or
+    #: cache key holds it. Additive (``.get`` on load).
+    placement: Placement | None = None
+    #: Why the placement is set aside this session (its anchor missing, a frame changed since it
+    #: was made; ``sample_frame.review_at_open``), empty when it is in use. Never saved.
+    placement_aside: str = ""
 
     def to_payload(self) -> dict:
         return {"source_id": self.source_id, "path": self.path,
                 "sha256": self.sha256, "label": self.label, "collapsed": self.collapsed,
                 "kind": self.kind, "hidden": self.hidden, "temporary": self.temporary,
-                "nest_under": self.nest_under, "bands": self.bands}
+                "nest_under": self.nest_under, "bands": self.bands, "sample": self.sample,
+                "placement": self.placement.to_payload() if self.placement else None}
 
     @classmethod
     def from_payload(cls, d: dict) -> "SourceRef":
@@ -96,7 +108,47 @@ class SourceRef:
                    collapsed=d.get("collapsed", False), kind=d.get("kind", "raster"),
                    hidden=bool(d.get("hidden", False)),
                    temporary=bool(d.get("temporary", False)), nest_under=d.get("nest_under"),
-                   bands=list(d["bands"]) if d.get("bands") else None)
+                   bands=list(d["bands"]) if d.get("bands") else None,
+                   sample=d.get("sample"),
+                   placement=Placement.from_payload(d["placement"]) if d.get("placement") else None)
+
+
+@dataclasses.dataclass
+class SampleRecord:
+    """One sample: the datasets that join it (``SourceRef.sample``) are views of one piece of
+    material, placed relative to one another. ``reference`` is the author's reference direction,
+    ``{source_id, degrees, kind, side}``, ``None`` until stated."""
+
+    sample_id: str
+    name: str = ""
+    reference: dict | None = None
+
+    def to_payload(self) -> dict:
+        return {"sample_id": self.sample_id, "name": self.name, "reference": self.reference}
+
+    @classmethod
+    def from_payload(cls, d: dict) -> "SampleRecord":
+        return cls(sample_id=d["sample_id"], name=d.get("name", ""),
+                   reference=d.get("reference"))
+
+
+@dataclasses.dataclass
+class SampleRelation:
+    """A named relation between samples, such as the undeformed and the deformed state of one
+    material (``kind`` "before and after"): a label windows and records cite; it places and
+    matches nothing."""
+
+    name: str
+    kind: str = ""
+    samples: tuple[str, ...] = ()
+
+    def to_payload(self) -> dict:
+        return {"name": self.name, "kind": self.kind, "samples": list(self.samples)}
+
+    @classmethod
+    def from_payload(cls, d: dict) -> "SampleRelation":
+        return cls(name=d["name"], kind=d.get("kind", ""),
+                   samples=tuple(d.get("samples") or ()))
 
 
 @dataclasses.dataclass
@@ -352,6 +404,10 @@ class Project:
     #: "spectra" key, an empty list on every older project. A row removed before a save leaves
     #: no record.
     spectra: list = dataclasses.field(default_factory=list)
+    #: The samples the datasets join (``SourceRef.sample``) -- additive "samples" key.
+    samples: list[SampleRecord] = dataclasses.field(default_factory=list)
+    #: Named relations between samples -- additive "sample_relations" key.
+    sample_relations: list[SampleRelation] = dataclasses.field(default_factory=list)
     created: str = ""
     modified: str = ""
     app_version: str = ""
@@ -360,6 +416,7 @@ class Project:
     _next_roi_id: int = 0
     _next_annotation_id: int = 0
     _next_ref_id: int = 0
+    _next_sample_id: int = 0
 
     def add_source(self, path: str, *, label: str = "",
                    sha256: str | None = None, kind: str = "raster",
@@ -423,6 +480,13 @@ class Project:
         self._next_roi_id += 1
         self.rois.append(roi)
         return roi
+
+    def add_sample(self, name: str = "") -> SampleRecord:
+        """Register a sample and return it; ids are monotonic and never reused."""
+        sample = SampleRecord(sample_id=f"smp{self._next_sample_id}", name=name)
+        self._next_sample_id += 1
+        self.samples.append(sample)
+        return sample
 
     def add_reference_layer(self, path: str, *, name: str = "", color: str | None = None,
                             visible: bool = True) -> ReferenceLayerRecord:
@@ -526,6 +590,15 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
         """The temporary derivative datasets -- what a save leaves out."""
         return [s for s in self.sources.values() if s.temporary]
 
+    def _source_payload(self, source: SourceRef) -> dict:
+        """A saved source; a placement relative to a temporary dataset is written composed
+        through it, or dropped (``sample_frame.saved_placement``)."""
+        payload = source.to_payload()
+        if source.placement is not None:
+            placement = saved_placement(self, source.source_id)
+            payload["placement"] = placement.to_payload() if placement else None
+        return payload
+
     def to_payload(self) -> dict:
         # Temporary derivative datasets (their files are this session's scratch) stay out of
         # a saved project, with their layers and ROIs; the live project keeps them.
@@ -538,7 +611,8 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
             "modified": self.modified,
             "title": self.title,
             "description": self.description,
-            "sources": [s.to_payload() for s in self.sources.values() if not s.temporary],
+            "sources": [self._source_payload(s) for s in self.sources.values()
+                        if not s.temporary],
             "layers": [l.to_payload() for l in self.layers if l.source_id not in temporary],
             "topologies": [t.to_payload() for t in self.topologies],
             "user_links": self.user_links.to_payload(),
@@ -550,6 +624,8 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
             "layer_stack": self.layer_stack.to_payload(skip=self._temporary_row_ids(temporary)),
             "map_crs": self.map_crs,
             "spectra": [dict(row) for row in self.spectra],
+            "samples": [s.to_payload() for s in self.samples],
+            "sample_relations": [r.to_payload() for r in self.sample_relations],
         }
 
     def _temporary_row_ids(self, temporary: set) -> set:
@@ -575,6 +651,7 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
                        for d in payload.get("annotations", [])]
         reference_layers = [ReferenceLayerRecord.from_payload(d)
                             for d in payload.get("reference_layers", [])]
+        samples = [SampleRecord.from_payload(d) for d in payload.get("samples", [])]
         p = cls(title=payload.get("title", ""), description=payload.get("description", ""),
                 sources=sources, layers=layers, topologies=topologies, user_links=user_links,
                 transects=transects, rois=rois, cameras=cameras, annotations=annotations,
@@ -582,6 +659,9 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
                 layer_stack=LayerStack.from_payload(payload.get("layer_stack", [])),
                 map_crs=payload.get("map_crs"),
                 spectra=list(payload.get("spectra") or []),
+                samples=samples,
+                sample_relations=[SampleRelation.from_payload(d)
+                                  for d in payload.get("sample_relations", [])],
                 created=payload.get("created", ""),
                 modified=payload.get("modified", ""),
                 app_version=payload.get("app_version", ""))
@@ -598,5 +678,9 @@ Passing neither raises -- see :class:`AnnotationRecord`. Ids are monotonic and
         p._next_ref_id = max(
             (int(r.ref_id[3:]) for r in reference_layers
              if r.ref_id.startswith("ref") and r.ref_id[3:].isdigit()),
+            default=-1) + 1
+        p._next_sample_id = max(
+            (int(s.sample_id[3:]) for s in samples
+             if s.sample_id.startswith("smp") and s.sample_id[3:].isdigit()),
             default=-1) + 1
         return p

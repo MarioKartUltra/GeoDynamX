@@ -163,6 +163,8 @@ EXTRACTED = {
 #: microstructure, reconstruction, effective: the app's own modules after Torquato (2002): the descriptors
 #: beyond the n-point functions, the annealed and Gaussian reconstructions, and the bounds and cell-problem
 #: solver; pinned in tests/test_microstructure.py, test_reconstruction.py and test_effective.py.
+#: sample_frame: the app's own module, the placements of a sample's datasets relative to one another
+#: and their algebra; pinned in tests/test_sample_frame.py.
 NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientation_net", "space_scale",
               "units", "scale_units", "pointset", "mzlib", "fftbackend", "mz_edges", "chain_pick",
               "chain_stats", "transect", "hlines", "hillshade", "stretch", "chain_product", "chaining",
@@ -174,7 +176,7 @@ NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientati
               "disorder", "analytic_cwt", "ridge", "leaders", "grand_canonical", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
               "keys", "execution", "deferred", "morse",
                "phases", "finite_difference", "npoint", "encore_backend",
-               "microstructure", "reconstruction", "effective", "consistency", "maxima_recon"]
+               "microstructure", "reconstruction", "effective", "consistency", "maxima_recon", "sample_frame"]
 
 
 def _normalised(path: pathlib.Path) -> str:

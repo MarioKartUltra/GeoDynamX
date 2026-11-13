@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Where a field's image sits in map coordinates, display-only reprojection, and the frame
-family that decides whether two native-frame rasters place together. Display only: analysis
-never reads anything made here. ``rasterio`` is imported lazily."""
+"""Where a field's image sits in map coordinates, display-only reprojection, the frame
+family that decides whether two native-frame rasters place together, and the FILE pixel grid
+behind a window or a display picture, which a sample's placements and the readout read. Display
+only: analysis never reads anything made here. ``rasterio`` is imported lazily."""
 from __future__ import annotations
 
 import numpy as np
@@ -60,6 +61,67 @@ def image_transform(field, s: int = 1):
     dx = (x[-1] - x[0]) / (x.size - 1) if x.size > 1 else 1.0
     dy = (y[-1] - y[0]) / (y.size - 1) if y.size > 1 else 1.0
     return x[0] - 0.5 * dx * s, y[0] - 0.5 * dy * s, dx * s, dy * s
+
+
+def file_grid(field) -> "tuple | None":
+    """``(xf, dx, yf, dy, nx, ny)``: the pixel grid of the file ``field`` was read from, with
+    (xf, yf) the frame coordinates of file pixel (0, 0)'s centre, the signed steps and the file's
+    columns and rows. A display picture gives its native grid (moved half a stride when its
+    samples sit at file pixels k*s rather than at block centres); any other field its own axes
+    less the window it records, sized by ``full_dims`` (the array's own without a window).
+    ``None`` for a window that records no ``full_dims``: its file's size is unknown."""
+    from dynamix.core.bus import native_grid
+    from dynamix.roi.picture import display_stride, file_pixel_grid
+
+    prov = getattr(field, "provenance", None) or {}
+    grid = file_pixel_grid(field)
+    if grid is not None:
+        xf, dx, yf, dy, nx, ny = grid
+        if prov.get("display_anchor") == "sample":
+            half = display_stride(field) // 2
+            xf, yf = xf + half * dx, yf + half * dy
+        return xf, dx, yf, dy, nx, ny
+    window = prov.get("window") or {}
+    if prov.get("window") and not prov.get("full_dims"):
+        return None
+    ny, nx, x0, dx, y0, dy, _crs = native_grid(field)
+    if prov.get("full_dims"):
+        ny, nx = (int(n) for n in prov["full_dims"])
+    return (x0 - int(window.get("col_off", 0)) * dx, dx,
+            y0 - int(window.get("row_off", 0)) * dy, dy, nx, ny)
+
+
+def file_pixel_at(field, x, y):
+    """``(column, row)``, fractional, of the frame point (x, y) on ``field``'s file grid
+    (:func:`file_grid`); scalars or arrays. ``None`` when the field has no file grid."""
+    grid = file_grid(field)
+    if grid is None:
+        return None
+    xf, dx, yf, dy, _nx, _ny = grid
+    col = (np.asarray(x, dtype=np.float64) - xf) / dx
+    row = (np.asarray(y, dtype=np.float64) - yf) / dy
+    return col[()], row[()]
+
+
+def frame_of(field) -> "dict | None":
+    """``{"unit", "step": (dx, dy), "size": (nx, ny)}``: the frame a placement records of
+    ``field`` (unit and signed steps) and the file's size, from :func:`file_grid`."""
+    grid = file_grid(field)
+    if grid is None:
+        return None
+    _xf, dx, _yf, dy, nx, ny = grid
+    unit = getattr(getattr(field, "frame", None), "units", "") or ""
+    return {"unit": str(unit), "step": (float(dx), float(dy)), "size": (int(nx), int(ny))}
+
+
+def placed_affine(matrix, x0: float, y0: float, step_x: float, step_y: float) -> tuple:
+    """A placement ``matrix`` (L11, L12, t1, L21, L22, t2) after an item's axis map
+    x = x0 + step_x*j, y = y0 + step_y*i (:func:`image_transform`), in the order
+    ``QTransform(m11, m12, m21, m22, m31, m32)`` takes, which maps item pixel (j, i) to
+    (m11*j + m21*i + m31, m12*j + m22*i + m32)."""
+    l11, l12, t1, l21, l22, t2 = (float(v) for v in matrix)
+    return (l11 * step_x, l21 * step_x, l12 * step_y, l22 * step_y,
+            l11 * x0 + l12 * y0 + t1, l21 * x0 + l22 * y0 + t2)
 
 
 def reproject_for_display(values, field, dst_crs: str, s: int = 1, max_dim: int = 1024):
