@@ -147,7 +147,7 @@ from dynamix.shell.surface_dialog import SurfaceDialog
 from dynamix.shell.topology_panel import TopologyPanel
 from dynamix.shell.transect_panel import TransectPanel
 from dynamix.shell.transport import Transport
-from dynamix.shell.units import deg_to_metres, in_units, px_to_metres
+from dynamix.shell.units import _SI, deg_to_metres, in_units, px_to_metres
 from dynamix.shell.view_dialog import ViewDialog, normalized_view_options
 from dynamix.shell.worker import OutputWorker, ResolveWorker
 from dynamix.shell.workflow_zone import BOX_HEIGHT, WorkflowZone
@@ -11409,12 +11409,17 @@ both ``Canvas`` signals report the
         # the Map has no cascade); the Transport's reading keeps the state.
         profile, label = self._canvas_bar_state()
         field = self._fields.get(self.layer.layer_id, self.field) if self.layer else self.field
-        # A placed layer's pixel spans its mean stretch in the group's frame.
+        # A placed layer's pixel spans its mean stretch in the group's frame, whose unit then
+        # reads it: the stretch already carries the layer's unit into that one.
         place = self._shown_place(self.layer.source_id) if self.layer else None
-        stretch = place.stretch if place is not None else 1.0
-        self.map_view.set_wavelet_profile(profile, label, self._axis_step(field) * stretch)
-        metres = self._pixel_metres(field)
-        self.map_view.set_pixel_metres(metres * stretch if metres else metres)
+        step = self._axis_step(field) * (place.stretch if place is not None else 1.0)
+        self.map_view.set_wavelet_profile(profile, label, step)
+        if place is None:
+            metres = self._pixel_metres(field)
+        else:
+            unit = str(getattr(place.frame, "units", "") or "")
+            metres = step * _SI[unit] if unit in _SI else None
+        self.map_view.set_pixel_metres(metres)
 
     def _pixel_metres(self, field) -> "float | None":
         """Ground metres of one pixel of ``field`` (degrees convert along the parallel at its

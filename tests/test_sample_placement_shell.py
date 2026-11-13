@@ -315,3 +315,27 @@ def test_the_bars_and_the_view_extent_go_through_the_placement(cl_window):
     win._canvas_show_map_rect(rect)
     (u0, u1), (v0, v1) = win.canvas.view.viewRange()
     assert (u0, u1, v0, v1) == pytest.approx((x0, x1, y0, y1))
+
+
+def test_the_px_bar_reads_a_placed_pixel_in_the_unit_of_the_groups_frame(cl_window):
+    """A member in nanometres placed in a group read in micrometres: the placement's linear
+    part carries the unit, so a drawn pixel spans its own 150 nm on the Map."""
+    from dynamix.core.frames import LocalFrame
+    from dynamix.core.rasterfield import RasterField
+
+    win, ids, _folder = cl_window
+    zone = ids["zone"]
+    x, y = 150.0 * np.arange(16.0), 150.0 * np.arange(12.0)
+    win.load_field(RasterField(name="nm", values=np.zeros((12, 16)), x_axis=x, y_axis=y,
+                               frame=LocalFrame(x0=0.0, y0=0.0, dx=150.0, dy=150.0,
+                                                units="nm")), "/nonexistent/nm.tif")
+    small = win.layer.source_id
+    assert win._place_in_sample(zone, name="OR90") is None
+    assert win._place_in_sample(small, sample_id="smp0") is None
+    sf.place(win.project, small, Placement(relative_to=zone, family="similarity",
+                                           method="points",
+                                           matrix=(1e-3, 0.0, 3.0, 0.0, 1e-3, 4.0)))
+    win._set_center_view("map")
+    assert f"src:{small}" not in win.map_view.reasons()
+    assert win.layer.source_id == small
+    assert win.map_view._pixel_metres == pytest.approx(150e-9)
