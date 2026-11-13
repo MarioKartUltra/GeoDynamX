@@ -2,8 +2,11 @@
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """The Map view: the layer stack drawn in one map CRS. A raster row in the map's CRS is placed
 by an affine transform from its own axes; another CRS is reprojected for display (cached per
-row and result). Each row paints with the Raster canvas's own paint code and its layer's
-style. Display only -- analysis never reads what is drawn here."""
+row and result). Without a map CRS, when the bottom-most drawn raster's dataset belongs to a
+sample, the Map shows that dataset's group: every row of the group draws through its placement
+in the group's frame (``RowContent.place``) and every other row stays off with its reason. Each
+row paints with the Raster canvas's own paint code and its layer's style. Display only --
+analysis never reads what is drawn here."""
 from __future__ import annotations
 
 import dataclasses
@@ -12,7 +15,9 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from dynamix.geo.placement import field_crs, image_transform, reproject_for_display
+from dynamix.core.sample_frame import IDENTITY, apply, invert
+from dynamix.geo.placement import (field_crs, image_rows, image_transform, placed_affine,
+                                   reproject_for_display)
 from dynamix.shell.units import _SI, _SI_NAME, in_units
 from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR, _arrow_segments,
                                   hline_polylines, lod_stride, nice_round_scalebar)
@@ -24,6 +29,8 @@ DERIVED_OUTLINE_COLOR = (232, 163, 61)
 REFERENCE_COLOR = (204, 204, 204)
 
 MAX_DIM = 2048
+#: The row kinds that paint a raster.
+_RASTER_KINDS = ("raster", "product", "channel")
 #: Ground metres in one degree along the equator (WGS84 semi-major axis).
 _M_PER_DEG = np.pi * 6378137.0 / 180.0
 
@@ -85,6 +92,9 @@ class RowContent:
     scale_idx: int = 0
     grid_field: object = None
     reason: str | None = None
+    #: The row's dataset placed in its sample (:class:`dynamix.geo.placement.Placed`), ``None``
+    #: for a dataset in no sample.
+    place: object = None
 
 
 class _RowPainter:
@@ -137,6 +147,12 @@ class MapView(QtWidgets.QWidget):
         layout.addWidget(self.readout)
         self._crs = None
         self._frame = None              # the first frame, when the project has no CRS
+        #: The placement of the bottom-most drawn raster when the Map shows its sample's group
+        #: (no map CRS and that raster placed): it names the group, its frame and y direction.
+        self._group = None
+        #: Each drawn dataset row of the group: (field, matrix into the group's frame, name),
+        #: for the readout.
+        self._placed_rows: dict = {}
         self._items: dict[str, pg.ImageItem] = {}
         self._vectors: dict[str, tuple] = {}         # extrema / chains rows
         self._painters: dict[str, _RowPainter] = {}
@@ -196,6 +212,7 @@ class MapView(QtWidgets.QWidget):
 
     def set_map_crs(self, crs) -> None:
         self._crs = str(crs) if crs else None
+        self._group = None
         self._warp_cache.clear()
         self._drawn.clear()
         if self._crs is not None:
@@ -301,15 +318,66 @@ class MapView(QtWidgets.QWidget):
                 self.view.removeItem(item)
             self._drawn.pop(rid, None)
             self._chain_rows.pop(rid, None)
+        self._placed_rows = {r: v for r, v in self._placed_rows.items() if r in keep}
         self._reasons = {}
         self._frame = None
-        for z, (row, visible, opacity) in enumerate(drawn):
-            self.update_row(row.id, content_of(row.id), opacity=opacity if visible else 0.0, z=z)
+        rows = [(row, content_of(row.id), opacity if visible else 0.0)
+                for row, visible, opacity in drawn]
+        self._group = self._shown_group(rows)
+        if self._group is not None:
+            # The group reads in its display member's frame: its unit and its y direction.
+            self._frame = self._group.frame
+            self.view.invertY(self._group.y_down)
+        for z, (row, content, opacity) in enumerate(rows):
+            self.update_row(row.id, content, opacity=opacity, z=z)
         if self._crs is None:
             self._unit_metres = (self._frame_unit_metres(self._frame) if self._frame is not None
                                  else 1.0)
             self._update_scale_bar()
         return self.reasons()
+
+    def _shown_group(self, rows):
+        """The placement of the bottom-most raster that draws, when the Map has no CRS and that
+        raster's dataset is in a sample: the Map then shows its group; ``None`` otherwise."""
+        if self._crs is not None:
+            return None
+        for _row, content, opacity in rows:
+            if opacity == 0.0 or content is None or content.reason or \
+                    content.kind not in _RASTER_KINDS:
+                continue
+            field = content.field
+            if getattr(field, "x_axis", None) is None or getattr(field, "y_axis", None) is None:
+                continue
+            return content.place
+        return None
+
+    def _group_reason(self, place) -> "str | None":
+        """Why a row with ``place`` stays off the shown group; ``None`` when it belongs."""
+        group = self._group
+        if place is None:
+            return f"not placed in {group.sample_name or group.sample}"
+        if place.sample != group.sample:
+            return "another sample"
+        if place.group != group.group:
+            if place.aside:
+                return f"placement set aside: {place.aside}"
+            return f"not tied to {group.label}"
+        return None
+
+    def shows(self, place) -> bool:
+        """Whether the Map shows a sample's group and ``place`` draws in it."""
+        return self._group is not None and self._group_reason(place) is None
+
+    def _row_matrix(self, content):
+        """The placement a row draws through: its ``place`` while the Map shows a group,
+        ``None`` (its own axes) otherwise."""
+        if self._group is None or content is None or content.place is None:
+            return None
+        return content.place.matrix
+
+    @staticmethod
+    def _matrix_key(matrix) -> str:
+        return "" if matrix is None else repr(tuple(float(v) for v in matrix))
 
     def _unchanged(self, row_id, signature, items) -> bool:
         """Whether ``row_id`` already draws ``signature`` (objects compared by identity, the
@@ -335,7 +403,12 @@ class MapView(QtWidgets.QWidget):
         if content is None or content.reason:
             self._hide(row_id, content.reason if content is not None else "no content")
             return
-        if content.kind in ("raster", "product", "channel"):
+        if self._group is not None:
+            reason = self._group_reason(content.place)
+            if reason:
+                self._hide(row_id, reason)
+                return
+        if content.kind in _RASTER_KINDS:
             self._draw_raster(row_id, content, opacity, z)
         elif content.kind == "outline":
             self._draw_outline(row_id, content, opacity, z)
@@ -373,6 +446,7 @@ class MapView(QtWidgets.QWidget):
     def _hide(self, row_id, reason) -> None:
         if reason:
             self._reasons[row_id] = reason
+        self._placed_rows.pop(row_id, None)
         for item in (self._items.get(row_id), *self._vectors.get(row_id, ())):
             if item is not None:
                 item.setVisible(False)
@@ -383,6 +457,8 @@ class MapView(QtWidgets.QWidget):
             return None, "no coordinates"                  # a bare array places nowhere
         crs = field_crs(field)
         if self._crs is None:
+            if self._group is not None:
+                return "affine", None        # the group rule admitted it (update_row)
             frame = getattr(field, "frame", None)
             if self._frame is None:
                 self._frame = frame
@@ -414,13 +490,21 @@ class MapView(QtWidgets.QWidget):
             return
         from dynamix.geo.placement import image_convention
 
-        # A plain image or an EBSD scan keeps row 0 as its top with a y axis that grows down the
-        # rows: this y-up view then draws the rows downward by inverting its axis, as the Raster
-        # tab does, so the picture and its maxima agree between the tabs. A georeferenced field
-        # keeps the map's y direction.
-        self.view.invertY(self._crs is None and image_convention(field))
+        matrix = self._row_matrix(content)
+        if self._group is None:
+            # A plain image or an EBSD scan keeps row 0 as its top with a y axis that grows down
+            # the rows: this y-up view then draws the rows downward by inverting its axis, as the
+            # Raster tab does, so the picture and its maxima agree between the tabs. A
+            # georeferenced field keeps the map's y direction. A shown group takes its display
+            # member's direction (show_stack).
+            self.view.invertY(self._crs is None and image_convention(field))
+        if matrix is not None and content.kind == "raster":
+            self._placed_rows[row_id] = (field, matrix, content.place.dataset)
+        else:
+            self._placed_rows.pop(row_id, None)
         signature = (field, repr(sorted((content.style or {}).items())),
-                     repr(sorted((content.composite or {}).items())), self._crs)
+                     repr(sorted((content.composite or {}).items())), self._crs,
+                     self._matrix_key(matrix))
         if self._unchanged(row_id, signature, [self._items.get(row_id)]):
             self._settle([self._items[row_id]], opacity, z)
             return
@@ -430,6 +514,13 @@ class MapView(QtWidgets.QWidget):
             self.view.addItem(item)
         painter = self._painters.setdefault(row_id, _RowPainter())
         painter.apply_style(content.style, content.composite)
+        if matrix is not None:
+            # A placed image paints its image rows only: the info strip its file keeps under
+            # the image is not part of the scene, and the stride is taken on what remains.
+            rows = image_rows(field)
+            if rows < np.shape(field.values)[0]:
+                field = dataclasses.replace(field, values=np.asarray(field.values)[:rows],
+                                            y_axis=np.asarray(field.y_axis)[:rows])
         raw = getattr(field, "values", field)
         s = lod_stride(np.shape(raw)[:2], MAX_DIM)
         painter.last = (field, s)
@@ -451,7 +542,7 @@ class MapView(QtWidgets.QWidget):
             item.setImage(_resample(capture.image, index), **capture.kw)
             if capture.cmap is not None:
                 item.setColorMap(capture.cmap)
-        item.setTransform(QtGui.QTransform(sx, 0.0, 0.0, sy, x0, y0))
+        item.setTransform(QtGui.QTransform(*placed_affine(matrix or IDENTITY, x0, y0, sx, sy)))
         self._drawn[row_id] = signature
         self._settle([item], opacity, z)
 
@@ -509,16 +600,21 @@ class MapView(QtWidgets.QWidget):
             self._vectors[row_id] = items
         return items
 
-    def _to_map(self, field, x, y):
+    def _to_map(self, field, x, y, matrix=None):
         """Grid coordinates of ``field`` -> map coordinates (reprojected points when the CRS
-        differs from the map's)."""
+        differs from the map's), then through the row's placement ``matrix`` when it has one."""
         crs = field_crs(field)
         if self._crs is None or crs is None or crs == self._crs:
-            return np.asarray(x), np.asarray(y)
-        from rasterio.warp import transform
+            tx, ty = np.asarray(x), np.asarray(y)
+        else:
+            from rasterio.warp import transform
 
-        tx, ty = transform(crs, self._crs, list(np.asarray(x)), list(np.asarray(y)))
-        return np.asarray(tx), np.asarray(ty)
+            tx, ty = transform(crs, self._crs, list(np.asarray(x)), list(np.asarray(y)))
+            tx, ty = np.asarray(tx), np.asarray(ty)
+        if matrix is None:
+            return tx, ty
+        mx, my = apply(matrix, tx, ty)
+        return np.asarray(mx), np.asarray(my)
 
     def _line_items(self, row_id):
         """An extrema row's (chains, isolated dots, arrows), rebuilt when the row changes
@@ -536,15 +632,15 @@ class MapView(QtWidgets.QWidget):
             self._vectors[row_id] = items
         return items
 
-    def _to_map_nan(self, field, x, y):
+    def _to_map_nan(self, field, x, y, matrix=None):
         """:meth:`_to_map` for NaN-separated polylines: the separators stay NaN."""
         x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
         ok = np.isfinite(x) & np.isfinite(y)
         if ok.all():
-            return self._to_map(field, x, y)
+            return self._to_map(field, x, y, matrix)
         mx, my = np.full(x.shape, np.nan), np.full(y.shape, np.nan)
         if ok.any():
-            mx[ok], my[ok] = self._to_map(field, x[ok], y[ok])
+            mx[ok], my[ok] = self._to_map(field, x[ok], y[ok], matrix)
         return mx, my
 
     def _draw_extrema(self, row_id, content, opacity, z) -> None:
@@ -564,8 +660,9 @@ class MapView(QtWidgets.QWidget):
         ext = levels[min(s, len(levels) - 1)]
         style = content.style or {}
         mode = style.get("arrows", "wtmmm")
+        matrix = self._row_matrix(content)
         signature = (ext, int(s), content.grid_field, result.get("_roi_axes"), mode,
-                     repr(sorted(style.items())), self._crs)
+                     repr(sorted(style.items())), self._crs, self._matrix_key(matrix))
         items = self._line_items(row_id)
         show_isolated = bool(style.get("show_isolated", False))
         if self._unchanged(row_id, signature, list(items)):
@@ -576,26 +673,29 @@ class MapView(QtWidgets.QWidget):
         x_axis, y_axis = self._grid(content)
         shape = tuple(result.get("_shape") or (len(y_axis), len(x_axis)))[:2]
         hx, hy = hline_polylines(ext, shape)
-        lines.setData(*self._to_map_nan(content.grid_field, *to_axes(hx, hy, x_axis, y_axis)),
+        lines.setData(*self._to_map_nan(content.grid_field, *to_axes(hx, hy, x_axis, y_axis),
+                                        matrix),
                       pen=pg.mkPen(style.get("color_hchain", HCHAIN_COLOR),
                                    width=float(style.get("line_width", 1.0))))
         n = len(ext["x"])
         iso = np.asarray(ext.get("line_id", np.full(n, -1))) == -1
         cx = np.asarray(ext.get("x_sub", ext["x"]), dtype=np.float64)[iso]
         cy = np.asarray(ext.get("y_sub", ext["y"]), dtype=np.float64)[iso]
-        dx, dy = self._to_map(content.grid_field, *to_axes(cx, cy, x_axis, y_axis))
+        dx, dy = self._to_map(content.grid_field, *to_axes(cx, cy, x_axis, y_axis), matrix)
         dots.setData(x=dx, y=dy, pen=None, size=float(style.get("point_size", 3.0)),
                      brush=pg.mkBrush(style.get("color_extrema", EXTREMA_COLOR)))
-        ax, ay = self._arrow_xy(result, ext, s, mode, x_axis, y_axis, content.grid_field)
+        ax, ay = self._arrow_xy(result, ext, s, mode, x_axis, y_axis, content.grid_field,
+                                matrix)
         arrows.setData(ax, ay)
         self._settle(items, opacity, z)
         dots.setVisible(show_isolated)                   # isolated maxima: the Display toggle
         self._drawn[row_id] = signature
 
-    def _arrow_xy(self, result, ext, s, mode, x_axis, y_axis, grid_field):
+    def _arrow_xy(self, result, ext, s, mode, x_axis, y_axis, grid_field, matrix=None):
         """Map coordinates of the argument arrows at the WTMMM (``mode`` ``"wtmmm"``) or at
         every maximum (``"all"``): the Raster tab's own length law, half the scale (capped)
-        at full strength down to 30 % for the weakest modulus."""
+        at full strength down to 30 % for the weakest modulus. An arrow is a segment whose two
+        ends go through the row's placement ``matrix``."""
         from dynamix.core.anisotropy import wtmmm_by_scale
         from dynamix.geo.extrema_draw import to_axes
 
@@ -616,7 +716,7 @@ class MapView(QtWidgets.QWidget):
         base = float(np.clip(0.5 * a, 1.5, 12.0))
         lengths = base * (0.3 + 0.7 * np.clip(mod / (ref if ref > 0 else 1.0), 0.0, 1.0))
         xs, ys = _arrow_segments(px, py, arg, lengths)
-        return self._to_map(grid_field, *to_axes(xs, ys, x_axis, y_axis))
+        return self._to_map(grid_field, *to_axes(xs, ys, x_axis, y_axis), matrix)
 
     def _draw_extrema_blocks(self, row_id, content, opacity, z) -> None:
         """The xsmurf drawing: every maximum its own block, an argument tick from each,
@@ -628,11 +728,12 @@ class MapView(QtWidgets.QWidget):
         levels = result.get("extrema") or []
         ext = levels[min(s, len(levels) - 1)]
         st = self.extrema_style
+        matrix = self._row_matrix(content)
         # The extrema themselves, not the result dict around them: a lazy output landing hands
         # over a copy of the result with the same extrema.
         signature = (ext, int(s), content.grid_field, result.get("_roi_axes"),
                      result.get("chains") if st["colour"] == "group" else None,
-                     repr(sorted(st.items())), self._crs)
+                     repr(sorted(st.items())), self._crs, self._matrix_key(matrix))
         if self._unchanged(row_id, signature, list(self._vectors.get(row_id, ()))):
             blocks, ticks = self._vectors[row_id]
             self._settle([blocks], opacity, z)
@@ -643,7 +744,7 @@ class MapView(QtWidgets.QWidget):
             return
         cols, rows = block_positions(ext, subpixel=st["subpixel"])
         x_axis, y_axis = self._grid(content)
-        bx, by = self._to_map(content.grid_field, *to_axes(cols, rows, x_axis, y_axis))
+        bx, by = self._to_map(content.grid_field, *to_axes(cols, rows, x_axis, y_axis), matrix)
         mod = np.asarray(ext.get("mod", np.ones(len(cols))))
         # On its own grid in the map's CRS the maxima are one image, a pixel per maximum, as
         # the Raster tab draws them: a single texture to pan. Subpixel placement, or a grid
@@ -657,8 +758,9 @@ class MapView(QtWidgets.QWidget):
                                                 len(x_axis), len(y_axis)), autoLevels=False)
             dx = (float(x_axis[-1]) - float(x_axis[0])) / (len(x_axis) - 1)
             dy = (float(y_axis[-1]) - float(y_axis[0])) / (len(y_axis) - 1)
-            blocks.setTransform(QtGui.QTransform(dx, 0.0, 0.0, dy, float(x_axis[0]) - 0.5 * dx,
-                                                 float(y_axis[0]) - 0.5 * dy))
+            blocks.setTransform(QtGui.QTransform(*placed_affine(
+                matrix or IDENTITY, float(x_axis[0]) - 0.5 * dx, float(y_axis[0]) - 0.5 * dy,
+                dx, dy)))
         elif st["colour"] == "flat":
             brushes = pg.mkBrush(255, 255, 255)
         else:
@@ -677,11 +779,13 @@ class MapView(QtWidgets.QWidget):
             brushes = list(brushes)
         if not image_mode:
             pixel = abs(float(x_axis[1] - x_axis[0])) if len(x_axis) > 1 else 1.0
+            if matrix is not None:                   # a square of the placed pixel's area
+                pixel *= content.place.stretch
             blocks.setData(x=bx, y=by, symbol="s", size=pixel, pxMode=False, pen=None,
                            brush=brushes)
         if st["ticks"] and "arg" in ext:
             c1, r1 = tick_ends(cols, rows, ext["arg"], mod, float(np.max(np.abs(mod))))
-            ex, ey = self._to_map(content.grid_field, *to_axes(c1, r1, x_axis, y_axis))
+            ex, ey = self._to_map(content.grid_field, *to_axes(c1, r1, x_axis, y_axis), matrix)
             ticks.setData(np.column_stack([bx, ex]).ravel(), np.column_stack([by, ey]).ravel())
             ticks.setVisible(True)
         else:
@@ -702,7 +806,8 @@ class MapView(QtWidgets.QWidget):
         field = content.field
         cols = np.array([c, c + w, c + w, c, c]) - 0.5
         rows = np.array([r, r, r + h, r + h, r]) - 0.5
-        x, y = self._to_map(field, *to_axes(cols, rows, field.x_axis, field.y_axis))
+        x, y = self._to_map(field, *to_axes(cols, rows, field.x_axis, field.y_axis),
+                            self._row_matrix(content))
         items = self._vectors.get(row_id)
         if items is None:
             items = (pg.PlotDataItem(pen=pg.mkPen(DERIVED_OUTLINE_COLOR, style=QtCore.Qt.DashLine)),)
@@ -724,7 +829,8 @@ class MapView(QtWidgets.QWidget):
                              x_axis, y_axis)
             xs.extend([*cx, np.nan])
             ys.extend([*cy, np.nan])
-        return self._to_map(content.grid_field, np.asarray(xs), np.asarray(ys))
+        return self._to_map(content.grid_field, np.asarray(xs), np.asarray(ys),
+                            self._row_matrix(content))
 
     def _draw_chains(self, row_id, content, opacity, z) -> None:
         """Chains as trails across scales; excluded chains dashed (the Raster tab's ghosts,
@@ -742,7 +848,8 @@ class MapView(QtWidgets.QWidget):
         trail, ghosts, picked = items
         result = content.result
         signature = (result.get("chains"), result.get("chains_excluded"), content.grid_field,
-                     result.get("_roi_axes"), bool(result.get("_show_ghosts", True)), self._crs)
+                     result.get("_roi_axes"), bool(result.get("_show_ghosts", True)), self._crs,
+                     self._matrix_key(self._row_matrix(content)))
         if self._unchanged(row_id, signature, [trail]):
             self._settle([trail], opacity, z)
             for it in (ghosts, picked):
@@ -791,15 +898,52 @@ class MapView(QtWidgets.QWidget):
         self._fallback_row = fallback
 
     def _row_at(self, x, y):
-        """The topmost visible raster row whose image covers map point ``(x, y)``."""
+        """The topmost visible raster row whose image covers map point ``(x, y)``: the point is
+        mapped into each item and tested against its image, so a turned image's bounding box
+        does not catch a click beside it."""
+        point = QtCore.QPointF(x, y)
         hits = [(item.zValue(), rid) for rid, item in self._items.items()
-                if item.isVisible() and self.item_rect(rid).normalized().contains(x, y)]
+                if item.isVisible() and item.image is not None
+                and item.boundingRect().contains(item.mapFromView(point))]
         return max(hits)[1] if hits else None
 
+    def _placed_readings(self, x, y) -> list:
+        """Each drawn dataset of the shown group whose image rows hold map point ``(x, y)``,
+        topmost first: its name, its FILE column and row there and its value at the nearest
+        stored sample (a display picture's marked)."""
+        from dynamix.geo.placement import file_pixel_at
+        from dynamix.roi.picture import display_stride
+
+        readings = []
+        drawn = [(-item.zValue(), rid) for rid, item in self._items.items()
+                 if rid in self._placed_rows and item.isVisible()]
+        for _z, rid in sorted(drawn):
+            field, matrix, name = self._placed_rows[rid]
+            fx, fy = apply(invert(matrix), x, y)
+            xa = np.asarray(field.x_axis, dtype=np.float64)
+            ya = np.asarray(field.y_axis, dtype=np.float64)
+            j = (fx - xa[0]) / (xa[1] - xa[0]) if xa.size > 1 else 0.0
+            i = (fy - ya[0]) / (ya[1] - ya[0]) if ya.size > 1 else 0.0
+            if not (-0.5 <= j < xa.size - 0.5 and -0.5 <= i < image_rows(field) - 0.5):
+                continue
+            values = np.asarray(field.values)[int(np.floor(i + 0.5)), int(np.floor(j + 0.5))]
+            value = (f"{float(values):.6g}" if np.ndim(values) == 0
+                     else "(" + ", ".join(f"{float(v):.6g}" for v in values) + ")")
+            at = file_pixel_at(field, fx, fy)
+            where = (f"col {int(np.floor(at[0] + 0.5))}, row {int(np.floor(at[1] + 0.5))} = "
+                     if at is not None else "")
+            picture = " (picture)" if display_stride(field) > 1 else ""
+            readings.append(f"{name}: {where}{value}{picture}")
+        return readings
+
     def _readout_at(self, x, y) -> str:
-        """Map coordinates, and the selected row's PAINTED value there (a display value: the
-        LUT input of a plain raster; the Raster tab reads exact native values)."""
+        """Map coordinates, then: while a sample's group is shown, each of its drawn datasets'
+        own file column, row and native value under the point (:meth:`_placed_readings`);
+        otherwise the selected row's PAINTED value there (a display value: the LUT input of a
+        plain raster; the Raster tab reads exact native values)."""
         text = f"{x:.10g}, {y:.10g}"
+        if self._group is not None:
+            return "  ·  ".join([text, *self._placed_readings(x, y)])
         for rid in (self._selected_row, self._fallback_row):
             item = self._items.get(rid)
             if item is None or not item.isVisible() or item.image is None:

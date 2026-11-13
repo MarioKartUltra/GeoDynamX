@@ -1483,6 +1483,7 @@ def test_the_dataset_row_offers_its_master_layers_actions(panel, project, qtbot)
     menu = panel._build_source_context_menu(source.source_id)
     assert [a.text() for a in menu.actions()] == ["New refined run", "Fork derivative dataset…",
                                                   "Route bands to a new bus…", "Save chain as rack…",
+                                                  "Place in sample…", "Remove placement",
                                                   "Send to Map", "Remove dataset"]
     fork = next(a for a in menu.actions() if a.text() == "Fork derivative dataset…")
     with qtbot.waitSignal(panel.forkDerivativeRequested) as blocker:
@@ -1494,7 +1495,7 @@ def test_a_temporary_derivative_row_offers_save_as(panel, project, qtbot):
     source = project.add_source("/data/dataset.tif")
     _layer(project, "dataset", source.source_id)
     master_actions = ["New refined run", "Fork derivative dataset…", "Route bands to a new bus…",
-                      "Save chain as rack…"]
+                      "Save chain as rack…", "Place in sample…", "Remove placement"]
     assert [a.text() for a in panel._build_source_context_menu(source.source_id).actions()] \
         == master_actions + ["Send to Map", "Remove dataset"]
     source.temporary = True

@@ -363,6 +363,10 @@ class LayerPanel(QtWidgets.QTreeWidget):
     #: ``(kind, id, send)`` -- "Send to Map" / "Remove from Map": a dataset (``"source"``), a layer
     #: (``"layer"``) or an ROI (``"roi"``) enters or leaves the stack the Map and the Vector view draw.
     sendToMapRequested = QtCore.Signal(str, str, bool)
+    #: "Place in sample…" on a dataset row: the shell asks which sample and anchor, then places.
+    placeInSampleRequested = QtCore.Signal(str)
+    #: "Remove placement" on a dataset row: its link, or, with none, its sample.
+    removePlacementRequested = QtCore.Signal(str)
 
     def __init__(self, project=None, parent=None):
         super().__init__(parent)
@@ -1200,8 +1204,9 @@ class LayerPanel(QtWidgets.QTreeWidget):
 
     def _build_source_context_menu(self, source_id: str) -> QtWidgets.QMenu:
         """A dataset row's menu: "Save derivative as…" on a TEMPORARY derivative, the actions of
-        the master layer the row also stands for (:meth:`_add_layer_actions`), and "Remove
-        dataset" (the shell owns the confirmation and cascade)."""
+        the master layer the row also stands for (:meth:`_add_layer_actions`), "Place in
+        sample…" and "Remove placement", and "Remove dataset" (the shell owns the confirmation
+        and cascade)."""
         menu = QtWidgets.QMenu(self)
         source = self._project.sources.get(source_id) if self._project is not None else None
         if source is not None and source.temporary:
@@ -1211,6 +1216,16 @@ class LayerPanel(QtWidgets.QTreeWidget):
                        if l.source_id == source_id and l.parent_id is None), None)
         if master is not None:
             self._add_layer_actions(menu, master.layer_id)
+        place = menu.addAction("Place in sample…")
+        place.triggered.connect(lambda: self.placeInSampleRequested.emit(source_id))
+        unplace = menu.addAction("Remove placement")
+        unplace.setToolTip("Drops where this dataset sits relative to another member; a dataset "
+                           "placed relative to none leaves its sample, with the datasets placed "
+                           "relative to it.")
+        unplace.setEnabled(source is not None and (source.placement is not None
+                                                   or source.sample is not None))
+        unplace.triggered.connect(lambda: self.removePlacementRequested.emit(source_id))
+        menu.setToolTipsVisible(True)
         self._add_map_action(menu, "source", source_id)
         remove_src = menu.addAction("Remove dataset")
         remove_src.triggered.connect(lambda: self.removeSourceRequested.emit(source_id))

@@ -1,12 +1,95 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """Where a field's image sits in map coordinates, display-only reprojection, the frame
-family that decides whether two native-frame rasters place together, and the FILE pixel grid
-behind a window or a display picture, which a sample's placements and the readout read. Display
-only: analysis never reads anything made here. ``rasterio`` is imported lazily."""
+family that decides whether two native-frame rasters place together, the FILE pixel grid
+behind a window or a display picture, which a sample's placements and the readout read, and a
+dataset's placement in its sample resolved for the Map (:class:`Placed`). Display only: analysis
+never reads anything made here. ``rasterio`` is imported lazily."""
 from __future__ import annotations
 
+import dataclasses
+import math
+from pathlib import Path
+
 import numpy as np
+
+
+@dataclasses.dataclass(frozen=True)
+class Placed:
+    """One Map row's resolved placement in its sample.
+
+    ``matrix`` (L11, L12, t1, L21, L22, t2) maps the row's dataset's frame coordinates into the
+    frame of ``group``, the display member its group reads in (the sample's root when the group
+    holds it, the group's top otherwise), whose name is ``label``, whose frame is ``frame`` and
+    which draws row 0 on top when ``y_down``. ``sample`` and ``sample_name`` name the sample,
+    ``dataset`` the row's own dataset, and ``aside`` why its own placement is set aside this
+    session (empty when it is in use)."""
+
+    group: str
+    label: str
+    matrix: tuple
+    frame: object = None
+    y_down: bool = False
+    sample: str = ""
+    sample_name: str = ""
+    dataset: str = ""
+    aside: str = ""
+
+    @property
+    def stretch(self) -> float:
+        """sqrt|det L|: how a length of the dataset scales on average into the group's frame."""
+        l11, l12, _t1, l21, l22, _t2 = self.matrix
+        return math.sqrt(abs(l11 * l22 - l12 * l21))
+
+
+def placed(project, source_id, fields) -> "Placed | None":
+    """The Map's placement of ``source_id``'s rows: :func:`dynamix.core.sample_frame.between`
+    the dataset and its group's display member, the root chosen among the members whose fields
+    ``fields`` (source id to loaded field) holds. ``None`` for a dataset in no sample."""
+    from dynamix.core import sample_frame as sf
+
+    ref = project.sources.get(source_id)
+    if ref is None or ref.sample is None:
+        return None
+    frames = {}
+    for sid, field in fields.items():
+        member = project.sources.get(sid)
+        if field is not None and member is not None and member.sample == ref.sample and \
+                getattr(field, "x_axis", None) is not None:
+            frame = frame_of(field)
+            if frame is not None:
+                frames[sid] = frame
+    try:
+        display = sf.display_member(project, source_id, frames)
+        matrix, _uncertainty = sf.between(project, source_id, display)
+    except sf.PlacementRefused:          # only a hand-edited project links two samples
+        return None
+    shown = fields.get(display)
+    sample = next((s for s in project.samples if s.sample_id == ref.sample), None)
+
+    def name(sid):
+        src = project.sources[sid]
+        return src.label or Path(src.path).stem or sid
+
+    return Placed(group=display, label=name(display), matrix=tuple(matrix),
+                  frame=getattr(shown, "frame", None),
+                  y_down=image_convention(shown) if shown is not None else False,
+                  sample=ref.sample, sample_name=sample.name if sample is not None else "",
+                  dataset=name(source_id), aside=ref.placement_aside)
+
+
+def image_rows(field) -> int:
+    """How many of ``field``'s leading rows show the image: its rows whose file row lies above
+    the info strip its file keeps under the image (``provenance["image_strip_rows"]``); every
+    row when it records none or has no file grid."""
+    n = len(np.asarray(field.y_axis))
+    strip = int((getattr(field, "provenance", None) or {}).get("image_strip_rows") or 0)
+    grid = file_grid(field) if strip else None
+    if grid is None:
+        return n
+    _xf, _dx, yf, dy, _nx, ny = grid
+    rows = (np.asarray(field.y_axis, dtype=np.float64) - yf) / dy
+    return int(np.count_nonzero(rows < ny - strip - 0.5))
 
 
 def field_crs(field) -> "str | None":

@@ -118,6 +118,7 @@ from dynamix.shell.npoint_window import NPointWindow
 from dynamix.shell.graph_window import GraphWindow
 from dynamix.shell.recurrence_window import RecurrenceWindow
 from dynamix.shell.fork_dialog import FastForkSettingsDialog, ForkDialog, fast_fork_choice
+from dynamix.shell.sample_dialog import PlaceInSampleDialog
 from dynamix.shell.bus_dialog import BusDialog
 from dynamix.shell.sends_dialog import SendsDialog
 from dynamix.shell.import_dialog import ImportGridsDialog
@@ -1434,6 +1435,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.layer_list.busEditRequested.connect(self._on_bus_edit_requested)
         self.layer_list.sendsEditRequested.connect(self._on_sends_edit_requested)
         self.layer_list.saveDerivativeRequested.connect(self._on_save_derivative)
+        # A sample's datasets: place one relative to another member, or drop its placement.
+        self.layer_list.placeInSampleRequested.connect(self._on_place_in_sample_requested)
+        self.layer_list.removePlacementRequested.connect(self._on_remove_placement_requested)
         # A result's output rows: a raster row is a radio over its step's Show, the edges row
         # hides the maxima drawing.
         self.layer_list.outputHideToggled.connect(self._on_output_hide_toggled)
@@ -4843,7 +4847,8 @@ both ``Canvas`` signals report the
             return
         self._open_derivative(path, name=choice["name"], temporary=choice["temporary"],
                               nest_under=layer.source_id if choice["nest"] else None,
-                              vectors=choice["vectors"], origin_layer_id=layer.layer_id)
+                              vectors=choice["vectors"], origin_layer_id=layer.layer_id,
+                              parent_id=layer.source_id)
 
     def _derivative_path(self, name: str, *, temporary: bool) -> "str | None":
         """Where a derivative is written: this session's scratch folder (temporary), or wherever
@@ -4864,11 +4869,14 @@ both ``Canvas`` signals report the
 
     def _open_derivative(self, path: str, *, name: str, temporary: bool,
                          nest_under: "str | None", vectors: bool,
-                         origin_layer_id: "int | None" = None) -> None:
+                         origin_layer_id: "int | None" = None,
+                         parent_id: "str | None" = None) -> None:
         """Register and open a derivative file as a dataset (the ordinary ``load_field`` path).
         The source is registered FIRST with its name and placement, so the dataset row is built
         with them; a derivative carrying vectors gets its loader as its first step. A fork's
-        stack row goes at the top of the group holding the rows of ``origin_layer_id``."""
+        stack row goes at the top of the group holding the rows of ``origin_layer_id``. Its axes
+        being its parent's (``parent_id``) frame coordinates, it stands at identity relative to
+        the parent and joins the parent's sample before its rows are drawn."""
         from dynamix.core.rasterfield import RasterField
 
         source = self.project.add_source(path, label=name, sha256=sha256_of(path))
@@ -4881,7 +4889,10 @@ both ``Canvas`` signals report the
                           None)
             if anchor is not None:
                 self._stack_near[f"src:{source.source_id}"] = anchor
-        self.load_field(RasterField.from_file(path), path, inert=True)
+        field = RasterField.from_file(path)
+        if parent_id is not None and parent_id in self.project.sources:
+            self._link_fork(source.source_id, parent_id, field)
+        self.load_field(field, path, inert=True)
         self.layer.name = name                  # load_field names a layer by its file's stem
         self.layer_list.set_layer_name(self.layer.layer_id, name)
         self._inherit_composite(origin_layer_id)
@@ -4891,6 +4902,17 @@ both ``Canvas`` signals report the
             self._snapshot_recipe()
             self._build_strips()
             self._start_worker()
+
+    def _link_fork(self, fork_id: str, parent_id: str, fork_field) -> None:
+        """A fork's link: identity relative to its parent, in the parent's sample, with both
+        frames recorded (``sample_frame.link_fork``)."""
+        from dynamix.core.sample_frame import link_fork, make_domain
+        from dynamix.geo.placement import frame_of
+
+        frames = [frame_of(f) if getattr(f, "x_axis", None) is not None else None
+                  for f in (fork_field, self._field_for_source(parent_id))]
+        link_fork(self.project, fork_id, parent_id,
+                  domain=make_domain(*frames) if None not in frames else None)
 
     def _inherit_composite(self, origin_layer_id: "int | None") -> None:
         """A derivative forked with every band of its origin draws with the origin's mix: the
@@ -4940,6 +4962,120 @@ both ``Canvas`` signals report the
             self.layer.chain = self._chain()
             self._start_worker()
         self._repoint_bus_sends(old_path, path)
+
+    # -- a sample's datasets: placing one relative to another -----------------------------------
+    def _on_place_in_sample_requested(self, source_id: str) -> None:
+        """"Place in sample…": the dialog asks which sample ``source_id`` joins and which member
+        it is placed relative to; a refusal is stated with its reason."""
+        dialog = self._place_in_sample_dialog(source_id)
+        if not dialog.exec():
+            return
+        choice = dialog.choices()
+        reason = self._place_in_sample(source_id, sample_id=choice["sample"],
+                                       name=choice["name"], anchor=choice["anchor"])
+        if reason:
+            self._notify(f"Place in sample refused: {reason}", "modal")
+
+    def _place_in_sample_dialog(self, source_id: str):
+        """The "Place in sample…" dialog for ``source_id``: for each sample the open rasters it
+        may be placed relative to (for a new sample, those in no sample), never itself or a
+        dataset placed relative to it, the one acquired nearest in time first."""
+        from dynamix.core import sample_frame as sf
+        from dynamix.core.sem_header import stage_pose
+
+        project = self.project
+
+        def name(sid):
+            src = project.sources[sid]
+            return src.label or Path(src.path).stem
+
+        def pose(field):
+            header = (getattr(field, "provenance", None) or {}).get("sem_header")
+            try:
+                return stage_pose(header) if header else None
+            except ValueError:
+                return None
+
+        fields = {sid: self._field_for_source(sid) for sid in project.sources
+                  if source_id not in sf.path_up(project, sid, stored=True)}
+        fields = {sid: f for sid, f in fields.items() if getattr(f, "x_axis", None) is not None}
+        own = pose(self._field_for_source(source_id))
+        anchors, nearest = {}, {}
+        for key in [s.sample_id for s in project.samples] + [None]:
+            members = [sid for sid in fields if project.sources[sid].sample == key]
+            anchors[key] = [(sid, name(sid)) for sid in members]
+            poses = {sid: p for sid in members if (p := pose(fields[sid])) is not None}
+            nearest[key] = sf.nearest_in_time(own, poses) if own is not None else None
+        current = project.sources[source_id].sample or (
+            project.samples[0].sample_id if project.samples else None)
+        return PlaceInSampleDialog(dataset=name(source_id),
+                                   samples=[(s.sample_id, s.name) for s in project.samples],
+                                   anchors=anchors, nearest=nearest, current=current,
+                                   parent=self)
+
+    def _place_in_sample(self, source_id: str, *, sample_id=None, name: str = "",
+                         anchor=None) -> "str | None":
+        """Put ``source_id`` in sample ``sample_id`` (``None``: a new sample named ``name``),
+        placed relative to ``anchor`` from the two microscope headers, or on its own without
+        one. A placed dataset leaves its old anchor first, so moving it to another sample takes
+        only the datasets placed relative to it along; an anchor in no sample joins too. Both
+        files are hashed before placing, so a later change to either marks the placement.
+        Returns the reason when refused, the project then as it was; ``None`` when done."""
+        from dynamix.core import sample_frame as sf
+
+        project = self.project
+        placement = None
+        if anchor is not None:
+            member_field, anchor_field = (self._field_for_source(source_id),
+                                          self._field_for_source(anchor))
+            if member_field is None or anchor_field is None:
+                return "both datasets must be open"
+            try:
+                placement = sf.from_stage(member_field, anchor_field, anchor)
+            except sf.PlacementRefused as exc:
+                return str(exc)
+        before = {sid: (r.sample, r.placement, r.placement_aside, r.sha256)
+                  for sid, r in project.sources.items()}
+        samples = len(project.samples)
+        try:
+            if sample_id is None:
+                sample_id = project.add_sample(name).sample_id
+            if project.sources[source_id].placement is not None:
+                sf.remove_placement(project, source_id)
+            if project.sources[source_id].sample != sample_id:
+                sf.set_sample(project, source_id, sample_id)
+            if placement is not None:
+                if project.sources[anchor].sample is None:
+                    sf.set_sample(project, anchor, sample_id)
+                for sid in (source_id, anchor):
+                    src = project.sources[sid]
+                    if src.sha256 is None and Path(src.path).is_file():
+                        src.sha256 = sha256_of(src.path)
+                sf.place(project, source_id, placement)
+        except sf.PlacementRefused as exc:
+            for sid, (sample, link, aside, digest) in before.items():
+                src = project.sources[sid]
+                src.sample, src.placement, src.placement_aside, src.sha256 = (sample, link,
+                                                                              aside, digest)
+            del project.samples[samples:]
+            return str(exc)
+        self._redraw_map()
+        return None
+
+    def _on_remove_placement_requested(self, source_id: str) -> None:
+        """"Remove placement": the dataset's link goes and it tops its own group in its sample;
+        a dataset placed relative to none leaves its sample, with the datasets placed relative
+        to it."""
+        from dynamix.core import sample_frame as sf
+
+        src = self.project.sources.get(source_id)
+        if src is None:
+            return
+        if src.placement is not None:
+            sf.remove_placement(self.project, source_id)
+        elif src.sample is not None:
+            sf.set_sample(self.project, source_id, None)
+        self._redraw_map()
 
     def _zoom_to_dataset(self) -> None:
         """Fit the raster view to the selected row (``CommandController.zoom_to_dataset``)."""
@@ -5891,6 +6027,7 @@ both ``Canvas`` signals report the
         for layer in list(project.layers):
             if layer.parent_id is None and layer.layer_id in self._fields:
                 self._ensure_band_layers(layer, self._fields[layer.layer_id])
+        placement_notices = self._review_placements(fields_by_source, missing, drifted)
         # Every restored layer's output rows carry their greying and readings now; landings
         # only sync the active layer's.
         for layer in project.layers:
@@ -5911,6 +6048,7 @@ both ``Canvas`` signals report the
             notices.append(f"{len(missing)} source(s) missing — {skipped} layer(s) skipped")
         if drifted:
             notices.append(f"{len(drifted)} source(s) changed since save")
+        notices.extend(placement_notices)
         if notices and self.strips is not None:
             self.strips._show_warning("; ".join(notices))
         # The reopened project's own saved links show up immediately, not only after the
@@ -5929,6 +6067,35 @@ both ``Canvas`` signals report the
         self._refresh_inpaint_button()
         self._refresh_npoint_button()
         self._refresh_recurrence_button()
+
+    def _review_placements(self, fields_by_source, missing, drifted) -> list:
+        """At open: link each fork saved before placements existed to the source its file names
+        as its parent, set aside each placement whose anchor is missing or whose frames changed
+        since it was made (its member tops its own group and its Map rows say why), and count
+        those made on a file changed since. Returns the notices."""
+        from dynamix.core import sample_frame as sf
+        from dynamix.geo.placement import frame_of
+
+        frames, parents = {}, {}
+        for (sid, mapping), field in fields_by_source.items():
+            if mapping is not None or getattr(field, "x_axis", None) is None:
+                continue                                  # a point catalogue has no frame
+            frame = frame_of(field)
+            if frame is not None:
+                frames[sid] = frame
+            derived = (getattr(field, "provenance", None) or {}).get("derived") or {}
+            if derived.get("from_sha256"):
+                parents[sid] = derived["from_sha256"]
+        sf.link_forks_at_open(self.project, parents, frames)
+        aside = sf.review_at_open(self.project, frames, missing)
+        marks = sf.placement_marks(self.project, drifted)
+        notices = []
+        for sid, reason in aside.items():
+            src = self.project.sources[sid]
+            notices.append(f"placement of {src.label or Path(src.path).stem} set aside: {reason}")
+        if marks:
+            notices.append(f"{len(marks)} placement(s) made on a file changed since")
+        return notices
 
     def _theme_files(self) -> dict:
         """Theme name -> file: the bundled ones, then the user's folder (a user file wins)."""
@@ -7446,7 +7613,8 @@ both ``Canvas`` signals report the
             self._notify(f"fork refused: {exc}", "status")
             return
         self._open_derivative(path, name=choice["name"], temporary=choice["temporary"],
-                              nest_under=roi.source_id if choice["nest"] else None, vectors=False)
+                              nest_under=roi.source_id if choice["nest"] else None, vectors=False,
+                              parent_id=roi.source_id)
 
     def _on_remove_roi_requested(self, roi_id: str) -> bool:
         """"Delete ROI": refused while any result was computed on it -- the notice names them; otherwise the record and its row go. Returns
@@ -11241,8 +11409,12 @@ both ``Canvas`` signals report the
         # the Map has no cascade); the Transport's reading keeps the state.
         profile, label = self._canvas_bar_state()
         field = self._fields.get(self.layer.layer_id, self.field) if self.layer else self.field
-        self.map_view.set_wavelet_profile(profile, label, self._axis_step(field))
-        self.map_view.set_pixel_metres(self._pixel_metres(field))
+        # A placed layer's pixel spans its mean stretch in the group's frame.
+        place = self._shown_place(self.layer.source_id) if self.layer else None
+        stretch = place.stretch if place is not None else 1.0
+        self.map_view.set_wavelet_profile(profile, label, self._axis_step(field) * stretch)
+        metres = self._pixel_metres(field)
+        self.map_view.set_pixel_metres(metres * stretch if metres else metres)
 
     def _pixel_metres(self, field) -> "float | None":
         """Ground metres of one pixel of ``field`` (degrees convert along the parallel at its
@@ -11497,6 +11669,43 @@ both ``Canvas`` signals report the
         return result, None
 
     def _row_content(self, row_id: str):
+        """What a stack row draws on the Map, with its dataset's placement in its sample."""
+        content = self._unplaced_row_content(row_id)
+        if not content.reason:
+            content.place = self._map_place(self._row_source(row_id))
+        return content
+
+    def _row_source(self, row_id: str) -> "str | None":
+        """The source id of the dataset a stack row draws (a layer's, a region's own)."""
+        kind, _, rest = row_id.partition(":")
+        if kind == "src":
+            return rest
+        if kind == "roi":
+            roi = next((r for r in self.project.rois if r.roi_id == rest), None)
+            return roi.source_id if roi is not None else None
+        layer = self._layer_by_id.get(int(rest.split(":", 1)[0]))  # prod, ch, ext, chn
+        return layer.source_id if layer is not None else None
+
+    def _map_place(self, source_id):
+        """``source_id``'s placement in its sample resolved for the Map
+        (:func:`dynamix.geo.placement.placed`); ``None`` for a dataset in no sample."""
+        from dynamix.geo.placement import placed
+
+        ref = self.project.sources.get(source_id) if source_id is not None else None
+        if ref is None or ref.sample is None:
+            return None
+        fields = {sid: self._field_for_source(sid) for sid, src in self.project.sources.items()
+                  if src.sample == ref.sample}
+        return placed(self.project, source_id, fields)
+
+    def _shown_place(self, source_id):
+        """The Map's placement of ``source_id`` while the Map shows its group, else ``None``."""
+        if self.map_view is None or source_id is None:
+            return None
+        place = self._map_place(source_id)
+        return place if self.map_view.shows(place) else None
+
+    def _unplaced_row_content(self, row_id: str):
         from dynamix.shell.map_view import RowContent
 
         kind, _, rest = row_id.partition(":")
@@ -11641,7 +11850,8 @@ both ``Canvas`` signals report the
             z, visible, opacity = drawn[rid]
             if product is not None and rid == f"prod:{lid}":
                 content = RowContent("product", field=product,
-                                     style=_display_style_of(self.layer))
+                                     style=_display_style_of(self.layer),
+                                     place=self._map_place(self.layer.source_id))
             else:
                 content = self._row_content(rid)
             _timing_fed(self, self.map_view)
@@ -11690,7 +11900,9 @@ both ``Canvas`` signals report the
 
     def _canvas_map_rect(self):
         """The Raster tab's view as a rectangle in map coordinates, through the shown dataset's
-        file-pixel axes; ``None`` when what it shows has no coordinates."""
+        file-pixel axes and, while the Map shows its sample's group, its placement (the box of
+        the four corners); ``None`` when what it shows has no coordinates."""
+        from dynamix.core.sample_frame import apply
         from dynamix.geo.placement import field_crs
 
         field = getattr(self.canvas, "_field", None)
@@ -11705,19 +11917,26 @@ both ``Canvas`` signals report the
         if moved is None:
             return None
         xs, ys = moved
+        place = self._shown_place(self.layer.source_id) if self.layer is not None else None
+        if place is not None:
+            xs, ys = apply(place.matrix, xs, ys)
         return QtCore.QRectF(QtCore.QPointF(xs.min(), ys.min()),
                              QtCore.QPointF(xs.max(), ys.max()))
 
     def _canvas_show_map_rect(self, rect) -> None:
-        """Point the Raster tab at map rectangle ``rect``, through the shown dataset's
-        file-pixel axes."""
+        """Point the Raster tab at map rectangle ``rect``, back through the shown dataset's
+        placement while the Map shows its group, then its file-pixel axes."""
+        from dynamix.core.sample_frame import apply, invert
         from dynamix.geo.placement import field_crs
 
         field = getattr(self.canvas, "_field", None)
         if getattr(field, "x_axis", None) is None or getattr(field, "y_axis", None) is None:
             return
-        xs = [rect.left(), rect.right(), rect.left(), rect.right()]
-        ys = [rect.top(), rect.top(), rect.bottom(), rect.bottom()]
+        xs = np.array([rect.left(), rect.right(), rect.left(), rect.right()])
+        ys = np.array([rect.top(), rect.top(), rect.bottom(), rect.bottom()])
+        place = self._shown_place(self.layer.source_id) if self.layer is not None else None
+        if place is not None:
+            xs, ys = apply(invert(place.matrix), xs, ys)
         moved = self._map_points(self.project.map_crs, field_crs(field), xs, ys)
         axes = self._file_axes(field)
         if moved is None or len(axes.x_axis) < 2 or len(axes.y_axis) < 2:
@@ -11907,10 +12126,11 @@ both ``Canvas`` signals report the
         if view == "map":
             if self._arrangement is not None:
                 self._arrangement.deactivate()
-            extent = self._canvas_map_rect()
             self._ensure_map_view()
             self._center_stack.setCurrentWidget(self.map_view)
             self._redraw_map()
+            # After the drawing: the extent goes through the placement of the group it shows.
+            extent = self._canvas_map_rect()
             if extent is not None:                  # the Map opens where Raster was looking
                 self.map_view.view.setRange(extent, padding=0)
             self._sync_view_switcher()
