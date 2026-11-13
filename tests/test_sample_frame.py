@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import pathlib
 
 import numpy as np
 import pytest
@@ -683,3 +684,81 @@ def test_a_placement_leaves_the_source_identity_and_every_cache_key_unchanged(bu
     assert keys() == before
     sf.remove_placement(p, "src1")
     assert keys() == before
+
+
+# --------------------------------------------------------------------------- the reviewer's probes
+
+
+def test_header_placements_compose_along_any_path_and_invert_when_swapped(cl_set):
+    zone, zoom, zoom2 = (_whole(cl_set, n) for n in ("zone", "zoom", "zoom2"))
+    p = _project("zone", "zoom", "zoom2")
+    sf.place(p, "src1", sf.from_stage(zoom, zone, "src0"))
+    sf.place(p, "src2", sf.from_stage(zoom2, zone, "src0"))
+    _close(sf.between(p, "src2", "src1")[0], sf.from_stage(zoom2, zoom, "src1").matrix, 1e-12)
+    _close(sf.from_stage(zone, zoom, "src1").matrix,
+           sf.invert(sf.from_stage(zoom, zone, "src0").matrix), 1e-12)
+
+
+def test_a_save_through_temporaries_writes_what_between_reads():
+    p = _project("saved", "scratch", "scratch2", "member")
+    for sid in ("src1", "src2"):
+        p.sources[sid].temporary = True
+    _put(p, "src2", "src0", _linear(1.5, 0.2, -0.1, 1.2, 30.0, -40.0), uncertainty=4.0)
+    _put(p, "src1", "src2", _linear(3.0, 0.0, 0.0, 3.0, 5.0, 6.0), uncertainty=2.0)
+    _put(p, "src3", "src1", _linear(2.0, 0.0, 0.0, 2.0, 7.0, 8.0), uncertainty=1.0)
+    composed = sf.saved_placement(p, "src3")
+    matrix, uncertainty = sf.between(p, "src3", "src0")
+    assert (composed.relative_to, composed.method, composed.family) == ("src0", "composed", "affine")
+    _close(composed.matrix, matrix, 1e-12)
+    assert composed.uncertainty == pytest.approx(uncertainty, rel=1e-12)
+
+
+def test_a_cycle_through_a_link_set_aside_at_open_is_refused():
+    p = _project("a", "b")
+    frames = {"src0": _frame(0.5), "src1": _frame(0.25)}
+    _put(p, "src1", "src0", domain=sf.make_domain(frames["src1"], frames["src0"]))
+    assert sf.review_at_open(p, {**frames, "src0": _frame(0.3)})
+    with pytest.raises(PlacementRefused, match="cycle"):
+        _put(p, "src0", "src1")
+
+
+def test_a_forks_removed_placement_stays_removed_at_open():
+    p = _project("zone")
+    p.sources["src0"].sha256 = "c" * 64
+    p.add_source("/scratch/fork.npz", label="fork")
+    sf.link_fork(p, "src1", "src0")
+    sf.remove_placement(p, "src1")
+    back = Project.from_payload(json.loads(json.dumps(p.to_payload())))
+    assert sf.link_forks_at_open(back, {"src1": "c" * 64}) == []
+    assert back.sources["src1"].placement is None
+    assert back.sources["src1"].sample == p.sources["src0"].sample
+
+
+def test_siblings_sum_both_links_uncertainties_in_the_targets_unit():
+    p = _project("zone", "coarse", "fine")
+    _put(p, "src1", "src0", _linear(2.0, 0, 0, 2.0), uncertainty=4.0)    # in zone's unit
+    _put(p, "src2", "src0", _linear(0.5, 0, 0, 0.5), uncertainty=3.0)    # in zone's unit
+    _m, u = sf.between(p, "src2", "src1")
+    assert u == pytest.approx(math.hypot(3.0 / 2.0, 4.0 / 2.0))
+    _m, u = sf.between(p, "src1", "src2")
+    assert u == pytest.approx(math.hypot(3.0 * 2.0, 4.0 * 2.0))
+
+
+DEMO_CL = pathlib.Path(__file__).resolve().parents[1] / "docs" / "demo" / "zoneEBSDmap-CL.tif"
+
+
+@pytest.mark.skipif(not DEMO_CL.is_file(), reason="the instrument's demo image is local only")
+def test_the_instruments_own_header_reads_and_places_its_image_on_itself():
+    from dynamix.core.rasterfield import RasterField
+    from dynamix.core.sem_header import read_sidecar, stage_pose
+    from dynamix.geo.placement import file_grid
+
+    pose = stage_pose(read_sidecar(DEMO_CL))
+    assert pose["device"] and sf.acquired(pose) is not None
+    assert None not in (*pose["stage_m"], *pose["image_shift"], pose["stage_rotation_deg"],
+                        pose["stage_tilt_deg"], pose["scan_rotation_deg"])
+    field = RasterField.from_file(DEMO_CL)
+    field.provenance.setdefault("full_dims", np.asarray(field.values).shape)
+    assert file_grid(field)[4:] == (COLS, ROWS) and field.provenance["image_strip_rows"] == STRIP
+    placed = sf.from_stage(field, field, "src0")
+    assert placed.matrix == IDENTITY and placed.uncertainty == sf.HEADER_UNCERTAINTY_UM

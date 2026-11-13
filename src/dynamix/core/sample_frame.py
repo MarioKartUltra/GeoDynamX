@@ -581,14 +581,16 @@ def link_fork(project, fork_id, parent_id, domain=None) -> Placement:
 
 
 def link_forks_at_open(project, from_sha256: dict, frames: "dict | None" = None) -> list:
-    """Link each fork that holds no placement to the source whose hash its file records as its
-    parent's (``from_sha256``: fork source id to ``derived.from_sha256``). A fork whose parent hash
+    """Link each fork saved before placements existed, one that holds no placement and joins no
+    sample, to the source whose hash its file records as its parent's (``from_sha256``: fork
+    source id to ``derived.from_sha256``). A fork that holds a placement or joins a sample keeps
+    what it has, so a link removed from a fork in a sample stays removed; a fork whose parent hash
     names no other source is left as it is. Returns the ids linked."""
     frames = frames or {}
     linked = []
     for fork_id, digest in from_sha256.items():
         ref = project.sources.get(fork_id)
-        if ref is None or ref.placement is not None or not digest:
+        if ref is None or ref.placement is not None or ref.sample is not None or not digest:
             continue
         parent = next((sid for sid, s in project.sources.items()
                        if sid != fork_id and s.sha256 == digest), None)
