@@ -87,6 +87,39 @@ def test_the_window_draws_the_panels_and_the_main_window_button_opens_it(qtbot):
     assert window.note.text().startswith("no n-point statistics")
 
 
+def test_the_window_reads_lengths_in_the_fields_unit_when_given_the_conversion(qtbot):
+    """Given the main window's pixel-to-length conversion, the lags, the chord lengths and the
+    record read in the field's unit and the chord density stays a density in that unit; the
+    switch returns everything to pixels; a window built without the conversion stays in pixels."""
+    from dynamix.shell.npoint_window import NPointWindow
+
+    def first(window, panel, word=""):
+        return next(item for item in window.plots[panel].listDataItems() if word in (item.name() or ""))
+
+    res = NPointStatistics().compute(_field(_labels(128)), _params(boundary="both", r_max=32, pairs=10_000))
+    plain = NPointWindow(res)
+    qtbot.addWidget(plain)
+    assert plain.plots["S2"].getAxis("bottom").labelText == "r (px)" and not plain.physical_check.isEnabled()
+    assert plain.figure_record()["length_unit"] == "px"
+    window = NPointWindow(res, physical=lambda length_px: (0.5 * length_px, "μm"))
+    qtbot.addWidget(window)
+    assert window.physical_check.isEnabled() and window.physical_check.isChecked()
+    for panel in ("S2", "cuts", "C2"):
+        np.testing.assert_allclose(first(window, panel).xData, 0.5 * first(plain, panel).xData)
+        assert window.plots[panel].getAxis("bottom").labelText == "r (μm)"
+    chord, chord_px = first(window, "chords", "chords along"), first(plain, "chords", "chords along")
+    np.testing.assert_allclose(chord.xData, 0.5 * chord_px.xData)
+    np.testing.assert_allclose(chord.yData, chord_px.yData / 0.5)
+    assert window.plots["chords"].getAxis("bottom").labelText == "ℓ (μm)"
+    assert " px" not in window.note.text() and " px" not in chord.name()
+    record = window.figure_record()
+    assert record["length_unit"] == "μm" and record["unit_per_px"] == pytest.approx(0.5)
+    window.physical_check.setChecked(False)
+    np.testing.assert_allclose(first(window, "S2").xData, first(plain, "S2").xData)
+    assert window.plots["S2"].getAxis("bottom").labelText == "r (px)"
+    assert window.figure_record()["length_unit"] == "px"
+
+
 def test_the_main_window_enables_its_button_on_an_npoint_result(qtbot, clean_registry):
     from dynamix.shell.main_window import MainWindow
 

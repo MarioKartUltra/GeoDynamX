@@ -4352,7 +4352,7 @@ both ``Canvas`` signals report the
             return
         if self._npoint_window is not None:
             self._npoint_window.close()
-        window = NPointWindow(res, parent=self)
+        window = NPointWindow(res, parent=self, physical=weak_method(self._in_bar_units))
         window.exportRequested.connect(lambda: self._export_comparison_figure(window, "npoint"))
         self._npoint_window = window
         window.show()

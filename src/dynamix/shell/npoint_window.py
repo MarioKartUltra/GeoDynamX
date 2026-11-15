@@ -27,17 +27,27 @@ class NPointWindow(QtWidgets.QWidget):
 
     exportRequested = QtCore.Signal()
 
-    def __init__(self, result: dict, parent=None):
+    def __init__(self, result: dict, parent=None, physical=None):
         super().__init__(parent, TOOL_WINDOW)
         show_while_inactive(self)
         self.setWindowTitle("N-point statistics")
         theme = current()
+        # ``physical(length_px) -> (value, unit)`` is the owner's conversion of a pixel length; the
+        # statistics stay in pixels and only the drawing converts.
+        self._physical = physical
+        self._per_px, self._unit = 1.0, "px"
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
         bar = QtWidgets.QHBoxLayout()
         self.note = QtWidgets.QLabel("")
         self.note.setWordWrap(True)
         bar.addWidget(self.note, 1)
+        self.physical_check = QtWidgets.QCheckBox("Physical lengths")
+        self.physical_check.setToolTip("Lags and chord lengths in the field's unit; unchecked, in pixels")
+        self.physical_check.setEnabled(physical is not None)
+        self.physical_check.setChecked(physical is not None)
+        self.physical_check.toggled.connect(lambda _on: self.set_result(self._result))
+        bar.addWidget(self.physical_check)
         self.export_button = QtWidgets.QPushButton("Export figure…")
         self.export_button.clicked.connect(lambda _c=False: self.exportRequested.emit())
         bar.addWidget(self.export_button)
@@ -76,6 +86,7 @@ class NPointWindow(QtWidgets.QWidget):
                 "estimators": list((res.get("S2") or {}).keys()), "phase": res.get("phase"),
                 "r_max": rec.get("r_max"), "pairs": rec.get("pairs"), "seed": rec.get("seed"),
                 "quantum": res.get("quantum"), "three_point": list((res.get("S3") or {}).keys()),
+                "length_unit": self._unit, "unit_per_px": self._per_px,
                 "encore": ((res.get("record") or {}).get("encore") if res.get("encore") else None),
                 "curves": [f"npoint_statistics/{name}" for name in ("S2", "chi", "chords", "lineal", "C2", "S3")
                            if name in res or name in ("S2", "chi")]}
@@ -92,6 +103,17 @@ class NPointWindow(QtWidgets.QWidget):
 
     # -- the panels ----------------------------------------------------------------------------
 
+    def _length_scale(self, r_ref: float) -> tuple[float, str]:
+        """``(unit per pixel, unit)`` for the length axes: the conversion read once, at the
+        largest lag, so one unit serves every panel; pixels without a conversion or with the
+        switch off."""
+        if self._physical is None or not self.physical_check.isChecked() or not r_ref > 0:
+            return 1.0, "px"
+        got = self._physical(float(r_ref))
+        if got is None or got[1] == "px":
+            return 1.0, "px"
+        return float(got[0]) / float(r_ref), str(got[1])
+
     def _draw_encore(self, res: dict, cold, warm, ink) -> None:
         """The encore multipoles: ξ₀(r) per estimator at the bin centres, and the N-point
         coefficients per ℓ over the bin combinations, one line per order and ℓ."""
@@ -106,7 +128,7 @@ class NPointWindow(QtWidgets.QWidget):
             xi = entry.get("xi0")
             r = entry.get("r")
             if xi is not None and r is not None:
-                p2.plot(np.asarray(r, float), np.asarray(xi, float), pen=self._pen(cold, est, 1.2), symbol="o",
+                p2.plot(self._per_px * np.asarray(r, float), np.asarray(xi, float), pen=self._pen(cold, est, 1.2), symbol="o",
                         symbolSize=5, symbolBrush=cold, symbolPen=None, name=f"ξ₀ {est}")
             for order, d in sorted(entry["orders"].items()):
                 if order < 3 or d["values"].size == 0:
@@ -130,26 +152,32 @@ class NPointWindow(QtWidgets.QWidget):
         phase = int(res.get("phase", 1))
         p_phase = float(phi.get(phase, phi.get(str(phase), np.nan)))
         cold, warm, ink = pg.mkColor(*Q_COLD), pg.mkColor(*Q_WARM), pg.mkColor(theme.ink)
+        from dynamix.core.wavelet_profiles import format_length
+
+        first = res["S2"].get("aperiodic") or next(iter(res["S2"].values()))
+        k, unit = self._per_px, self._unit = self._length_scale(float(np.max(np.asarray(first["r"], float))))
+        for name, plot in self.plots.items():
+            if name != "encN":
+                plot.setLabel("bottom", f"{'ℓ' if name == 'chords' else 'r'} ({unit})")
         s2 = self.plots["S2"]
         for estimator, stats in res["S2"].items():
             r = np.asarray(stats.get("r_ring", stats["r"]), float)         # each ring's mean lag, exact at small r
             ok = r > 0
-            s2.plot(r[ok], np.asarray(stats["iso"], float)[ok], pen=self._pen(cold, estimator), name=f"S₂ {estimator}")
+            s2.plot(k * r[ok], np.asarray(stats["iso"], float)[ok], pen=self._pen(cold, estimator), name=f"S₂ {estimator}")
             chi = np.asarray(stats.get("chi", []), float)
             if chi.size and np.isfinite(chi[0]) and chi[0] != 0:
-                s2.plot(r[ok], (chi / chi[0])[ok], pen=self._pen(warm, estimator), name=f"χ/χ(0) {estimator}")
+                s2.plot(k * r[ok], (chi / chi[0])[ok], pen=self._pen(warm, estimator), name=f"χ/χ(0) {estimator}")
         s2.addLine(y=p_phase ** 2, pen=pg.mkPen(theme.ink_muted, style=QtCore.Qt.PenStyle.DotLine))
         cuts = self.plots["cuts"]
-        first = res["S2"].get("aperiodic") or next(iter(res["S2"].values()))
         r = np.asarray(first["r"], float)                                   # the cuts sample integer lags along the ray
         angles = sorted(first.get("cuts", {}), key=float)
         for i, angle in enumerate(angles):
             colour = pg.mkColor(*Q_COLD)
             colour.setAlpha(255 - int(150 * i / max(len(angles), 1)))
-            cuts.plot(r[r > 0], np.asarray(first["cuts"][angle], float)[r > 0], pen=pg.mkPen(colour, width=1.2),
+            cuts.plot(k * r[r > 0], np.asarray(first["cuts"][angle], float)[r > 0], pen=pg.mkPen(colour, width=1.2),
                       name=f"{float(angle):g}°")
         chords = self.plots["chords"]
-        for k, (label, per_phase) in enumerate(sorted((res.get("chords") or {}).items(), key=lambda kv: str(kv[0]))):
+        for label, per_phase in sorted((res.get("chords") or {}).items(), key=lambda kv: str(kv[0])):
             colour = cold if int(label) == phase else warm
             for direction, style in (("x", QtCore.Qt.PenStyle.SolidLine), ("y", QtCore.Qt.PenStyle.DashLine)):
                 d = per_phase.get(direction) or {}
@@ -161,8 +189,10 @@ class NPointWindow(QtWidgets.QWidget):
                 hist, edges = np.histogram(lengths, bins=edges, density=True)
                 centres = 0.5 * (edges[1:] + edges[:-1])
                 keep = hist > 0
-                chords.plot(centres[keep], hist[keep], pen=pg.mkPen(colour, width=1.2, style=style),
-                            name=f"phase {label} chords along {direction} (mean {d.get('mean', float('nan')):.1f})")
+                mean = format_length(k * float(d.get("mean", float("nan"))), unit)
+                chords.plot(k * centres[keep], hist[keep] / k,              # a density per unit length
+                            pen=pg.mkPen(colour, width=1.2, style=style),
+                            name=f"phase {label} chords along {direction} (mean {mean})")
         lineal = res.get("lineal") or {}
         for label, per_dir in lineal.items():
             d = per_dir.get("x")
@@ -172,19 +202,19 @@ class NPointWindow(QtWidgets.QWidget):
                 else (np.asarray(d.get("z", []), float), np.asarray(d.get("L", []), float))
             if z.size:
                 keep = (z > 0) & (L > 0)
-                chords.plot(z[keep], L[keep], pen=pg.mkPen(ink if int(label) == phase else theme.ink_muted,
+                chords.plot(k * z[keep], L[keep], pen=pg.mkPen(ink if int(label) == phase else theme.ink_muted,
                                                            width=1.0, style=QtCore.Qt.PenStyle.DotLine),
                             name=f"phase {label} lineal path L(z)")
         c2 = self.plots["C2"]
-        c2.plot(r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name="S₂")
+        c2.plot(k * r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name="S₂")
         cl = res.get("C2") or {}
         if cl.get("values") is not None:
             rr = np.asarray(cl["r"], float)
-            c2.plot(rr[rr > 0], np.asarray(cl["values"], float)[rr > 0], pen=pg.mkPen(ink, width=1.6),
+            c2.plot(k * rr[rr > 0], np.asarray(cl["values"], float)[rr > 0], pen=pg.mkPen(ink, width=1.6),
                     symbol="o", symbolSize=4, symbolBrush=ink, symbolPen=None, name="C₂ (same cluster)")
         for shape, s3 in (res.get("S3") or {}).items():
             rr = np.asarray(s3["r"], float)
-            c2.plot(rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
+            c2.plot(k * rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
                     symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"S₃ {shape.replace('_', ' ')}")
         self._draw_encore(res, cold, warm, ink)
         inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans") if k in cl}
@@ -192,7 +222,7 @@ class NPointWindow(QtWidgets.QWidget):
         for estimator, stats in res["S2"].items():
             xi = stats.get("xi_e")
             if xi is not None and np.isfinite(xi):
-                text.append(f"ξ(1/e) {estimator} {xi:.0f} px")
+                text.append(f"ξ(1/e) {estimator} {format_length(k * float(xi), unit)}")
         if inv:
             text.append(f"clusters {inv.get('clusters', '?')}, largest {inv.get('largest_frac', float('nan')):.1%}"
                         f"{', spans the field' if inv.get('spans') else ''}")
