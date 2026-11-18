@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
-"""Finite difference: a field stage that hands the next step an increment or gradient field.
+"""Finite difference: a field stage that hands the next step an increment, gradient or
+Laplacian field.
 
 The stencils and boundaries are :mod:`dynamix.core.finite_difference`'s. A stack is differenced
 band by band. The produced field keeps the source's provenance and adds the stencil under
@@ -15,7 +16,7 @@ import json
 
 import numpy as np
 
-from dynamix.core.finite_difference import difference
+from dynamix.core.finite_difference import difference, order_of
 from dynamix.model.contracts import FIELD, RECEIVED, STACK
 from dynamix.model.param import Param, ParamKind
 
@@ -35,11 +36,13 @@ class FiniteDifference:
     params = (
         Param("lag", ParamKind.INT, default=1, min=1, max=256, soft_min=1, soft_max=32,
               label="Lag (px)"),
-        Param("direction", ParamKind.CHOICE, default="x", choices=("x", "y", "magnitude"),
-              label="Direction"),
+        Param("direction", ParamKind.CHOICE, default="x",
+              choices=("x", "y", "magnitude", "angle", "laplacian"),
+              choice_labels=("x", "y", "magnitude", "angle", "Laplacian"), label="Direction"),
         Param("scheme", ParamKind.CHOICE, default="central",
               choices=("central", "forward", "backward"), label="Scheme"),
-        Param("order", ParamKind.CHOICE, default="1", choices=("1", "2"), label="Order"),
+        Param("order", ParamKind.CHOICE, default="1", choices=("1", "2"), label="Order",
+              active_when=("direction", ("x", "y", "magnitude"))),
         Param("boundary", ParamKind.CHOICE, default="aperiodic",
               choices=("aperiodic", "periodic", "reflect"), label="Boundary"),
     )
@@ -47,14 +50,15 @@ class FiniteDifference:
     def roi_margin(self, params: dict) -> int:
         """The stencil's reach: ``order`` lags for the one-sided stencils, which the central
         ones stay inside."""
-        return int(params["lag"]) * int(params["order"])
+        return int(params["lag"]) * order_of(params["direction"], params["order"])
 
     def compute(self, field, params: dict, *, progress=None):
         if isinstance(field, dict):
             raise ValueError("finite_difference runs on the FIELD, before the analysing "
                              "transform -- drag it ahead of the analyzer in the chain")
         stamp = {"lag": int(params["lag"]), "direction": str(params["direction"]),
-                 "scheme": str(params["scheme"]), "order": int(params["order"]),
+                 "scheme": str(params["scheme"]),
+                 "order": order_of(str(params["direction"]), params["order"]),
                  "boundary": str(params["boundary"])}
         values = np.asarray(field.values, dtype=np.float64)
         if values.ndim == 3:

@@ -7,7 +7,12 @@ at lag ``l`` are central ``(f(x + l) - f(x - l)) / 2l``, forward ``(f(x + l) - f
 backward ``(f(x) - f(x - l)) / l``; the second-order ones are central
 ``(f(x + l) - 2 f(x) + f(x - l)) / l²``, forward ``(f(x + 2l) - 2 f(x + l) + f(x)) / l²`` and
 backward its mirror. ``magnitude`` is ``sqrt(dx² + dy²)`` of the two differences of the same
-scheme and order. The boundary says what the stencil reads past the edge: ``aperiodic`` leaves
+scheme and order. ``angle`` is ``arctan2(dy, dx)`` of the two first differences, in radians in
+the pixel frame of a WTMM argument (:mod:`dynamix.core.orientation`), NaN where both vanish;
+``laplacian`` is the sum of the two second differences, the five-point stencil in the central
+scheme; each of the two fixes its own order.
+
+The boundary says what the stencil reads past the edge: ``aperiodic`` leaves
 NaN exactly where the stencil leaves the field, ``periodic`` wraps, ``reflect`` mirrors without
 repeating the edge pixel (``np.pad``'s ``reflect``). A stencil that touches a NaN gives NaN.
 
@@ -31,6 +36,9 @@ _STENCILS = {
 }
 _PAD_MODES = {"periodic": "wrap", "reflect": "reflect"}
 _AXES = {"x": 1, "y": 0}
+#: The directions built from both axes' differences, and the order each one fixes (``None``:
+#: the caller's).
+_COMPOSED = {"magnitude": None, "angle": 1, "laplacian": 2}
 
 _KERNELS = None
 
@@ -103,18 +111,33 @@ def _checked(values, direction: str):
     values = np.asarray(values, dtype=np.float64)
     if values.ndim != 2:
         raise ValueError(f"finite difference: a 2-D field, got shape {values.shape}")
-    if direction not in _AXES and direction != "magnitude":
+    if direction not in _AXES and direction not in _COMPOSED:
         raise ValueError(f"finite difference: no direction {direction!r}")
     return values
+
+
+def order_of(direction: str, order) -> int:
+    """The order of the differences ``direction`` is built from: 1 for the angle and 2 for the
+    Laplacian whatever ``order`` says, ``order`` for the others."""
+    return _COMPOSED.get(direction) or int(order)
+
+
+def _compose(direction: str, dx, dy) -> np.ndarray:
+    """The x and y differences as one field."""
+    if direction == "magnitude":
+        return np.hypot(dx, dy)
+    if direction == "laplacian":
+        return dx + dy
+    return np.where((dx == 0) & (dy == 0), np.nan, np.arctan2(dy, dx))
 
 
 def difference(values, *, lag: int, direction: str, scheme: str, order: int,
                boundary: str) -> np.ndarray:
     """The finite difference of the 2-D ``values`` (float64 out, the shape kept)."""
     values = _checked(values, direction)
-    if direction == "magnitude":
-        kw = dict(lag=lag, scheme=scheme, order=order, boundary=boundary)
-        return np.hypot(difference(values, direction="x", **kw),
+    if direction in _COMPOSED:
+        kw = dict(lag=lag, scheme=scheme, order=order_of(direction, order), boundary=boundary)
+        return _compose(direction, difference(values, direction="x", **kw),
                         difference(values, direction="y", **kw))
     offsets, weights = _stencil(scheme, order, lag)
     axis = _AXES[direction]
@@ -131,10 +154,10 @@ def difference_numpy(values, *, lag: int, direction: str, scheme: str, order: in
     slice of the padded field for the others; the weights applied to the shifted arrays and the
     lag divided out at the end."""
     values = _checked(values, direction)
-    if direction == "magnitude":
-        kw = dict(lag=lag, scheme=scheme, order=order, boundary=boundary)
-        return np.sqrt(difference_numpy(values, direction="x", **kw) ** 2
-                       + difference_numpy(values, direction="y", **kw) ** 2)
+    if direction in _COMPOSED:
+        kw = dict(lag=lag, scheme=scheme, order=order_of(direction, order), boundary=boundary)
+        return _compose(direction, difference_numpy(values, direction="x", **kw),
+                        difference_numpy(values, direction="y", **kw))
     offsets, weights = _STENCILS[(scheme, int(order))]
     axis = _AXES[direction]
     n = values.shape[axis]
