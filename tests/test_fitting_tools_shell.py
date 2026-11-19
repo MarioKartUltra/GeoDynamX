@@ -229,6 +229,7 @@ def test_closed_partition_cannot_republish_an_old_table(win, qtbot):
 @pytest.mark.parametrize("opener, attr", [
     ("_on_structure_button_clicked", "_structure_window"),
     ("_on_cumulants_button_clicked", "_cumulants_window"),
+    ("_on_checks_button_clicked", "_checks_window"),
     ("_on_ld_button_clicked", "_ld_window"),
     ("_on_generalized_button_clicked", "_generalized_window"),
     ("_on_spectrum_button_clicked", "_multifractal_window"),
@@ -326,3 +327,20 @@ def test_the_grand_canonical_button_needs_the_supremum_scale_and_opens_its_windo
     w = win._grand_canonical_window
     assert w is not None and w.source_combo.currentText() == "leaders" and w.apply_button.isEnabled()
     w.close()
+
+
+def test_the_scaling_checks_button_follows_the_samples_contract_and_opens_on_the_active_result(win, qtbot):
+    """Scaling checks reads the Samples contract as Structure functions does: off on a result
+    without sample sets, opened on the active result's seeded levels, closed when its layer lands
+    anew."""
+    assert not win._checks_button.isEnabled() and "Wavelet leaders" in win._checks_button.toolTip()
+    win._active_result = _leaders_result()
+    win._refresh_samples_buttons()
+    assert win._checks_button.isEnabled()
+    win._on_checks_button_clicked()
+    window = win._checks_window
+    qtbot.addWidget(window)
+    assert window.windowTitle().startswith("Scaling checks") and window.current_fit()["range"] == (2.0, 5.0)
+    assert window.current_fit()["agreement"] is not None          # the coefficients, the default second set
+    win._forget_layer_tools(None)
+    assert win._checks_window is None

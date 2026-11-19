@@ -1679,6 +1679,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._structure_button.clicked.connect(self._on_structure_button_clicked)
         self._cumulants_button = QtWidgets.QPushButton("Log-cumulants…")
         self._cumulants_button.clicked.connect(self._on_cumulants_button_clicked)
+        # The checks theory supplies on a scaling fit, over the same sample sets and range.
+        self._checks_button = QtWidgets.QPushButton("Scaling checks…")
+        self._checks_button.clicked.connect(self._on_checks_button_clicked)
         # The microcanonical route's own tool, over any result's sample sets (the WTMM's WTMMM
         # sets and its complete chains, the leaders' sets).
         self._ld_button = QtWidgets.QPushButton("Large deviations…")
@@ -1690,7 +1693,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._grand_canonical_button = QtWidgets.QPushButton("Grand-canonical D(h, β)…")
         self._grand_canonical_button.clicked.connect(self._on_grand_canonical_button_clicked)
         self._grand_canonical_window = None
-        self._structure_window = self._cumulants_window = self._ld_window = None
+        self._structure_window = self._cumulants_window = self._ld_window = self._checks_window = None
         # The hidden shared scale range the fitting windows shake hands over (shared_range).
         self._shared_range = SharedScaleRange(self)
         #: The D(h) comparison: the spectra the fitting windows sent, for this session only.
@@ -1698,6 +1701,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.spectra_board.sent.connect(self._on_spectrum_sent)
         spectrum_lay.addWidget(self._structure_button)
         spectrum_lay.addWidget(self._cumulants_button)
+        spectrum_lay.addWidget(self._checks_button)
         spectrum_lay.addWidget(self._ld_button)
         spectrum_lay.addWidget(self._generalized_button)
         spectrum_lay.addWidget(self._grand_canonical_button)
@@ -3931,6 +3935,11 @@ both ``Canvas`` signals report the
             "ζ(q), τ(q), h(q) and D(h) by weighted least squares over log₂ S(q, a) of the active result's sample "
             "sets (leaders, p-leaders, WSE leaders, coefficients)" if ok else
             "Needs a Wavelet leaders result on the active layer")
+        self._checks_button.setEnabled(ok)
+        self._checks_button.setToolTip(
+            "ζ(q) on positive orders over a draggable range, with the exponent between neighbouring scales, a "
+            "second set of the same result, the order at which the coefficients reach d, and fits held from "
+            "other layers" if ok else "Needs a Wavelet leaders result on the active layer")
         sets = bool(result) and has_sample_sets(result)
         needs = "Needs a result with per-level sample sets: a WTMM's maxima or a Wavelet leaders result"
         self._cumulants_button.setEnabled(sets)
@@ -4018,6 +4027,11 @@ both ``Canvas`` signals report the
 
         self._open_fitting_window("_structure_window", StructureFunctionsWindow,
                                   log2_L=self._log2_extent(self._active_result or {}))
+
+    def _on_checks_button_clicked(self) -> None:
+        from dynamix.shell.consistency_window import ConsistencyWindow
+
+        self._open_fitting_window("_checks_window", ConsistencyWindow)
 
     def _on_cumulants_button_clicked(self) -> None:
         from dynamix.shell.log_cumulants_window import LogCumulantsWindow
@@ -4160,7 +4174,8 @@ both ``Canvas`` signals report the
         self.spectra_board.mark_stale(layer_id)
         if getattr(self, "_tools_owner", None) == layer_id:
             for attr in ("_multifractal_window", "_spectrum_construction_window", "_structure_window",
-                         "_cumulants_window", "_ld_window", "_generalized_window", "_grand_canonical_window",
+                         "_cumulants_window", "_checks_window", "_ld_window", "_generalized_window",
+                         "_grand_canonical_window",
                          "_directional_window", "_microcanonical_window"):
                 window = getattr(self, attr, None)
                 if window is not None:
