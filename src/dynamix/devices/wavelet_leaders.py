@@ -589,17 +589,25 @@ class WaveletLeaders:
         if method == result["params"].get("method") or method not in result["_h_cells"]:
             return result
         views = result.setdefault("_views", {})
-        if method not in views and "_spun_maps" in result:
-            h_map, r2_map, levels_map = result["_spun_maps"][method]
-            views[method] = {**result, "h_map": h_map, "r2_map": r2_map, "levels_map": levels_map,
-                             "params": {**result["params"], "method": method}}
         if method not in views:
-            j_min = int(result["record"]["levels"]["j_min"])
-            h_cells, r2_cells, n_cells = result["_h_cells"][method]
-            h_map = self._painted(h_cells, j_min, result)
-            r2_map = self._painted(r2_cells, j_min, result)
-            levels_map = np.where(np.isfinite(h_map), self._painted(n_cells, j_min, result), np.nan).astype(np.float32)
+            if "_spun_maps" in result:
+                h_map, r2_map, levels_map = result["_spun_maps"][method]
+            else:
+                j_min = int(result["record"]["levels"]["j_min"])
+                h_cells, r2_cells, n_cells = result["_h_cells"][method]
+                h_map = self._painted(h_cells, j_min, result)
+                r2_map = self._painted(r2_cells, j_min, result)
+                levels_map = np.where(np.isfinite(h_map), self._painted(n_cells, j_min, result),
+                                      np.nan).astype(np.float32)
+            # The method's own tables and fitted levels: the Partition functions window and the
+            # microcanonical histogram read the method shown.
+            hd = leaders.structure_table(result["samples"], method)
+            used = levels_map[np.isfinite(levels_map)]
+            levels = {**result["record"]["levels"],
+                      "used": {"min": int(used.min()), "max": int(used.max())} if used.size else None}
             views[method] = {**result, "h_map": h_map, "r2_map": r2_map, "levels_map": levels_map,
+                             "hd_std": hd, "hd_cmax": hd, "hd_source": f"dyadic {method}",
+                             "record": {**result["record"], "levels": levels},
                              "params": {**result["params"], "method": method}}
         return views[method]
 

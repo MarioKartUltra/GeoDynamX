@@ -17,6 +17,7 @@ from dynamix.core import dwt, leaders                                           
 from dynamix.engine.resolve import output_raster                                # noqa: E402
 from dynamix.model.contracts import FIELD, HMAP, SAMPLES                       # noqa: E402
 from dynamix.model.device import get_device, keyed_params, validate_params     # noqa: E402
+from dynamix.model.samples import histogram_h_map                               # noqa: E402
 
 sys.path.insert(0, "tests")
 from conftest import fbm2d, make_field, make_layer                             # noqa: E402
@@ -113,6 +114,22 @@ def test_switching_the_method_repaints_without_a_recompute_and_keeps_one_object_
     assert not np.array_equal(np.nan_to_num(v["h_map"]), np.nan_to_num(res["h_map"]))
     assert np.isfinite(v["h_map"][192:320, 192:320]).all()
     assert dev.view({"values": 1}, {"method": "wse"}) == {"values": 1}
+
+
+def test_a_method_view_carries_its_own_tables_and_fitted_levels(dev, field):
+    """The Partition functions window and the microcanonical histogram read the method shown: a
+    view's structure tables, their source and the levels its chains span are its method's."""
+    res = dev.compute(field, validate_params(dev, SMALL))
+    assert res["hd_std"]["set"] == "leaders" and res["hd_source"] == "dyadic leaders"
+    for method in ("p-leaders", "wse"):
+        v = dev.view(res, {"method": method})
+        assert v["hd_std"] is v["hd_cmax"] and v["hd_std"]["set"] == method and v["hd_source"] == f"dyadic {method}"
+        np.testing.assert_allclose(v["hd_std"]["tau_qa"], leaders.structure_table(res["samples"], method)["tau_qa"],
+                                   equal_nan=True)
+        levels = v["levels_map"][np.isfinite(v["levels_map"])]
+        assert v["record"]["levels"]["used"] == {"min": int(levels.min()), "max": int(levels.max())}
+        assert np.isfinite(histogram_h_map(v)).any()
+    assert res["record"]["levels"]["used"]["max"] == 4 and dev.view(res, {"method": "wse"})["record"]["levels"]["used"]["max"] == 3
 
 
 def test_the_per_level_outputs_paint_the_cells_and_blank_the_border(dev, field):
