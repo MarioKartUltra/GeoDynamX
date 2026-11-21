@@ -115,6 +115,7 @@ from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA
 from dynamix.shell.components_window import ComponentsWindow
 from dynamix.shell.inpaint_window import InpaintHistogramsWindow
 from dynamix.shell.npoint_window import NPointWindow
+from dynamix.shell.recurrence_window import RecurrenceWindow
 from dynamix.shell.fork_dialog import FastForkSettingsDialog, ForkDialog, fast_fork_choice
 from dynamix.shell.bus_dialog import BusDialog
 from dynamix.shell.sends_dialog import SendsDialog
@@ -1726,8 +1727,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._curves_button = QtWidgets.QPushButton("Curves…")
         self._curves_button.clicked.connect(self._on_curves_button_clicked)
         self._curve_window = None
-        spectrum_lay.addWidget(self._curves_button)
         self.right_panel.add_section("Spectrum", spectrum_box)
+        self.right_panel.add_section("Curves", self._curves_button)
         self._refresh_spectrum_button()
         self._refresh_dh_button()
         self._refresh_samples_buttons()
@@ -1753,6 +1754,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._npoint_window: NPointWindow | None = None
         self.right_panel.add_section("Microstructure", self._npoint_button)
         self._refresh_npoint_button()
+        # The scope of a line's recurrence result: the portrait, the recurrence plot, the measures
+        # along the line and the estimate curves, whose marks set the tool's knobs.
+        self._recurrence_button = QtWidgets.QPushButton("Recurrence scope…")
+        self._recurrence_button.clicked.connect(self._on_recurrence_button_clicked)
+        self._recurrence_window: RecurrenceWindow | None = None
+        self.right_panel.add_section("Recurrence", self._recurrence_button)
+        self._refresh_recurrence_button()
 
         # The transect list -- NOT view-scoped (a drawn
         # transect is project-level state, meaningful to review/delete/plot regardless of which
@@ -1764,6 +1772,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._transect_panel.recordsChanged.connect(self._on_transect_records_changed)
         self._transect_panel.selectionChanged.connect(self._on_transect_selection_changed)
         self._transect_panel.plotRequested.connect(self._on_transect_plot_requested)
+        self._transect_panel.sendRequested.connect(self._on_transect_send_requested)
         self.right_panel.add_section("Transect", self._transect_panel)
         from dynamix.shell.layers_panel import LayersPanel
 
@@ -3716,6 +3725,8 @@ both ``Canvas`` signals report the
             "Topology": has_chains or bool(self._topology_rows_shown),
             "Skeleton": has_chains,
             "Spectrum": tables or res.get("h_map") is not None or has_ext or self._directional_params() is not None or res.get("_directional") is not None,
+            "Curves": self._curves_button.isEnabled(),
+            "Recurrence": bool(res.get("recurrence")),
             "Figures": has_ext,
             "Decomposition": self._decomposition_of(res) is not None,
             "Inpainting": bool(res.get("_hists")),
@@ -3771,6 +3782,7 @@ both ``Canvas`` signals report the
         self._curves_button.setToolTip(
             "; ".join(c.name for c in curves) if ok else
             "Needs a result whose tool publishes curves (a measure against β, a spectrum, the lineal path)")
+        self.right_panel.apply_relevance({"Curves": ok})     # its own section: a result may carry curves alone
         win = self._curve_window
         if ok and win is not None and win.isVisible():
             _timing_fed(self, win)
@@ -4373,6 +4385,84 @@ both ``Canvas`` signals report the
         window.show()
         window.raise_()
         window.activateWindow()
+
+    def _refresh_recurrence_button(self) -> None:
+        """Enable the Recurrence scope for a result that carries a line's recurrence, feed an open
+        scope, and tell the Transect panel whether the active tool reads a line."""
+        res = self._active_result if isinstance(self._active_result, dict) else {}
+        enabled = bool(res.get("recurrence"))
+        self._recurrence_button.setEnabled(enabled)
+        self._recurrence_button.setToolTip(
+            "The delay portrait, the recurrence plot, the measures along the line and the curves that guide "
+            "the embedding; drag the marks to set Delay, Embedding and the D₂ radius range" if enabled else
+            "No recurrence result on the active layer: run Recurrence transect on a field")
+        if self._recurrence_window is not None and self._recurrence_window.isVisible():
+            self._recurrence_window.set_result(res)
+        panel = getattr(self, "_transect_panel", None)
+        if panel is not None:
+            tool = self._line_tool()
+            panel.set_send_target(None if tool is None else label_of(tool[1]))
+
+    def _on_recurrence_button_clicked(self) -> None:
+        res = self._active_result if isinstance(self._active_result, dict) else {}
+        if not res.get("recurrence"):
+            return
+        if self._recurrence_window is not None:
+            self._recurrence_window.close()
+        window = RecurrenceWindow(res, parent=self, physical=weak_method(self._in_bar_units),
+                                  set_params=weak_method(self._set_tool_params))
+        window.exportRequested.connect(lambda: self._export_comparison_figure(window, "recurrence"))
+        self._recurrence_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _line_tool(self):
+        """``(step index, device)`` of the active layer's last tool when it reads a line (it
+        declares ``line_params``, the four knobs of the end points), else None."""
+        if self.layer is None or not self._names:
+            return None
+        try:
+            device = get_device(self._names[-1])
+        except KeyError:
+            return None
+        return (len(self._names) - 1, device) if getattr(device, "line_params", None) else None
+
+    def _set_tool_params(self, values: dict) -> None:
+        """A tool window's gesture: write ``values`` into the knobs of the active layer's last
+        tool and run it. All but the last go in quietly, the last through the knob's own edit
+        path, so the chain is rebuilt and dispatched once; under manual run the gesture is its
+        own Run."""
+        if self.layer is None or not self._names:
+            return
+        step = len(self._names) - 1
+        known = {p.name for p in get_device(self._names[step]).params}
+        items = [(name, value) for name, value in values.items() if name in known]
+        if not items:
+            return
+        box = self.strips.strip(step)
+        for name, value in items[:-1]:
+            self._params[step][name] = value
+            box._params[name] = value
+            control = box.controls.get(name)
+            if control is not None:
+                control.set_value(value)
+        box._on_control_changed(*items[-1])
+        if self.layer is not None and self.layer.layer_id in self._pending_layers:
+            self._run_transforms()
+            self._notify(f"{label_of(get_device(self._names[step]))}: "
+                         + ", ".join(f"{name} = {value}" for name, value in items), "status")
+
+    def _on_transect_send_requested(self, record) -> None:
+        """The Transect panel's Send to tool: the selected transect's end points become the
+        line of the active layer's tool, which runs on it."""
+        tool = self._line_tool()
+        if tool is None or record is None:
+            return
+        device = tool[1]
+        values = dict(zip(device.line_params, (*record.a, *record.b)))
+        choice = getattr(device, "line_choice", None)
+        self._set_tool_params({**({choice[0]: choice[1]} if choice else {}), **{k: float(v) for k, v in values.items()}})
 
     def _refresh_inpaint_button(self) -> None:
         res = self._active_result if isinstance(self._active_result, dict) else {}
@@ -5580,6 +5670,7 @@ both ``Canvas`` signals report the
         self._refresh_components_button()
         self._refresh_inpaint_button()
         self._refresh_npoint_button()
+        self._refresh_recurrence_button()
 
     def _theme_files(self) -> dict:
         """Theme name -> file: the bundled ones, then the user's folder (a user file wins)."""
@@ -7192,6 +7283,7 @@ both ``Canvas`` signals report the
         self._refresh_components_button()
         self._refresh_inpaint_button()
         self._refresh_npoint_button()
+        self._refresh_recurrence_button()
         self._set_recipe([], [])
         self._build_strips()
         self.strips.setEnabled(False)
@@ -9242,6 +9334,7 @@ both ``Canvas`` signals report the
         self._refresh_components_button()
         self._refresh_inpaint_button()
         self._refresh_npoint_button()
+        self._refresh_recurrence_button()
         self._sync_holder_raster(result)
         self._sync_output_rows(self.layer)
         # A landing while the Vector/Globe tab is up must reach the scene (a forked wtmm computed

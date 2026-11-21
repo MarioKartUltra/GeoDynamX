@@ -103,13 +103,15 @@ class CurveWindow(QtWidgets.QWidget):
         self.plot.setLogMode(x=logx, y=logy)
         self.plot.plot(x[keep], y[keep], pen=pg.mkPen(current().ink, width=1.6), symbol="o",
                        symbolSize=4, symbolPen=None, symbolBrush=current().ink)
+        drawn = 0
         for xm, label in c.marks:
             if not np.isfinite(xm) or (logx and not xm > 0):
                 continue
             line = pg.InfiniteLine(pos=np.log10(xm) if logx else xm, angle=90, movable=False,
-                                   pen=pg.mkPen(current().amber), label=label,
-                                   labelOpts={"position": 0.9, "color": current().amber})
+                                   pen=pg.mkPen(current().amber), label=label,     # neighbouring labels at three heights
+                                   labelOpts={"position": 0.9 - 0.1 * (drawn % 3), "color": current().amber})
             self.plot.addItem(line)
+            drawn += 1
         self.plot.setLabel("bottom", c.xlabel)
         self.plot.setLabel("left", c.ylabel)
         self.note.setText(c.note)

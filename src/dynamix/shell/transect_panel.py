@@ -66,6 +66,9 @@ class TransectPanel(QtWidgets.QWidget):
     #: The Plot button, or a double-click on a row -- the ``TransectRecord`` to sample and show.
     plotRequested = QtCore.Signal(object)
 
+    #: Send to tool -- the ``TransectRecord`` whose end points the active tool should read.
+    sendRequested = QtCore.Signal(object)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
@@ -93,7 +96,11 @@ class TransectPanel(QtWidgets.QWidget):
         self._delete_button = QtWidgets.QPushButton("Delete")
         self._delete_button.clicked.connect(self.delete_selected)
         button_row.addWidget(self._delete_button)
+        self._send_button = QtWidgets.QPushButton("Send to tool")
+        self._send_button.clicked.connect(self._on_send_clicked)
+        button_row.addWidget(self._send_button)
         layout.addLayout(button_row)
+        self.set_send_target(None)
 
         # transect_id -> record / list item. A plain dict already preserves insertion order,
         # and nothing here ever reorders except append-only add/restore, so iterating it in
@@ -234,6 +241,18 @@ class TransectPanel(QtWidgets.QWidget):
         record.buffer_px = float(value)
         self.recordsChanged.emit(self.records())
         self.selectionChanged.emit(record)          # re-select the swath at the new buffer
+
+    def set_send_target(self, label: str | None) -> None:
+        """Name the active tool that reads a line (Send to tool is offered), or None."""
+        self._send_button.setEnabled(label is not None)
+        self._send_button.setToolTip(
+            f"Set the line of {label} to the selected transect and run it" if label is not None else
+            "The active layer's tool reads no line")
+
+    def _on_send_clicked(self) -> None:
+        record = self._record_at_row(self._list.currentRow())
+        if record is not None:
+            self.sendRequested.emit(record)
 
     def _on_plot_clicked(self) -> None:
         record = self._record_at_row(self._list.currentRow())
