@@ -206,7 +206,8 @@ class PointTool(CurveOnly):
               Param("py", ParamKind.INT, default=-1, min=-1, max=10 ** 6))
 
     def compute(self, field, params: dict, *, progress=None) -> dict:
-        return {"r": np.arange(8.0), "L": np.arange(8.0), "pixel": (params["px"], params["py"]), "_shape": (64, 56)}
+        return {"r": np.arange(8.0), "L": np.arange(8.0), "pixel": (params["px"], params["py"]),
+                "_shape": tuple(np.shape(field.values)[:2])}
 
 
 class PlainCurve(CurveOnly):
@@ -407,3 +408,58 @@ def test_a_transect_drawn_on_the_map_becomes_the_line_of_a_tool_that_reads_one(w
     win.canvas.transectDrawn.emit((5.0, 6.0), (50.0, 40.0))        # a drawn line is its own Run
     win.settle()
     assert win._active_result["recurrence"]["line"] == ((5.0, 6.0), (50.0, 40.0))
+
+
+REGION = {"roi_row": 8, "roi_col": 10, "roi_h": 40, "roi_w": 36, "boundary": "auto"}
+
+
+def fork_region(win, monkeypatch):
+    """Save REGION and fork it as a dataset of its own, drawn where the region lies on its source."""
+    import dynamix.shell.main_window as mw
+
+    class Accept:
+        def __init__(self, **kw):
+            pass
+
+        def exec(self):
+            return 1
+
+        def choices(self):
+            return {"name": "region", "bands": [0], "vectors": False, "nest": False, "temporary": True}
+
+    monkeypatch.setattr(mw, "ForkDialog", Accept)
+    win._on_roi_save(dict(REGION))
+    win._on_fork_roi_requested(win.project.rois[-1].roi_id)
+    assert win.field.values.shape == (40, 36) and win.canvas._base_off == (8, 10)
+
+
+def test_a_click_on_a_forked_region_gives_the_tool_a_pixel_of_the_fork(window, qtbot, monkeypatch):
+    win = window
+    fork_region(win, monkeypatch)
+    win.land("point_tool")
+    win.canvas.pixelClicked.emit(10 + 12.4, 8 + 7.6)                # the map's coordinates are the source's pixels
+    win.settle()
+    assert win._active_result["pixel"] == (12, 8)
+    for x, y in ((4.0, 20.0), (10 + 36.2, 20.0), (20.0, 3.0), (20.0, 8 + 40.2)):   # on the source, around the fork
+        win.canvas.pixelClicked.emit(x, y)
+        assert win._params[-1]["px"] == 12 and win.layer.layer_id not in win._pending_layers
+
+
+def test_a_line_drawn_on_a_forked_region_is_given_in_the_forks_pixels(window, qtbot, monkeypatch):
+    win = window
+    fork_region(win, monkeypatch)
+    win.land("line_tool")
+    win.canvas.transectDrawn.emit((10 + 3.0, 8 + 4.5), (10 + 30.25, 8 + 30.0))
+    win.settle()
+    assert [win._params[0][k] for k in ("ax", "ay", "bx", "by")] == [3.0, 4.5, 30.25, 30.0]
+    assert win._transect_panel.records()[-1].a == (13.0, 12.5)      # the panel keeps the map's coordinates
+
+
+def test_a_line_drawn_across_a_saved_region_is_given_in_the_regions_pixels(window, qtbot):
+    win = window
+    win._on_roi_save(dict(REGION))
+    win.land("line_tool")
+    assert win.layer.tags.get("roi.window") == "8,10,40,36" and win._active_result["_roi"]["roi"] == (8, 10, 40, 36)
+    win.canvas.transectDrawn.emit((10 + 3.0, 8 + 4.5), (10 + 30.25, 8 + 30.0))
+    win.settle()
+    assert [win._params[0][k] for k in ("ax", "ay", "bx", "by")] == [3.0, 4.5, 30.25, 30.0]

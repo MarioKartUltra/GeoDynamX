@@ -208,6 +208,10 @@ def test_a_result_on_a_refined_field_draws_at_the_field_pitch(qtbot):
     rect = canvas.isolated_raster_item.mapRectToView(canvas.isolated_raster_item.boundingRect())
     assert (rect.x(), rect.y(), rect.width(), rect.height()) == (6.75, 4.75, 15.5, 15.5)
     assert canvas.result_xy((8.5, 6.0)) == (3.0, 2.0)
+    assert canvas.sample_xy((8.5, 6.0), _result(n=31)) == (3.0, 2.0)
+    assert canvas.sample_xy((8.5, 6.0)) == (3.0, 2.0)               # the field's own samples, no result drawn
+    region = {**_result(n=31), "_roi": {"roi": (9, 11, 8, 8)}}       # a result on a region 4 rows, 4 columns in
+    assert canvas.sample_xy((8.5 + 2.0, 6.0 + 2.0), region) == (3.0, 2.0)
     # the ROI box of a region result on the child spans its samples at the pitch
     result = _result(n=31)
     result["_roi"] = {"roi": (2, 4, 6, 8)}

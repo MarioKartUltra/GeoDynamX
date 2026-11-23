@@ -808,8 +808,8 @@ class Canvas(pg.GraphicsLayoutWidget):
     #: itself has no idea what a group is.
     chainPicked = QtCore.Signal(object, bool)
 
-    #: A plain click in click mode that picked no chain: ``(x, y)`` in the drawn result's own
-    #: sample grid (:meth:`result_xy`). The window gives it to a tool that reads a pixel.
+    #: A plain click in click mode that picked no chain: ``(x, y)`` in data space. The window
+    #: gives it to a tool that reads a pixel, in that tool's own samples (:meth:`sample_xy`).
     pixelClicked = QtCore.Signal(float, float)
 
     #: A lasso capture finished (either the pre-existing ⌥-shortcut in click mode, or a plain
@@ -2699,7 +2699,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
                     picked = pick_chain(self._pick_chains or [], where, max_dist / self._display_pitch[1])
                     self.chainPicked.emit(picked, shift)
                     if picked is None and not shift:
-                        self.pixelClicked.emit(*where)
+                        self.pixelClicked.emit(float(xy[0]), float(xy[1]))
         super().mouseReleaseEvent(event)
 
     def set_field(self, field, max_dim: int = _DEFAULT_MAX_DIM, display_origin=None,
@@ -2842,6 +2842,22 @@ a bounded gather of at most :attr:`draw_cap` chains per
         py, px = self._display_pitch
         return (float(xy[0] - dc) / px, float(xy[1] - dr) / py)
 
+    def _result_origin(self, result) -> tuple[float, float]:
+        """``(row, col)`` in data space of sample (0, 0) of ``result``, or of the field itself
+        without one: the field's place on the file it shows, and on it the place of a result
+        computed on a region or on a stage's raster (:func:`display_offset`)."""
+        py, px = self._display_pitch
+        row_off, col_off = display_offset(result, self._field) if result else (0, 0)
+        return float(row_off * py + self._base_off[0]), float(col_off * px + self._base_off[1])
+
+    def sample_xy(self, xy, result=None) -> tuple[float, float]:
+        """A data-space point in the samples of ``result``, or of the field itself without one.
+        Read from the result's own placement, so it holds for a result that draws no overlay (a
+        raster or curves alone), which :meth:`result_xy` has no offset for."""
+        row_off, col_off = self._result_origin(result)
+        py, px = self._display_pitch
+        return (float(xy[0] - col_off) / px, float(xy[1] - row_off) / py)
+
     def set_result(self, result: dict, scale_idx: int) -> None:
         """Redraw the per-scale overlay: isolated extrema (``line_id == -1``) as points, every
         ordered chain as one NaN-separated polyline, (if enabled) maxima lines, and (for
@@ -2892,10 +2908,8 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # as the image, file = base + pitch × sample, so an analysis of a refined grid lands on
         # the picture it was computed on. Pitch (1, 1) is bit-for-bit the old arithmetic.
         py, px = self._display_pitch
-        row_off, col_off = display_offset(result, self._field)
-        row_off = row_off * py + self._base_off[0]       # pin-in-place: overlays live file-absolute
-        col_off = col_off * px + self._base_off[1]
-        self._draw_off = (float(row_off), float(col_off))
+        row_off, col_off = self._result_origin(result)   # pin-in-place: overlays live file-absolute
+        self._draw_off = (row_off, col_off)
         reg_dx, reg_dy = result.get("_display_offset") or (0, 0)
         max_row, max_col = row_off + reg_dy * py, col_off + reg_dx * px    # where the maxima draw
 

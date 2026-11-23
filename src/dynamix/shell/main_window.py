@@ -4443,11 +4443,33 @@ both ``Canvas`` signals report the
                 return step, device
         return None
 
+    def _tool_xy(self, xy) -> tuple[float, float]:
+        """A point of the map in the pixels the active layer's tool counts in: those of its
+        result, or of the field a chain ending on a stage shows. The map's own coordinates are
+        the pixels of the file on screen, in which a forked dataset and a result on a saved
+        region both sit at an offset."""
+        return self.canvas.sample_xy(xy, self._active_result or None)
+
+    def _tool_shape(self) -> tuple[int, int]:
+        """``(rows, columns)`` of the grid :meth:`_tool_xy` counts in."""
+        shape = (self._active_result or {}).get("_shape")
+        if shape:
+            return int(shape[0]), int(shape[1])
+        produced = self._active_field
+        field = (produced[1] if produced is not None and produced[0] == self.layer.layer_id
+                 else self._fields.get(self.layer.layer_id, self.field))
+        rows, cols = np.shape(field.values)[:2]
+        return int(rows), int(cols)
+
     def _on_canvas_pixel_clicked(self, x: float, y: float) -> None:
         """A click on the map that picked nothing: the pixel of the active layer's tool that
-        reads one, which runs on it. A click off the field's first row or column is passed over."""
+        reads one, which runs on it. A click outside the tool's grid is passed over."""
         tool = self._point_tool()
-        if tool is None or x < -0.5 or y < -0.5:
+        if tool is None:
+            return
+        x, y = self._tool_xy((x, y))
+        rows, cols = self._tool_shape()
+        if not (-0.5 <= x < cols - 0.5 and -0.5 <= y < rows - 0.5):
             return
         step, device = tool
         self._set_tool_params(dict(zip(device.point_params, (int(round(x)), int(round(y))))), step=step)
@@ -4480,12 +4502,12 @@ both ``Canvas`` signals report the
 
     def _on_transect_send_requested(self, record) -> None:
         """The Transect panel's Send to tool: the selected transect's end points become the
-        line of the active layer's tool, which runs on it."""
+        line of the active layer's tool, in that tool's own pixels, which runs on it."""
         tool = self._line_tool()
         if tool is None or record is None:
             return
         device = tool[1]
-        values = dict(zip(device.line_params, (*record.a, *record.b)))
+        values = dict(zip(device.line_params, (*self._tool_xy(record.a), *self._tool_xy(record.b))))
         choice = getattr(device, "line_choice", None)
         self._set_tool_params({**({choice[0]: choice[1]} if choice else {}), **{k: float(v) for k, v in values.items()}})
 
