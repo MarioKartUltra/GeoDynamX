@@ -389,3 +389,21 @@ def test_a_stage_that_ends_a_chain_shows_its_own_reading(window, qtbot):
     win.settle()
     assert win._names == ["binarize"] and win._active_field is not None
     assert win.strips.strip(0).reading_label.text().startswith("divide ")
+
+
+def test_a_transect_drawn_on_the_map_becomes_the_line_of_a_tool_that_reads_one(window, qtbot):
+    win = window
+    panel = win._transect_panel
+    win.canvas.transectDrawn.emit((1.0, 2.0), (30.0, 20.0))        # no tool reads a line: the panel alone takes it
+    assert len(panel.records()) == 1 and win.layer.layer_id not in win._pending_layers and win._thread is None
+    win.land("line_tool")
+    win.canvas.transectDrawn.emit((3.0, 4.5), (41.25, 30.0))
+    win.settle()
+    values = win._params[0]
+    assert values["line"] == "end points" and [values[k] for k in ("ax", "ay", "bx", "by")] == [3.0, 4.5, 41.25, 30.0]
+    assert win._active_result["recurrence"]["line"] == ((3.0, 4.5), (41.25, 30.0))
+    assert len(panel.records()) == 2 and panel.selected_id() == panel.records()[-1].transect_id
+    win._auto_run_action.setChecked(False)
+    win.canvas.transectDrawn.emit((5.0, 6.0), (50.0, 40.0))        # a drawn line is its own Run
+    win.settle()
+    assert win._active_result["recurrence"]["line"] == ((5.0, 6.0), (50.0, 40.0))

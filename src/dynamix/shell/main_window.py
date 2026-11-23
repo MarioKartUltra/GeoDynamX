@@ -5461,8 +5461,9 @@ both ``Canvas`` signals report the
     # -- transects ------------------------------------
     def _on_canvas_transect_drawn(self, a: tuple, b: tuple) -> None:
         """The canvas's second click landed -- append it to the panel (which selects the new row,
-        triggering :meth:`_on_transect_selection_changed`'s own swath-select/highlight)."""
-        self._transect_panel.add_record(a, b)
+        triggering :meth:`_on_transect_selection_changed`'s own swath-select/highlight), and give
+        it to the active layer's tool when that tool reads a line, which runs on it."""
+        self._on_transect_send_requested(self._transect_panel.add_record(a, b))
 
     def _on_transect_records_changed(self, records: list) -> None:
         """Every add/delete/undo/visibility/buffer edit -- keep ``Project.transects`` (the LIVE
