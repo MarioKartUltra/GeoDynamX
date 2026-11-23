@@ -196,15 +196,65 @@ class CurveOnly(LineTool):
         return {"r": np.arange(8.0), "L": np.arange(8.0) ** 2, "_shape": (64, 56)}
 
 
+class PointTool(CurveOnly):
+    """A stand-in for a tool that reads a pixel: the two knobs a click on the map fills."""
+
+    name = "point_tool"
+    label = "Point tool"
+    point_params = ("px", "py")
+    params = (Param("px", ParamKind.INT, default=-1, min=-1, max=10 ** 6),
+              Param("py", ParamKind.INT, default=-1, min=-1, max=10 ** 6))
+
+    def compute(self, field, params: dict, *, progress=None) -> dict:
+        return {"r": np.arange(8.0), "L": np.arange(8.0), "pixel": (params["px"], params["py"]), "_shape": (64, 56)}
+
+
+class PlainCurve(CurveOnly):
+    """A curve-only tool that joins the layer's chain where it is dropped."""
+
+    name = "plain_curve"
+    label = "Plain curve"
+    role = None
+
+
+class PointStage:
+    """A stand-in for a field stage that reads a pixel: the field with that pixel's value taken off."""
+
+    name = "point_stage"
+    label = "Point stage"
+    families = ("Labs",)
+    consumes = ((FIELD,),)
+    produces = (FIELD,)
+    field_stage = True
+    point_params = ("px", "py")
+    params = PointTool.params
+
+    def compute(self, field, params: dict, *, progress=None):
+        import dataclasses
+
+        values = np.asarray(field.values, dtype=np.float64)
+        return dataclasses.replace(field, values=values - values[max(params["py"], 0), max(params["px"], 0)],
+                                   name=f"{field.name}+point{params['px']}_{params['py']}")
+
+    def reading(self, result, params: dict) -> str:
+        name = getattr(result, "name", "")
+        return f"pixel {name.split('+point')[1]}" if "+point" in name else ""
+
+    cache_key = LineTool.cache_key
+
+
 @pytest.fixture
 def window(qtbot, clean_registry):
-    """A main window showing a field, with the two stand-in tools registered and auto-run on."""
+    """A main window showing a field, with the stand-in tools registered and auto-run on."""
     from conftest import make_field
     from dynamix.model.device import register_device
     from dynamix.shell.main_window import MainWindow
 
     register_device(LineTool())
     register_device(CurveOnly())
+    register_device(PointTool())
+    register_device(PointStage())
+    register_device(PlainCurve())
     win = MainWindow(steps=())
     qtbot.addWidget(win)
     win._auto_run_action.setChecked(True)
@@ -285,3 +335,57 @@ def test_the_transect_panel_sends_its_line_to_a_tool_that_reads_one(window, qtbo
     assert win._active_result["recurrence"]["line"] == ((3.0, 4.5), (41.25, 30.0))
     assert win.strips.strip(0).controls["ax"].isEnabled()           # the end-point knobs came alive
     assert isinstance(win.strips.strip(0), QtWidgets.QWidget)
+
+
+def test_a_click_on_the_map_moves_the_pixel_of_a_tool_that_reads_one(window, qtbot):
+    win = window
+    win.canvas.pixelClicked.emit(12.4, 7.6)                         # no tool reads a pixel: nothing happens
+    assert win.layer.layer_id not in win._pending_layers and win._thread is None
+    win.land("point_tool")
+    assert win._active_result["pixel"] == (-1, -1)
+    win.canvas.pixelClicked.emit(12.4, 7.6)
+    win.settle()
+    assert win._active_result["pixel"] == (12, 8) and win._params[-1]["px"] == 12
+    assert win.strips.strip(len(win._names) - 1).controls["py"]._value == 8
+    win.canvas.pixelClicked.emit(-3.0, 5.0)                         # off the field
+    assert win._params[-1]["px"] == 12 and win.layer.layer_id not in win._pending_layers
+    win._auto_run_action.setChecked(False)
+    win.canvas.pixelClicked.emit(20.0, 21.0)                        # a click is its own Run
+    win.settle()
+    assert win._active_result["pixel"] == (20, 21)
+
+
+def test_a_click_reaches_a_pixel_reading_stage_ahead_of_the_layers_last_tool(window, qtbot):
+    from conftest import make_field
+    from dynamix.shell.main_window import MainWindow
+
+    win = MainWindow(steps=(("point_stage", {}), ("plain_curve", {})))
+    qtbot.addWidget(win)
+    win._auto_run_action.setChecked(True)
+    win.show()
+    win.load_field(make_field(), "mem:y")
+    qtbot.waitUntil(lambda: win._thread is None and bool(win._active_result), timeout=60000)
+    assert win._names == ["point_stage", "plain_curve"]
+    win.canvas.pixelClicked.emit(30.2, 40.9)
+    qtbot.waitUntil(lambda: win._thread is None and win.layer.layer_id not in win._pending_layers, timeout=60000)
+    assert (win._params[0]["px"], win._params[0]["py"]) == (30, 41) and "px" not in win._params[1]
+    assert win.strips.strip(0).controls["px"]._value == 30
+
+
+def test_a_click_moves_the_pixel_of_a_stage_that_is_the_layers_only_tool(window, qtbot):
+    win = window
+    win.add_device("point_stage")
+    win.settle()
+    win.canvas.pixelClicked.emit(30.2, 40.9)
+    win.settle()
+    assert (win._params[0]["px"], win._params[0]["py"]) == (30, 41)
+    assert win._active_field[1].name.endswith("+point30_41")
+    assert win.strips.strip(0).reading_label.text() == "pixel 30_41"         # the stage's own reading, on its strip
+
+
+def test_a_stage_that_ends_a_chain_shows_its_own_reading(window, qtbot):
+    win = window
+    win.add_device("binarize")
+    win.settle()
+    assert win._names == ["binarize"] and win._active_field is not None
+    assert win.strips.strip(0).reading_label.text().startswith("divide ")

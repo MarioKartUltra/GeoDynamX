@@ -808,6 +808,10 @@ class Canvas(pg.GraphicsLayoutWidget):
     #: itself has no idea what a group is.
     chainPicked = QtCore.Signal(object, bool)
 
+    #: A plain click in click mode that picked no chain: ``(x, y)`` in the drawn result's own
+    #: sample grid (:meth:`result_xy`). The window gives it to a tool that reads a pixel.
+    pixelClicked = QtCore.Signal(float, float)
+
     #: A lasso capture finished (either the pre-existing ⌥-shortcut in click mode, or a plain
     #: drag while :attr:`_selection_mode` is ``"lasso"``): every chain index
     #: :func:`dynamix.core.chain_pick.chains_in_polygon` found enclosed, possibly empty, plus
@@ -2691,8 +2695,11 @@ a bounded gather of at most :attr:`draw_cap` chains per
                     self._handle_transect_click(xy)
                 else:
                     max_dist = self._pick_radius_data(_PICK_MAX_DIST_PX)
-                    self.chainPicked.emit(pick_chain(self._pick_chains or [], self.result_xy(xy),
-                                                     max_dist / self._display_pitch[1]), shift)
+                    where = self.result_xy(xy)
+                    picked = pick_chain(self._pick_chains or [], where, max_dist / self._display_pitch[1])
+                    self.chainPicked.emit(picked, shift)
+                    if picked is None and not shift:
+                        self.pixelClicked.emit(*where)
         super().mouseReleaseEvent(event)
 
     def set_field(self, field, max_dim: int = _DEFAULT_MAX_DIM, display_origin=None,

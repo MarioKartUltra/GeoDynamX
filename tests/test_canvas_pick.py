@@ -84,6 +84,27 @@ def test_shift_click_emits_shift_true(qtbot, canvas):
     assert sig.args == [0, True]
 
 
+def test_a_plain_click_that_picks_no_chain_emits_its_pixel(qtbot, canvas):
+    canvas.set_pick_chains(CHAINS)
+    seen = []
+    canvas.pixelClicked.connect(lambda x, y: seen.append((x, y)))
+    none, shift = QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.KeyboardModifier.ShiftModifier
+
+    def click(dx, dy, modifiers=none):
+        at = _screen_xy(canvas, dx, dy)
+        canvas.mousePressEvent(_press(at, modifiers))
+        canvas.mouseReleaseEvent(_release(at, modifiers))
+
+    click(25.0, 31.0)                              # far from every chain
+    assert len(seen) == 1 and seen[0] == pytest.approx((25.0, 31.0), abs=0.2)
+    click(11.0, 5.0)                               # on chain 0: a pick, no pixel
+    click(25.0, 31.0, shift)                       # a shift-click extends a selection, no pixel
+    assert len(seen) == 1
+    canvas.set_selection_mode("transect")
+    click(25.0, 31.0)                              # a transect's vertex, no pixel
+    assert len(seen) == 1
+
+
 def test_a_far_click_emits_none(qtbot, canvas):
     canvas.set_pick_chains(CHAINS)
     x, y = _screen_xy(canvas, 25.0, 25.0)          # far from every chain

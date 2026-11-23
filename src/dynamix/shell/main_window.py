@@ -1603,6 +1603,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # while it is the visible page of `_center_stack` (index 0, "raster"), so a pick can
         # never arrive while another view is showing in the first place.
         self.canvas.chainPicked.connect(self._on_canvas_chain_picked)
+        self.canvas.pixelClicked.connect(self._on_canvas_pixel_clicked)
         self.canvas.chainsLassoed.connect(self._on_canvas_chains_lassoed)
         self.canvas.maskDrawn.connect(self._on_mask_drawn)
         self.canvas.chainsBoxed.connect(self._on_canvas_chains_boxed)
@@ -4428,14 +4429,38 @@ both ``Canvas`` signals report the
             return None
         return (len(self._names) - 1, device) if getattr(device, "line_params", None) else None
 
-    def _set_tool_params(self, values: dict) -> None:
-        """A tool window's gesture: write ``values`` into the knobs of the active layer's last
-        tool and run it. All but the last go in quietly, the last through the knob's own edit
-        path, so the chain is rebuilt and dispatched once; under manual run the gesture is its
-        own Run."""
+    def _point_tool(self):
+        """``(step index, device)`` of the active layer's last tool that reads a pixel (it
+        declares ``point_params``, the two knobs of a pixel), else None."""
+        if self.layer is None:
+            return None
+        for step in range(len(self._names) - 1, -1, -1):
+            try:
+                device = get_device(self._names[step])
+            except KeyError:
+                continue
+            if getattr(device, "point_params", None):
+                return step, device
+        return None
+
+    def _on_canvas_pixel_clicked(self, x: float, y: float) -> None:
+        """A click on the map that picked nothing: the pixel of the active layer's tool that
+        reads one, which runs on it. A click off the field's first row or column is passed over."""
+        tool = self._point_tool()
+        if tool is None or x < -0.5 or y < -0.5:
+            return
+        step, device = tool
+        self._set_tool_params(dict(zip(device.point_params, (int(round(x)), int(round(y))))), step=step)
+
+    def _set_tool_params(self, values: dict, step: "int | None" = None) -> None:
+        """A gesture outside the rack (a mark dragged in a tool's window, a click on the map):
+        write ``values`` into the knobs of the active layer's tool at ``step`` (its last tool by
+        default) and run it. All but the last go in quietly, the last through the knob's own
+        edit path, so the chain is rebuilt and dispatched once; under manual run the gesture is
+        its own Run."""
         if self.layer is None or not self._names:
             return
-        step = len(self._names) - 1
+        step = len(self._names) - 1 if step is None else step
         known = {p.name for p in get_device(self._names[step]).params}
         items = [(name, value) for name, value in values.items() if name in known]
         if not items:
@@ -5161,6 +5186,7 @@ both ``Canvas`` signals report the
         values = np.asarray(result.values)
         self._holder_raster_ref = (id(values), values)   # the next result lands the dataset back
         self._active_field = (self.layer.layer_id if self.layer is not None else None, result)
+        self._show_stage_reading(result)
         self._apply_raster_visibility(showing_product=True)
         self._to_map_live()
         self._sync_composite_panel(result)
@@ -9471,6 +9497,18 @@ both ``Canvas`` signals report the
         for i, state in zip(enabled, states):
             out[i] = state
         return out
+
+    def _show_stage_reading(self, produced) -> None:
+        """A chain that ends on a field stage shows the field it produced: the stage's own
+        reading of that field (the stamp it left there) takes its strip, as an analyzer's
+        reading of its result does."""
+        enabled = [i for i in range(len(self._names)) if not self._bypassed[i]]
+        if self.strips is None or not enabled:
+            return
+        reading = getattr(get_device(self._names[enabled[-1]]), "reading", None)
+        text = reading(produced, self._params[enabled[-1]]) if callable(reading) else ""
+        if text:
+            self.strips.strip(enabled[-1]).set_reading(text)
 
     def _update_readings(self, renderable) -> None:
         """Every strip's state and reading, from the result that just landed.
