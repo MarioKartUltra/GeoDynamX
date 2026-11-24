@@ -210,6 +210,24 @@ class PointTool(CurveOnly):
                 "_shape": tuple(np.shape(field.values)[:2])}
 
 
+class AskingTool(CurveOnly):
+    """A stand-in for a tool that names what a run will take: a question above 5 units of
+    ``size``, on the pixels it is to run on."""
+
+    name = "asking_tool"
+    label = "Asking tool"
+    params = (Param("size", ParamKind.INT, default=1, min=1, max=100),
+              Param("other", ParamKind.INT, default=0, min=0, max=9))
+
+    def confirm(self, shape, params: dict):
+        size = int(params["size"])
+        return f"{size} units on {shape[1]} × {shape[0]} pixels. Continue?" if size > 5 else None
+
+    def compute(self, field, params: dict, *, progress=None) -> dict:
+        return {"r": np.arange(8.0), "L": np.arange(8.0), "size": params["size"],
+                "_shape": tuple(np.shape(field.values)[:2])}
+
+
 class PlainCurve(CurveOnly):
     """A curve-only tool that joins the layer's chain where it is dropped."""
 
@@ -256,6 +274,7 @@ def window(qtbot, clean_registry):
     register_device(PointTool())
     register_device(PointStage())
     register_device(PlainCurve())
+    register_device(AskingTool())
     win = MainWindow(steps=())
     qtbot.addWidget(win)
     win._auto_run_action.setChecked(True)
@@ -463,3 +482,65 @@ def test_a_line_drawn_across_a_saved_region_is_given_in_the_regions_pixels(windo
     win.canvas.transectDrawn.emit((10 + 3.0, 8 + 4.5), (10 + 30.25, 8 + 30.0))
     win.settle()
     assert [win._params[0][k] for k in ("ax", "ay", "bx", "by")] == [3.0, 4.5, 30.25, 30.0]
+
+
+def test_a_tool_that_names_what_a_run_will_take_is_asked_at_the_edit(window, qtbot, monkeypatch):
+    """A knob edit that changes the tool's question is put to the user first; a No puts the knob
+    back and nothing runs, a Yes is the edit, and the same answer is never asked twice."""
+    import dynamix.shell.main_window as mw
+
+    win = window
+    win.land("asking_tool")
+    step = len(win._names) - 1
+    box = win.strips.strip(step)
+    ny, nx = win.field.values.shape[:2]
+    asked, answer = [], [QtWidgets.QMessageBox.No]
+    monkeypatch.setattr(mw.QtWidgets.QMessageBox, "question",
+                        lambda parent, title, text, *rest: (asked.append((title, text)), answer[0])[1])
+    box._on_control_changed("size", 4)                              # nothing to ask
+    win.settle()
+    assert asked == [] and win._active_result["size"] == 4
+    box._on_control_changed("size", 50)
+    assert asked == [("Asking tool", f"50 units on {nx} × {ny} pixels. Continue?")]
+    assert win._params[step]["size"] == 4 and box._params["size"] == 4 and box.controls["size"]._value == 4
+    assert win._thread is None and win.layer.layer_id not in win._pending_layers
+    assert win._active_result["size"] == 4 and win.layer.chain.steps[-1].params["size"] == 4
+    answer[0] = QtWidgets.QMessageBox.Yes
+    box._on_control_changed("size", 50)
+    win.settle()
+    assert len(asked) == 2 and win._active_result["size"] == 50
+    box._on_control_changed("other", 3)                             # the question has not changed
+    win.settle()
+    assert len(asked) == 2 and win._params[step]["other"] == 3
+    box._on_control_changed("size", 60)                             # a new size is a new question
+    win.settle()
+    assert asked[2:] == [("Asking tool", f"60 units on {nx} × {ny} pixels. Continue?")]
+    assert win._active_result["size"] == 60
+
+
+def test_the_question_counts_the_pixels_of_the_region_the_tool_runs_on(window, qtbot, monkeypatch):
+    import dynamix.shell.main_window as mw
+
+    win = window
+    fork_region(win, monkeypatch)
+    win.land("asking_tool")
+    asked = []
+    monkeypatch.setattr(mw.QtWidgets.QMessageBox, "question",
+                        lambda parent, title, text, *rest: (asked.append(text), QtWidgets.QMessageBox.Yes)[1])
+    win.strips.strip(len(win._names) - 1)._on_control_changed("size", 9)
+    win.settle()
+    assert asked == ["9 units on 36 × 40 pixels. Continue?"]
+
+
+def test_the_question_counts_the_pixels_of_a_saved_region(window, qtbot, monkeypatch):
+    import dynamix.shell.main_window as mw
+
+    win = window
+    win._on_roi_save(dict(REGION))
+    win.land("asking_tool")
+    asked = []
+    monkeypatch.setattr(mw.QtWidgets.QMessageBox, "question",
+                        lambda parent, title, text, *rest: (asked.append(text), QtWidgets.QMessageBox.Yes)[1])
+    win.strips.strip(len(win._names) - 1)._on_control_changed("size", 9)
+    win.settle()
+    assert asked == ["9 units on 36 × 40 pixels. Continue?"] and win._active_result["size"] == 9

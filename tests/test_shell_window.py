@@ -2199,6 +2199,37 @@ def test_the_theme_submenu_lists_bundled_and_user_themes_and_applies_a_pick(qtbo
         apply_theme(QtWidgets.QApplication.instance(), RESTRAINED_DARK)
 
 
+def test_a_theme_pick_dresses_the_map_and_the_vector_scene_too(qtbot, stub_devices, tmp_path, monkeypatch):
+    """One pick turns the three views: the Map view (once built) wears the theme and the Vector
+    scene's background becomes the theme's surround, kept with the view options, where
+    View… ▸ Background… changes it afterwards; the other view options stay."""
+    from PySide6 import QtWidgets
+
+    from dynamix.shell.main_window import MainWindow
+    from dynamix.shell.settings import load_settings, update_settings
+    from dynamix.shell.theme import RESTRAINED_DARK, apply_theme, current
+
+    update_settings(view_options={"graticule": True, "map_scale_bar": [-30.0, -40.0]})
+    win = MainWindow(steps=STUB_CHAIN)
+    qtbot.addWidget(win)
+    win._ensure_map_view()
+    seen = []
+    win._arrangement = type("Scene", (), {"set_background": lambda self, colour: seen.append(colour)})()
+    menu = _theme_menu(win)
+    menu.aboutToShow.emit()
+    try:
+        next(a for a in menu.actions() if a.text() == "light").trigger()
+        surround = current().surround
+        assert current().name == "light" and win.map_view.plot.backgroundBrush().color().name() == surround
+        assert win.canvas.backgroundBrush().color().name() == surround and seen == [surround]
+        options = load_settings().view_options
+        assert options["background"] == surround and options["graticule"] is True
+        assert options["map_scale_bar"] == [-30.0, -40.0]
+    finally:
+        win._arrangement = None
+        apply_theme(QtWidgets.QApplication.instance(), RESTRAINED_DARK)
+
+
 def test_the_theme_named_in_settings_is_watched_from_launch(qtbot, stub_devices, tmp_path, monkeypatch):
     import json
 

@@ -14,7 +14,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from dynamix.shell.canvas import ANALYZER_COLOR
-from dynamix.shell.theme import RESTRAINED_DARK
+from dynamix.shell.theme import RESTRAINED_DARK, current
 from dynamix.shell.units import UNIT_CHOICES
 
 CURVE_HEIGHT_PX = 28.0          # the curve's smallest peak-to-peak excursion on screen
@@ -380,6 +380,12 @@ class DraggableScaleBar(_Drag, _Styled, pg.ScaleBar):
         self._init_drag(corner, offset)
         self._init_style(DEFAULT_SCALE_STYLE)
         self._apply_style()
+
+    def colour(self) -> QtGui.QColor:
+        """The bar's colour: the user's own pick from its menu, or the theme's ``scale_bar``
+        role while the style still carries the default."""
+        colour = self._style["color"]
+        return QtGui.QColor(current().scale_bar if colour == DEFAULT_SCALE_STYLE["color"] else colour)
 
     def _apply_style(self) -> None:
         colour = self.colour()

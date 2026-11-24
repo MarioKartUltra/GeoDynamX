@@ -16,7 +16,7 @@ from dynamix.geo.placement import field_crs, image_transform, reproject_for_disp
 from dynamix.shell.units import _SI, _SI_NAME, in_units
 from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR, _arrow_segments,
                                   hline_polylines, lod_stride, nice_round_scalebar)
-from dynamix.shell.theme import RESTRAINED_DARK
+from dynamix.shell.theme import current
 
 #: Overlay palette of the map view: a derived dataset's outline and a reference layer's lines say
 #: what they ARE, so they are RGB tuples (data identity, the canvas convention), never chrome.
@@ -171,6 +171,28 @@ class MapView(QtWidgets.QWidget):
         #: distance bar.
         self.wavelet_bar = WaveletBar(offset=(-110.0, -60.0))
         self.wavelet_bar.setParentItem(self.view)
+        self.apply_theme_roles()
+
+    def apply_theme_roles(self) -> None:
+        """Wear the theme the application wears now (:func:`dynamix.shell.theme.current`): the
+        surround behind the layers, the axes in the inks, the distance bar while its style still
+        carries the default, and the pens drawn in a role (the excluded chains, the picked ones),
+        each keeping its width and style. The window calls this after ``apply_theme`` on a
+        Settings ▸ Theme pick and on a watched-file reload. The data colours never move."""
+        t = current()
+        self.plot.setBackground(t.surround)
+        for side in ("left", "bottom", "right", "top"):
+            axis = self.plot.getAxis(side)
+            axis.setPen(t.ink_muted)
+            axis.setTextPen(t.ink)
+        self.scale_bar.set_style({})
+        for items in self._vectors.values():
+            for item in items:
+                role = getattr(item, "theme_role", None)
+                if role:
+                    pen = pg.mkPen(item.opts["pen"])
+                    pen.setColor(pg.mkColor(getattr(t, role)))
+                    item.setPen(pen)
 
     def set_map_crs(self, crs) -> None:
         self._crs = str(crs) if crs else None
@@ -711,8 +733,9 @@ class MapView(QtWidgets.QWidget):
         if items is None:
             items = (pg.PlotDataItem(connect="finite"),
                      pg.PlotDataItem(connect="finite",
-                                     pen=pg.mkPen(RESTRAINED_DARK.ink_muted, style=QtCore.Qt.DashLine)),
-                     pg.PlotDataItem(connect="finite", pen=pg.mkPen(RESTRAINED_DARK.selection_accent, width=2)))
+                                     pen=pg.mkPen(current().ink_muted, style=QtCore.Qt.DashLine)),
+                     pg.PlotDataItem(connect="finite", pen=pg.mkPen(current().selection_accent, width=2)))
+            items[1].theme_role, items[2].theme_role = "ink_muted", "selection_accent"
             for it in items:
                 self.view.addItem(it)
             self._vectors[row_id] = items

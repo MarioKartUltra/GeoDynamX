@@ -611,3 +611,51 @@ def test_a_plain_image_draws_its_rows_downward_and_a_georeferenced_field_keeps_t
     v.show_stack([(Row("src:a", "raster"), True, 1.0)],
                  lambda rid: RowContent("raster", field=_utm(), style=STYLE))
     assert not v.view.yInverted()
+
+
+def test_the_map_wears_the_theme(qtbot):
+    """The surround behind the layers, the axes, the distance bar and the two pens that follow a
+    role take the theme at construction and on a live change (``apply_theme_roles``, which the
+    window calls on a pick and on a watched-file reload); each pen keeps its width and style, a
+    bar colour picked from the bar's menu stays, and the data colours never move."""
+    from PySide6 import QtCore, QtWidgets
+
+    import pyqtgraph as pg
+
+    from dynamix.shell.theme import RESTRAINED_DARK, apply_theme, load_theme
+
+    app = QtWidgets.QApplication.instance()
+    v = _view(qtbot)
+    content = lambda rid: RowContent("chains", result=_ext_result(), scale_idx=0, grid_field=_utm())
+    v.show_stack([(Row("chn:1", "chains"), True, 1.0)], content)
+    trail, ghosts, picked = v._vectors["chn:1"]
+    data = pg.mkPen(trail.opts["pen"]).color().getRgb()[:3]
+    assert v.plot.backgroundBrush().color().name() == RESTRAINED_DARK.surround
+    assert v.scale_bar.colour().name() == RESTRAINED_DARK.scale_bar
+    light = load_theme("light")
+    try:
+        apply_theme(app, light)
+        v.apply_theme_roles()
+        assert v.plot.backgroundBrush().color().name() == light.surround
+        for side in ("left", "bottom"):
+            assert v.plot.getAxis(side).textPen().color().name() == light.ink
+            assert v.plot.getAxis(side).pen().color().name() == light.ink_muted
+        assert v.scale_bar.colour().name() == light.scale_bar
+        assert v.scale_bar.bar.pen().color().name() == light.scale_bar
+        assert ghosts.opts["pen"].color().name() == light.ink_muted
+        assert ghosts.opts["pen"].style() == QtCore.Qt.PenStyle.DashLine
+        assert picked.opts["pen"].color().name() == light.selection_accent and picked.opts["pen"].widthF() == 2.0
+        assert pg.mkPen(trail.opts["pen"]).color().getRgb()[:3] == data       # the chains' own colour stays
+        fresh = _view(qtbot)                                    # built under the light theme
+        fresh.show_stack([(Row("chn:1", "chains"), True, 1.0)], content)
+        assert fresh.plot.backgroundBrush().color().name() == light.surround
+        assert fresh._vectors["chn:1"][1].opts["pen"].color().name() == light.ink_muted
+        assert fresh.scale_bar.colour().name() == light.scale_bar
+        v.scale_bar.set_style({"color": "#123456"})
+        apply_theme(app, RESTRAINED_DARK)
+        v.apply_theme_roles()
+        assert v.scale_bar.colour().name() == "#123456"         # the user's pick stays
+        assert v.plot.backgroundBrush().color().name() == RESTRAINED_DARK.surround
+        assert ghosts.opts["pen"].color().name() == RESTRAINED_DARK.ink_muted
+    finally:
+        apply_theme(app, RESTRAINED_DARK)

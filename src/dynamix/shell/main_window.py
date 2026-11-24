@@ -5755,11 +5755,24 @@ both ``Canvas`` signals report the
             self._notify(f"theme {name!r}: {exc}", "status")
             return
         apply_theme(QtWidgets.QApplication.instance(), theme)
-        self.canvas.apply_theme_roles()
+        self._dress_views(theme)
         update_settings(theme=name)
         if self._theme_watcher.files():
             self._theme_watcher.removePaths(self._theme_watcher.files())
         self._theme_watcher.addPath(str(path))
+
+    def _dress_views(self, theme) -> None:
+        """The three views in ``theme``: the Raster canvas's chrome, the Map view once it is
+        built, and the Vector scene's background, which becomes the theme's surround and is
+        kept with the view options, where View… ▸ Background… changes it afterwards."""
+        self.canvas.apply_theme_roles()
+        if self.map_view is not None:
+            self.map_view.apply_theme_roles()
+        update_settings(view_options={**load_settings().view_options, "background": theme.surround})
+        if self._arrangement is not None:
+            self._arrangement.set_background(theme.surround)
+        if self._view_dialog is not None:
+            self._view_dialog.show_background(theme.surround)
 
     def _on_theme_file_changed(self, path: str) -> None:
         """The watched theme file changed: re-apply it (a file that no longer validates is
@@ -5771,7 +5784,7 @@ both ``Canvas`` signals report the
             self._notify(f"theme file: {exc}", "status")
         else:
             apply_theme(QtWidgets.QApplication.instance(), theme)
-            self.canvas.apply_theme_roles()
+            self._dress_views(theme)
             self.themeReloaded.emit(theme.name)
         if path not in self._theme_watcher.files() and Path(path).exists():
             self._theme_watcher.addPath(path)
@@ -8837,6 +8850,8 @@ both ``Canvas`` signals report the
         if notice is not None:
             self.strips._show_warning(notice)
             return
+        if not self._edit_confirmed(step_index, name, value):
+            return
         self._params[step_index][name] = value
         if self._inspected_step == step_index:
             self._device_panel.set_values(self._params[step_index])
@@ -8883,6 +8898,40 @@ both ``Canvas`` signals report the
         else:
             self._reresolve()
         self._sync_recon_section()
+
+    def _run_shape(self) -> "tuple[int, int] | None":
+        """``(rows, columns)`` of what the active layer's tools run on: its region, or its field."""
+        window = self.layer.tags.get("roi.window") if self.layer is not None else None
+        if window:
+            _row, _col, h, w = (int(v) for v in window.split(","))
+            return h, w
+        return None if self.field is None else tuple(int(n) for n in np.shape(self.field.values)[:2])
+
+    def _edit_confirmed(self, step: int, name: str, value) -> bool:
+        """A tool that names what a run will take (``confirm(shape, params)``: a question, or
+        None where there is nothing to ask) is asked when a knob edit changes its question. A No
+        puts the knob back and the edit is dropped; the same question is not asked twice."""
+        device = get_device(self._names[step])
+        ask = getattr(device, "confirm", None)
+        shape = self._run_shape() if ask is not None else None
+        if shape is None:
+            return True
+        old = self._params[step]
+        question = ask(shape, {**old, name: value})
+        if not question or question == ask(shape, old):
+            return True
+        buttons = QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No
+        if QtWidgets.QMessageBox.question(self, label_of(device), question, buttons,
+                                          QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes:
+            return True
+        box = self.strips.strip(step)
+        box._params[name] = old.get(name)
+        control = box.controls.get(name)
+        if control is not None:
+            control.set_value(old.get(name))
+        if self._inspected_step == step:
+            self._device_panel.set_values(old)
+        return False
 
     def _on_chain_edited(self, descriptors) -> None:
         """A drag-drop assembly gesture landed: rebuild ``_names``/``_params``/``_bypassed``/

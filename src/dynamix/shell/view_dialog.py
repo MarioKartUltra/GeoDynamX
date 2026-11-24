@@ -422,6 +422,12 @@ class ViewDialog(QtWidgets.QDialog):
         self._view.set_background(picked)
         update_settings(view_options=dict(self._opts))
 
+    def show_background(self, colour: str) -> None:
+        """The background the scene was given from outside the dialog (a theme pick): the
+        dialog's own copy and its swatch follow, so its next write keeps it."""
+        self._opts["background"] = colour
+        self._update_background_swatch()
+
     def _update_background_swatch(self) -> None:
         self._background_button.setStyleSheet(f"background-color: {self._opts['background']};")
 
