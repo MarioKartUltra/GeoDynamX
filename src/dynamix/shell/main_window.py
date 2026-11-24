@@ -724,6 +724,11 @@ def _composite_without_band(raw: str, k: int) -> dict:
 #: ``max_dim``). Module-level so a test can force a stride on a small field.
 _PREVIEW_MAX_DIM = 512
 
+#: A stage preview's decimation budget, the canvas's own: the preview holds every sample the
+#: canvas draws of the full raster, so a thin feature the landed raster shows is in it too.
+#: Module-level so a test can force a stride on a small field.
+_STAGE_PREVIEW_MAX_DIM = 2048
+
 
 def _roi_display_field(result, raster, field, name):
     """A derived raster of an ROI RESULT as its own display field: the
@@ -2859,9 +2864,17 @@ off / z from this layer's own values / z from another loaded
             recon = br.reconstruct(h_lo, h_hi).astype(np.float64)
             s = br.stride
             label = "band"
-        roi_field = (_roi_display_field(result, recon, self.field,
-                                        f"{self.layer.name}·{label}[{h_lo:.2f},{h_hi:.2f})")
-                     if roi_vals is not None else None)
+        self._show_preview_raster(recon, s, f"{label}[{h_lo:.2f},{h_hi:.2f})", np.asarray(h_map).shape,
+                                  region=result if roi_vals is not None else None)
+
+    def _show_preview_raster(self, raster, stride: int, label: str, full_shape, *, region=None) -> None:
+        """A decimated preview on the canvas in place of the raster on show: ``raster`` holds
+        every ``stride``-th sample of a raster of ``full_shape``, on the field's grid or, given a
+        region's result as ``region``, on that region. The Map and the Vector drape follow, and
+        ``_holder_raster_ref`` is cleared so the next real landing repaints at full resolution."""
+        s = int(stride)
+        roi_field = (_roi_display_field(region, raster, self.field, f"{self.layer.name}·{label}")
+                     if region is not None else None)
         # A strided preview holds sample k at pixel k*s of the raster it previews. The canvas
         # pins an image to ``samples x display_stride`` file pixels and centres each block on
         # its sample under ``display_anchor`` "sample" (the same stamps the per-level strided
@@ -2869,7 +2882,7 @@ off / z from this layer's own values / z from another loaded
         # ROI's origin. ``full_dims`` is the previewed raster's own shape, so ``native_shape``
         # reads the ROI (or field) the preview covers.
         stamp = ({"display_stride": s, "display_anchor": "sample",
-                  "full_dims": tuple(int(n) for n in np.asarray(h_map).shape)}
+                  "full_dims": tuple(int(n) for n in full_shape)}
                  if s > 1 else {})
         if roi_field is not None:
             derived = dataclasses.replace(roi_field, x_axis=roi_field.x_axis[::s],
@@ -2877,12 +2890,12 @@ off / z from this layer's own values / z from another loaded
                                           provenance={**roi_field.provenance, **stamp})
         else:
             derived = dataclasses.replace(
-                self.field, values=np.asarray(recon, dtype=np.float64),
+                self.field, values=np.asarray(raster, dtype=np.float64),
                 x_axis=np.asarray(self.field.x_axis)[::s],
                 y_axis=np.asarray(self.field.y_axis)[::s],
-                name=f"{self.field.name}·{label}[{h_lo:.2f},{h_hi:.2f})",
+                name=f"{self.field.name}·{label}",
                 provenance={**(getattr(self.field, "provenance", None) or {}), **stamp})
-        self.canvas.set_field(derived)              # in place of the dataset, as the h-map it previews
+        self.canvas.set_field(derived)              # in place of the dataset, as the raster it previews
         self._apply_raster_visibility(showing_product=True)
         self._holder_raster_ref = None
         # The Map places a stride preview by its sample axes: block k centred on its sample.
@@ -2894,9 +2907,49 @@ off / z from this layer's own values / z from another loaded
         # swap the drape's scalars in place, or say honestly why not (hillshade bakes RGBA).
         if self._center_view != "raster" and self._arrangement is not None \
                 and self.layer is not None:
-            if not self._arrangement.preview_raster_values(self.layer.layer_id, recon, s):
+            if not self._arrangement.preview_raster_values(self.layer.layer_id, raster, s):
                 self._notify("live preview drawn on the Raster tab (this Vector drape is "
                              "hillshade-baked; Apply/Reconstruct update it)", "status")
+
+    def _show_stage_preview(self, step: int) -> None:
+        """What a field stage will make of its input (the stage's ``sketch``), drawn the moment
+        one of its knobs moves and ahead of the run behind it: decimated as the band preview is
+        and computed here, from the field the cache holds for the stage, or from a region's own
+        values where the stage comes first on a region. Nothing is drawn where that input is not
+        at hand or sits on another grid than the layer's field."""
+        from types import SimpleNamespace
+
+        from dynamix.engine.resolve import cached_input
+
+        if (self.field is None or not self.layer.visible or self._bypassed[step]
+                or self._is_point_layer(self.layer)):
+            return
+        device = get_device(self._names[step])
+        prior = [DeviceRef(self._names[k], dict(self._params[k])) for k in range(step)
+                 if not self._bypassed[k]]
+        window, region = self.layer.tags.get("roi.window"), None
+        if window:
+            # A region's stage reads the region's own pixels, which the region's result carries.
+            result = self._active_result if isinstance(self._active_result, dict) else {}
+            values, roi = result.get("_roi_values"), (result.get("_roi") or {}).get("roi")
+            if (values is None or result.get("_roi_axes") is None or roi is None
+                    or [int(v) for v in roi] != [int(v) for v in window.split(",")]
+                    or any(is_transform(get_device(ref.device)) for ref in prior)):
+                return
+            source, region = SimpleNamespace(values=values, provenance=self.field.provenance), result
+            full = tuple(np.shape(values)[:2])
+        else:
+            dataset = self._fields.get(self.layer.layer_id, self.field)
+            source = cached_input(self.layer, dataset, self.cache, prior)
+            full = tuple(np.shape(self.field.values)[:2])
+            if source is None or tuple(np.shape(source.values)[:2]) != full:
+                return
+        s = max(1, -(-max(full) // _STAGE_PREVIEW_MAX_DIM))
+        try:
+            raster = device.sketch(source, validate_params(device, self._params[step]), stride=s)
+        except (KeyError, ValueError):
+            return                              # the run reports what is wrong with the knobs
+        self._show_preview_raster(raster, s, label_of(device), full, region=region)
 
     def _on_band_reconstruct_requested(self, h_lo: float, h_hi: float,
                                        min_island: int = 0) -> None:
@@ -8897,6 +8950,8 @@ both ``Canvas`` signals report the
                 self._mark_transforms_pending()
         else:
             self._reresolve()
+        if hasattr(device, "sketch") and not view_only:
+            self._show_stage_preview(step_index)
         self._sync_recon_section()
 
     def _run_shape(self) -> "tuple[int, int] | None":

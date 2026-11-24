@@ -111,6 +111,16 @@ class Binarize:
                 prov[f"binarize_{key}"] = prov.pop(key)
         return dataclasses.replace(field, values=labels, name=f"{field.name}+binarize{tag}", provenance=prov)
 
+    def sketch(self, field, params: dict, stride: int = 1) -> np.ndarray:
+        """The labels a run makes of ``field``, at every ``stride``-th sample: the divides found on
+        the whole field as a run finds them. What the window draws while a knob moves."""
+        from dynamix.devices.inpaint import _target_band
+
+        values, _band = _target_band(field, params, self.name)
+        divides, _how = self.divides_for(values, params)
+        return phases.binarize(values[::stride, ::stride], divides,
+                               high_is_one=bool(params.get("high_is_one", True)))
+
     def reading(self, result, params: dict) -> str:
         stamp = (getattr(result, "provenance", None) or {}).get("binarize") if result is not None else None
         if not stamp:
