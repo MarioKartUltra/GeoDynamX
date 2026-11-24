@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Abraham Joseph Okayli Masaryk
 """The n-point statistics of a two-phase (or n-phase) label field, after Torquato, Random
-Heterogeneous Materials (Springer 2002), chapters 2 and 3; two dimensions throughout.
+Heterogeneous Materials (Springer 2002), chapters 2 and 3, and of a field's own values; two
+dimensions throughout.
 
 A label field holds integer phases 0 … k − 1 and NaN where it is invalid; an invalid pixel takes
 part in no pair. The two-point probability function S₂(r) of a phase is the autocorrelation of its
@@ -9,8 +10,10 @@ indicator, in a periodic estimator (the image a torus) and an aperiodic one (zer
 normalised by the pairs the image holds). From S₂ follow the autocovariance χ = S₂ − φ², its 1/e and
 integral lengths and the specific surface. The chord-length distribution and the lineal path L(z)
 come from the runs of a phase along rows and columns; the two-point cluster function C₂(r) and the
-three-point function S₃ on a triangle family by Monte Carlo over the pixels. The module ends with
-the Boolean model (fully penetrable discs) and its closed forms, the tests' oracles.
+three-point function S₃ on a triangle family by Monte Carlo over the pixels. A field that holds
+no phases is read through the same estimators (:func:`value_statistics`): the correlation function
+of its standardized values and their third moment on the triangles. The module ends with the Boolean
+model (fully penetrable discs) and its closed forms, the tests' oracles.
 
 Every FFT runs through :mod:`dynamix.core.fft_policy` at 64 bits; every loop over pixels, runs or
 pairs is a numba kernel built on first use by :func:`kernels`, with a plain-numpy twin kept as its
@@ -110,6 +113,28 @@ def _build(numba) -> dict:
         return hits, trials
 
     @njit(cache=True)
+    def three_point_moment(z, valid, y0, x0, y1, x1, y2, x2, periodic):
+        """Over triangles of pixels: the trials whose three vertices are valid pixels and the sum of
+        the products of ``z`` at the three."""
+        ny, nx = z.shape
+        total = 0.0
+        trials = 0
+        for k in range(y0.shape[0]):
+            i1, j1, i2, j2 = y1[k], x1[k], y2[k], x2[k]
+            if periodic:
+                i1 %= ny
+                j1 %= nx
+                i2 %= ny
+                j2 %= nx
+            elif i1 < 0 or i1 >= ny or j1 < 0 or j1 >= nx or i2 < 0 or i2 >= ny or j2 < 0 or j2 >= nx:
+                continue
+            if not (valid[y0[k], x0[k]] and valid[i1, j1] and valid[i2, j2]):
+                continue
+            trials += 1
+            total += z[y0[k], x0[k]] * z[i1, j1] * z[i2, j2]
+        return total, trials
+
+    @njit(cache=True)
     def stamp_discs(cover, cy, cx, a):
         """Set every pixel whose centre lies within ``a`` of a disc centre, wrapping on the torus."""
         ny, nx = cover.shape
@@ -122,7 +147,8 @@ def _build(numba) -> dict:
                     if di * di + dj * dj <= a2:
                         cover[i % ny, j % nx] = True
 
-    return {"runs": runs, "same_cluster": same_cluster, "three_point": three_point, "stamp_discs": stamp_discs}
+    return {"runs": runs, "same_cluster": same_cluster, "three_point": three_point,
+            "three_point_moment": three_point_moment, "stamp_discs": stamp_discs}
 
 
 # --- S₂ ----------------------------------------------------------------------------------------------------
@@ -137,17 +163,30 @@ def s2_lag_map(indicator, mask, *, periodic: bool) -> np.ndarray:
     ind = np.where(mask, indicator, False).astype(np.float64)
     valid = np.asarray(mask, dtype=np.float64)
     shape = ind.shape if periodic else (2 * ind.shape[0], 2 * ind.shape[1])
+    num, den = np.rint(_autocorrelation(ind, shape)), np.rint(_autocorrelation(valid, shape))   # both count pixel pairs
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(den > 0.5, num / den, np.nan)
+
+
+def _autocorrelation(a, shape) -> np.ndarray:
+    """The cyclic autocorrelation of ``a``, zero-padded to ``shape``, at every lag."""
     fft = fft_policy.double()
+    if a.shape != shape:
+        padded = np.zeros(shape)
+        padded[:a.shape[0], :a.shape[1]] = a
+        a = padded
+    spectrum = fft.rfft2(a)
+    return np.asarray(fft.irfft2(spectrum * np.conj(spectrum), s=shape))
 
-    def autocorr(a):
-        if a.shape != shape:
-            padded = np.zeros(shape)
-            padded[:a.shape[0], :a.shape[1]] = a
-            a = padded
-        spectrum = fft.rfft2(a)
-        return np.asarray(fft.irfft2(spectrum * np.conj(spectrum), s=shape))
 
-    num, den = np.rint(autocorr(ind)), np.rint(autocorr(valid))      # both count pixel pairs
+def two_point_lag_map(values, mask, *, periodic: bool) -> np.ndarray:
+    """The two-point function of real ``values`` over a validity mask as a map over the lag vector:
+    Σₓ f(x) f(x + r) M(x) M(x + r) / Σₓ M(x) M(x + r), the mean product over the valid pairs at that
+    lag, in the two estimators of :func:`s2_lag_map`, which is this map of an indicator."""
+    v = np.where(mask, values, 0.0).astype(np.float64)
+    valid = np.asarray(mask, dtype=np.float64)
+    shape = v.shape if periodic else (2 * v.shape[0], 2 * v.shape[1])
+    num, den = _autocorrelation(v, shape), np.rint(_autocorrelation(valid, shape))
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(den > 0.5, num / den, np.nan)
 
@@ -437,6 +476,70 @@ def npoint_statistics(labels, *, phase=1, boundary="aperiodic", r_max=256, direc
         ind = _indicator(labels, mask, phase)
         shapes = SHAPES if three_point == "all" else (three_point,)
         out["S3"] = {s: {"r": lags, "values": _s3(ind, s, lags, pairs=pairs, seed=seed, periodic=wrap)} for s in shapes}
+    return out
+
+
+# --- a field's own values --------------------------------------------------------------------------------------
+
+def three_point_moment_numpy(z, valid, y0, x0, y1, x1, y2, x2, periodic: bool):
+    """The numpy twin of the ``three_point_moment`` kernel."""
+    ny, nx = z.shape
+    if periodic:
+        y1, x1, y2, x2 = y1 % ny, x1 % nx, y2 % ny, x2 % nx
+        inside = np.ones(y0.shape, dtype=bool)
+    else:
+        inside = (y1 >= 0) & (y1 < ny) & (x1 >= 0) & (x1 < nx) & (y2 >= 0) & (y2 < ny) & (x2 >= 0) & (x2 < nx)
+        y1, x1, y2, x2 = (np.where(inside, a, 0) for a in (y1, x1, y2, x2))
+    ok = inside & valid[y0, x0] & valid[y1, x1] & valid[y2, x2]
+    return float(np.sum((z[y0, x0] * z[y1, x1] * z[y2, x2])[ok])), int(np.count_nonzero(ok))
+
+
+def _c3(z, valid, shape, lags, *, pairs, seed, periodic):
+    rng = np.random.default_rng(seed)
+    valid_flat = np.flatnonzero(valid)
+    kernel = kernels()["three_point_moment"]
+    c3 = np.empty(len(lags))
+    for i, r in enumerate(lags):
+        total, trials = kernel(z, valid, *_triangles(rng, valid_flat, z.shape[1], shape, r, pairs), periodic)
+        c3[i] = total / trials if trials else np.nan
+    return c3
+
+
+def value_statistics(values, *, boundary="aperiodic", r_max=256, directions=2, three_point="equilateral",
+                     pairs=200_000, seed=0) -> dict:
+    """The statistics of a field's own values, any real numbers, NaN invalid, read through the
+    estimators of the label field. With z = (f − mean) / standard deviation over the valid pixels:
+    ``S2`` per estimator holds the correlation ρ(r) = ⟨z(x) z(x + r)⟩, its ring averages, direction
+    cuts and the lengths of :func:`autocovariance` (``chi`` is ρ itself, the mean being out; no
+    specific surface, a set's); ``S3`` per triangle shape holds the third moment ⟨z z z⟩ by Monte
+    Carlo, the connected three-point function, which tends to the skewness as the triangle closes and
+    is zero for a Gaussian field. On a two-phase label field ρ is χ/χ(0). ``r_max`` is capped at half
+    the shorter side; the Monte Carlo wraps only under ``boundary="periodic"``."""
+    values = np.asarray(values, dtype=np.float64)
+    mask = np.isfinite(values)
+    if int(mask.sum()) < 2:
+        raise ValueError("no finite values to correlate")
+    mean, std = float(values[mask].mean()), float(values[mask].std())
+    if not std > 0:
+        raise ValueError("a constant field has no correlation function")
+    z = np.where(mask, (values - mean) / std, 0.0)
+    side = min(values.shape)
+    r_max = int(min(r_max, side // 2))
+    warnings = []
+    out = {"input": "values", "mean": mean, "std": std, "r_max": r_max, "S2": {}, "warnings": warnings}
+    estimators = ("periodic", "aperiodic") if boundary == "both" else (boundary,)
+    for name in estimators:
+        cuts = radial_cuts(two_point_lag_map(z, mask, periodic=name == "periodic"), r_max, directions=directions)
+        lengths = autocovariance(cuts["iso"], 0.0, cuts["r_ring"])
+        del lengths["specific_surface"]
+        out["S2"][name] = {**cuts, **lengths}
+    if "periodic" in estimators and r_max > side // 4:
+        warnings.append(f"r_max {r_max} beyond a quarter of the shorter side ({side}) under the periodic estimator")
+    if three_point != "off":
+        lags = _lags(r_max)
+        shapes = SHAPES if three_point == "all" else (three_point,)
+        out["S3"] = {s: {"r": lags, "values": _c3(z, mask, s, lags, pairs=pairs, seed=seed,
+                                                  periodic=boundary == "periodic")} for s in shapes}
     return out
 
 

@@ -11,6 +11,11 @@ phase; the lineal path L(z); the two-point cluster function C₂ and the cluster
 three-point function S₃ on triangle shapes. The result's own curve, the Curve contract's ``r`` and
 ``L``, is the chosen phase's lineal path along both directions, the definition of the lineal-path
 tool (:mod:`dynamix.devices.lineal_path`). The estimators live in :mod:`dynamix.core.npoint`.
+
+Under Input "values" the field is read as it is, with no phases: the same two estimators give the
+correlation ρ(r) of its standardized values, the Monte Carlo their third moment C₃ on the triangle
+shapes, and the statistics of a set (chords, lineal path, clusters, encore's catalog) are off. The
+result keeps its keys (``S2`` holds ρ, ``S3`` holds C₃) and its own curve is ρ.
 """
 from __future__ import annotations
 
@@ -41,6 +46,7 @@ class NPointStatistics:
     capabilities = frozenset({"SelfReporting", "RegionAware", "Viewable"})
 
     params = (
+        Param("input", ParamKind.CHOICE, default="labels", choices=("labels", "values"), label="Input"),
         Param("phase", ParamKind.INT, default=1, min=0, max=7, soft_min=0, soft_max=3, label="Phase"),
         Param("boundary", ParamKind.CHOICE, default="aperiodic", choices=("aperiodic", "periodic", "both"),
               label="Boundary"),
@@ -70,11 +76,14 @@ class NPointStatistics:
 
     def inactive_params(self, params: dict, sends=None) -> set:
         off = set()
-        if not params.get("clusters", True) and str(params.get("three_point", "off")) == "off":
+        values = str(params.get("input", "labels")) == "values"
+        if values:
+            off.update({"phase", "chords", "clusters", "encore"})           # the statistics of a set
+        if (values or not params.get("clusters", True)) and str(params.get("three_point", "off")) == "off":
             off.update({"pairs", "seed"})
-        if not params.get("chords", True):
+        if values or not params.get("chords", True):
             off.add("quantum")
-        if not params.get("encore", False):
+        if values or not params.get("encore", False):
             off.update({"encore_orders", "encore_points", "encore_randoms", "encore_precision", "encore_rmin"})
         return off
 
@@ -87,6 +96,8 @@ class NPointStatistics:
         values = np.asarray(field.values, dtype=np.float64)
         if values.ndim != 2:
             raise ValueError("npoint_statistics: a single-band label field (binarize the band first)")
+        if str(params.get("input", "labels")) == "values":
+            return self._of_values(values, params)
         phase = int(params["phase"])
         stats = npoint.npoint_statistics(
             values, phase=phase, boundary=str(params["boundary"]), r_max=int(params["r_max"]),
@@ -122,6 +133,22 @@ class NPointStatistics:
                 "raster_out": values.astype(np.float32), "record": record,
                 "warnings": list(stats.get("warnings") or []), "_shape": tuple(values.shape)}
 
+    def _of_values(self, values, params: dict) -> dict:
+        """The result under Input "values": the core's statistics, the Curve contract's ``r`` and
+        ``L`` the correlation under the first estimator, no raster of its own."""
+        from dynamix.core import npoint
+
+        stats = npoint.value_statistics(
+            values, boundary=str(params["boundary"]), r_max=int(params["r_max"]), directions=int(params["directions"]),
+            three_point=str(params["three_point"]), pairs=int(params["pairs"]), seed=int(params["seed"]))
+        first = next(iter(stats["S2"].values()))
+        record = {"input": "values", "mean": stats["mean"], "std": stats["std"], "boundary": str(params["boundary"]),
+                  "r_max": int(params["r_max"]), "directions": int(params["directions"]), "pairs": int(params["pairs"]),
+                  "seed": int(params["seed"]), "three_point": str(params["three_point"]),
+                  "warnings": list(stats["warnings"])}
+        return {**stats, "encore": None, "r": np.asarray(first["r_ring"], dtype=np.float64),
+                "L": np.asarray(first["iso"], dtype=np.float64), "record": record, "_shape": tuple(values.shape)}
+
     def view(self, result: dict, params: dict) -> dict:
         return result
 
@@ -132,27 +159,33 @@ class NPointStatistics:
         if not isinstance(result, dict) or not result.get("S2"):
             return []
         out = []
+        values = result.get("input") == "values"
+        two, three = ("ρ", "C₃") if values else ("S₂", "S₃")
         for estimator, stats in result["S2"].items():
-            out.append(Curve(f"S₂ {estimator}", np.asarray(stats["r"], float), np.asarray(stats["iso"], float),
-                             "r (px)", "S₂", logx=True))
-        out.append(Curve("lineal path L(z)", np.asarray(result["r"], float), np.asarray(result["L"], float),
-                         "z (px)", "L", logx=True))
+            out.append(Curve(f"{two} {estimator}", np.asarray(stats["r"], float), np.asarray(stats["iso"], float),
+                             "r (px)", two, logx=True))
+        if not values:
+            out.append(Curve("lineal path L(z)", np.asarray(result["r"], float), np.asarray(result["L"], float),
+                             "z (px)", "L", logx=True))
         c2 = result.get("C2") or {}
         if c2.get("values") is not None:
             out.append(Curve("two-point cluster function C₂", np.asarray(c2["r"], float),
                              np.asarray(c2["values"], float), "r (px)", "C₂", logx=True))
         for shape, s3 in (result.get("S3") or {}).items():
-            out.append(Curve(f"S₃ {shape.replace('_', ' ')}", np.asarray(s3["r"], float),
-                             np.asarray(s3["values"], float), "r (px)", "S₃", logx=True))
+            out.append(Curve(f"{three} {shape.replace('_', ' ')}", np.asarray(s3["r"], float),
+                             np.asarray(s3["values"], float), "r (px)", three, logx=True))
         return out
 
     def reading(self, result, params: dict) -> str:
         if not isinstance(result, dict) or not result.get("S2"):
             return "no label field analysed yet"
-        phi = result.get("phi") or {}
-        phase = int(result.get("phase", params.get("phase", 1)))
-        p = phi.get(phase, phi.get(str(phase), float("nan")))
-        parts = [f"phase {phase}: φ {float(p):.3f}"]
+        if result.get("input") == "values":
+            parts = [f"values: mean {float(result['mean']):.4g}, σ {float(result['std']):.4g}"]
+        else:
+            phi = result.get("phi") or {}
+            phase = int(result.get("phase", params.get("phase", 1)))
+            p = phi.get(phase, phi.get(str(phase), float("nan")))
+            parts = [f"phase {phase}: φ {float(p):.3f}"]
         for estimator, stats in result["S2"].items():
             xi = stats.get("xi_e")
             if xi is not None and np.isfinite(xi):

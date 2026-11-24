@@ -4421,9 +4421,12 @@ both ``Canvas`` signals report the
         enabled = bool(res.get("S2"))
         self._npoint_button.setEnabled(enabled)
         self._npoint_button.setToolTip(
+            "The correlation ρ and the third moment C₃ of the active field's values"
+            if enabled and res.get("input") == "values" else
             "S₂ and χ in both estimators, the chords and the lineal path, the cluster function and S₃ of the "
             "active label field" if enabled else
-            "No n-point statistics on the active result: run npoint_statistics on a binarized field")
+            "No n-point statistics on the active result: run npoint_statistics on a binarized field, or on "
+            "any field with Input set to values")
         if self._npoint_window is not None and self._npoint_window.isVisible():
             self._npoint_window.set_result(res)
 

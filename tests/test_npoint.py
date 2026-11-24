@@ -9,6 +9,7 @@ lineal path, S₃); the exact constructions run on fields of a few hundred pixel
 """
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -418,3 +419,93 @@ def test_npoint_statistics_defaults_and_warnings():
     assert not any("quarter" in w for w in out["warnings"])
     out = npoint.npoint_statistics(labels, r_max=16, chords=False, clusters=False, three_point="off", pairs=5_000)
     assert "chords" not in out and "lineal" not in out and "C2" not in out and "S3" not in out
+
+
+# --- the statistics of a field's own values -------------------------------------------------------------------
+
+def _smoothed(n=512, s=4.0, seed=5):
+    """White noise smoothed by a Gaussian of width s on the torus, standardized: ρ(r) = exp(−r² / 4s²)."""
+    from scipy import ndimage
+
+    g = ndimage.gaussian_filter(np.random.default_rng(seed).standard_normal((n, n)), s, mode="wrap")
+    return (g - g.mean()) / g.std()
+
+
+def test_the_two_point_map_of_values_is_the_average_over_the_valid_pairs():
+    z = _smoothed(n=96)
+    mask = np.ones(z.shape, bool)
+    periodic = npoint.two_point_lag_map(z, mask, periodic=True)
+    for dy, dx in ((0, 0), (0, 1), (3, 0), (5, 7)):
+        assert periodic[dy, dx] == pytest.approx(np.mean(z * np.roll(z, (-dy, -dx), axis=(0, 1))), abs=1e-12)
+    mask[20:40, 30:55] = False                                              # a hole takes part in no pair
+    aperiodic = npoint.two_point_lag_map(np.where(mask, z, np.nan), mask, periodic=False)
+    for dy, dx in ((0, 1), (3, 0), (5, 7)):
+        a, b = np.where(mask, z, np.nan)[:96 - dy, :96 - dx], np.where(mask, z, np.nan)[dy:, dx:]
+        both = np.isfinite(a) & np.isfinite(b)
+        assert aperiodic[dy, dx] == pytest.approx(np.mean((a * b)[both]), abs=1e-12)
+
+
+def test_a_smoothed_noise_has_its_gaussian_correlation_and_lengths():
+    s = 4.0
+    out = npoint.value_statistics(3.0 + 2.0 * _smoothed(s=s), boundary="both", r_max=32, three_point="off")
+    assert out["input"] == "values" and out["mean"] == pytest.approx(3.0) and out["std"] == pytest.approx(2.0)
+    assert set(out["S2"]) == {"periodic", "aperiodic"} and "S3" not in out and "phi" not in out
+    for stats in out["S2"].values():
+        r = stats["r_ring"][:17]
+        np.testing.assert_allclose(stats["iso"][:17], np.exp(-r ** 2 / (4 * s * s)), atol=0.02)
+        np.testing.assert_array_equal(stats["chi"], stats["iso"])            # the mean is already out
+        assert 2 * s < stats["xi_e"] < 2 * s + 1.5 and "specific_surface" not in stats      # the first ring past 2s
+    assert out["S2"]["periodic"]["iso"][0] == pytest.approx(1.0, abs=1e-12)
+
+
+def test_on_a_label_field_the_correlation_is_chi_over_its_value_at_zero():
+    labels = npoint.boolean_model((128, 128), 8.0, 0.0028, 0).astype(np.float64)
+    of_labels = npoint.npoint_statistics(labels, boundary="periodic", r_max=32, chords=False, clusters=False,
+                                         three_point="off")["S2"]["periodic"]
+    of_values = npoint.value_statistics(labels, boundary="periodic", r_max=32, three_point="off")["S2"]["periodic"]
+    np.testing.assert_allclose(of_values["iso"], of_labels["chi"] / of_labels["chi"][0], atol=1e-12)
+
+
+def test_sheppards_relation_ties_a_gaussian_fields_median_cut_to_its_correlation():
+    z = _smoothed()
+    rho = npoint.value_statistics(z, boundary="periodic", r_max=32, three_point="off")["S2"]["periodic"]["iso"]
+    cut = (z >= np.median(z)).astype(np.float64)
+    s2 = npoint.npoint_statistics(cut, boundary="periodic", r_max=32, chords=False, clusters=False,
+                                  three_point="off")["S2"]["periodic"]["iso"]
+    np.testing.assert_allclose(s2, 0.25 + np.arcsin(np.clip(rho, -1.0, 1.0)) / (2 * math.pi), atol=0.005)
+
+
+def test_the_third_moment_kernel_matches_its_numpy_twin():
+    rng = np.random.default_rng(3)
+    z = rng.standard_normal((40, 56))
+    valid = rng.uniform(size=z.shape) > 0.1
+    n = 5_000
+    y0, x0 = rng.integers(0, 40, n), rng.integers(0, 56, n)
+    y1, x1, y2, x2 = (rng.integers(-12, 70, n) for _ in range(4))
+    anchored = valid[y0, x0]
+    args = (z, valid, y0[anchored], x0[anchored], y1[anchored], x1[anchored], y2[anchored], x2[anchored])
+    for periodic in (False, True):
+        total, trials = npoint.kernels()["three_point_moment"](*args, periodic)
+        twin_total, twin_trials = npoint.three_point_moment_numpy(*args, periodic)
+        assert trials == twin_trials and total == pytest.approx(twin_total, rel=1e-12)
+
+
+def test_the_third_moment_vanishes_for_a_gaussian_field_and_follows_a_lognormals_closed_form():
+    s, a = 4.0, 0.3
+    z = _smoothed(s=s)
+    gauss = npoint.value_statistics(z, boundary="periodic", r_max=32, three_point="equilateral", pairs=200_000)
+    assert np.abs(gauss["S3"]["equilateral"]["values"]).max() < 0.05
+    out = npoint.value_statistics(np.exp(a * z), boundary="periodic", r_max=32, three_point="equilateral",
+                                  pairs=200_000)
+    lags, c3 = out["S3"]["equilateral"]["r"], out["S3"]["equilateral"]["values"]
+    rho = np.exp(-lags.astype(float) ** 2 / (4 * s * s))                    # the three sides are equal
+    closed = (np.exp(3 * a * a * rho) - 3 * np.exp(a * a * rho) + 2) / (math.exp(a * a) - 1) ** 1.5
+    assert closed[0] == pytest.approx((math.exp(a * a) + 2) * math.sqrt(math.exp(a * a) - 1))   # the skewness
+    np.testing.assert_allclose(c3, closed, atol=0.15)                       # the sample's own skewness wanders
+
+
+def test_values_need_a_spread_and_two_finite_pixels():
+    with pytest.raises(ValueError, match="constant"):
+        npoint.value_statistics(np.full((16, 16), 2.0))
+    with pytest.raises(ValueError, match="finite"):
+        npoint.value_statistics(np.full((16, 16), np.nan))

@@ -82,7 +82,7 @@ class NPointWindow(QtWidgets.QWidget):
         Carlo draws and seed, the chord quantum, and the curves the panels hold."""
         res = self._result
         rec = res.get("record") or {}
-        return {"window": "npoint_statistics", "panels": list(self.plots),
+        return {"window": "npoint_statistics", "panels": list(self.plots), "input": res.get("input", "labels"),
                 "estimators": list((res.get("S2") or {}).keys()), "phase": res.get("phase"),
                 "r_max": rec.get("r_max"), "pairs": rec.get("pairs"), "seed": rec.get("seed"),
                 "quantum": res.get("quantum"), "three_point": list((res.get("S3") or {}).keys()),
@@ -148,6 +148,16 @@ class NPointWindow(QtWidgets.QWidget):
     def _draw(self) -> None:
         theme = current()
         res = self._result
+        # A field read by its own values: the two-point function is the correlation ρ, the
+        # three-point the third moment C₃, and the statistics of a set are not there.
+        values = res.get("input") == "values"
+        two, three = ("ρ", "C₃") if values else ("S₂", "S₃")
+        for name, title in (("S2", "correlation ρ(r)" if values else "S₂(r) and χ(r)/χ(0)"),
+                            ("cuts", f"{two} along directions"),
+                            ("chords", "chords and lineal path: off under values" if values
+                             else "chord-length density and lineal path"),
+                            ("C2", "ρ and C₃ on shapes" if values else "C₂ against S₂ and S₃ on shapes")):
+            self.plots[name].setTitle(title)
         phi = res.get("phi") or {}
         phase = int(res.get("phase", 1))
         p_phase = float(phi.get(phase, phi.get(str(phase), np.nan)))
@@ -163,11 +173,11 @@ class NPointWindow(QtWidgets.QWidget):
         for estimator, stats in res["S2"].items():
             r = np.asarray(stats.get("r_ring", stats["r"]), float)         # each ring's mean lag, exact at small r
             ok = r > 0
-            s2.plot(k * r[ok], np.asarray(stats["iso"], float)[ok], pen=self._pen(cold, estimator), name=f"S₂ {estimator}")
+            s2.plot(k * r[ok], np.asarray(stats["iso"], float)[ok], pen=self._pen(cold, estimator), name=f"{two} {estimator}")
             chi = np.asarray(stats.get("chi", []), float)
-            if chi.size and np.isfinite(chi[0]) and chi[0] != 0:
+            if not values and chi.size and np.isfinite(chi[0]) and chi[0] != 0:
                 s2.plot(k * r[ok], (chi / chi[0])[ok], pen=self._pen(warm, estimator), name=f"χ/χ(0) {estimator}")
-        s2.addLine(y=p_phase ** 2, pen=pg.mkPen(theme.ink_muted, style=QtCore.Qt.PenStyle.DotLine))
+        s2.addLine(y=0.0 if values else p_phase ** 2, pen=pg.mkPen(theme.ink_muted, style=QtCore.Qt.PenStyle.DotLine))
         cuts = self.plots["cuts"]
         r = np.asarray(first["r"], float)                                   # the cuts sample integer lags along the ray
         angles = sorted(first.get("cuts", {}), key=float)
@@ -206,7 +216,7 @@ class NPointWindow(QtWidgets.QWidget):
                                                            width=1.0, style=QtCore.Qt.PenStyle.DotLine),
                             name=f"phase {label} lineal path L(z)")
         c2 = self.plots["C2"]
-        c2.plot(k * r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name="S₂")
+        c2.plot(k * r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name=two)
         cl = res.get("C2") or {}
         if cl.get("values") is not None:
             rr = np.asarray(cl["r"], float)
@@ -215,10 +225,11 @@ class NPointWindow(QtWidgets.QWidget):
         for shape, s3 in (res.get("S3") or {}).items():
             rr = np.asarray(s3["r"], float)
             c2.plot(k * rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
-                    symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"S₃ {shape.replace('_', ' ')}")
+                    symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"{three} {shape.replace('_', ' ')}")
         self._draw_encore(res, cold, warm, ink)
         inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans") if k in cl}
-        text = [f"phase {phase}: φ {p_phase:.3f}"]
+        text = ([f"values: mean {float(res['mean']):.4g}, σ {float(res['std']):.4g}"] if values
+                else [f"phase {phase}: φ {p_phase:.3f}"])
         for estimator, stats in res["S2"].items():
             xi = stats.get("xi_e")
             if xi is not None and np.isfinite(xi):

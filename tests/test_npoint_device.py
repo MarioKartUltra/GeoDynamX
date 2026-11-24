@@ -172,3 +172,42 @@ def test_the_encore_switch_rides_the_backend_and_the_window_draws_its_panels(qtb
     plain = dev.compute(_field(_labels(96)), off)
     window.set_result(plain)
     assert "off" in window.plots["enc2"].titleLabel.text
+
+
+def test_values_are_read_as_they_are_with_the_statistics_of_a_set_off():
+    dev = NPointStatistics()
+    field = _field(np.random.default_rng(0).normal(size=(64, 64)).cumsum(0))
+    params = _params(input="values", boundary="both", r_max=16, pairs=5_000)
+    res = dev.compute(field, params)
+    assert res["input"] == "values" and list(res["S2"]) == ["periodic", "aperiodic"] and "equilateral" in res["S3"]
+    assert not {"phi", "phase", "chords", "lineal", "C2", "raster_out"} & set(res) and res["encore"] is None
+    np.testing.assert_array_equal(res["L"], res["S2"]["periodic"]["iso"])     # the Curve contract: ρ(r)
+    assert res["r"][0] == 0 and res["L"][0] == pytest.approx(1.0) and res["_shape"] == (64, 64)
+    assert res["record"]["input"] == "values" and res["record"]["std"] == pytest.approx(float(np.std(field.values)))
+    reading = dev.reading(res, params)
+    assert reading.startswith("values: mean ") and "φ" not in reading
+    assert [c.name for c in dev.curves(res, field, params)] == ["ρ periodic", "ρ aperiodic", "C₃ equilateral"]
+    off = dev.inactive_params(params)
+    assert {"phase", "chords", "clusters", "quantum", "encore", "encore_orders"} <= off
+    assert not {"pairs", "seed", "input"} & off
+    assert {"pairs", "seed"} <= dev.inactive_params(_params(input="values", three_point="off"))
+
+
+def test_the_window_names_the_correlation_and_the_third_moment_under_values(qtbot):
+    from dynamix.shell.npoint_window import NPointWindow
+
+    field = _field(np.random.default_rng(0).normal(size=(64, 64)).cumsum(0))
+    res = NPointStatistics().compute(field, _params(input="values", r_max=16, pairs=5_000))
+    window = NPointWindow(res)
+    qtbot.addWidget(window)
+    window.show()
+
+    def names(plot):
+        return [item.name() for item in window.plots[plot].listDataItems()]
+
+    assert names("S2") == ["ρ aperiodic"] and names("C2") == ["ρ", "C₃ equilateral"] and names("chords") == []
+    assert window.plots["S2"].titleLabel.text == "correlation ρ(r)"
+    assert window.note.text().startswith("values: mean ") and window.figure_record()["input"] == "values"
+    window.set_result(NPointStatistics().compute(_field(_labels(128)), _params(r_max=16, pairs=5_000)))
+    assert names("S2")[0] == "S₂ aperiodic" and window.plots["S2"].titleLabel.text == "S₂(r) and χ(r)/χ(0)"
+    assert window.note.text().startswith("phase 1: φ") and window.figure_record()["input"] == "labels"
