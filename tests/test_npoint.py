@@ -509,3 +509,45 @@ def test_values_need_a_spread_and_two_finite_pixels():
         npoint.value_statistics(np.full((16, 16), 2.0))
     with pytest.raises(ValueError, match="finite"):
         npoint.value_statistics(np.full((16, 16), np.nan))
+
+
+# --- what a run tells of its progress ---------------------------------------------------------------------------
+
+def _stages_of(run):
+    seen = []
+    run(lambda stage, share: seen.append((stage, share)))
+    return seen
+
+
+def test_a_run_names_each_stage_with_the_share_of_its_expected_cost_behind_it():
+    labels = npoint.boolean_model((128, 128), 8.0, 0.0028, 0).astype(np.float64)
+    seen = _stages_of(lambda tell: npoint.npoint_statistics(labels, boundary="both", r_max=32, three_point="all",
+                                                            pairs=2_000, progress=tell))
+    assert list(dict.fromkeys(stage for stage, _ in seen)) == [
+        "S₂ periodic", "S₂ aperiodic", "chords and lineal path", "cluster function", "S₃ equilateral",
+        "S₃ right_isosceles", "S₃ collinear"]
+    shares = [share for _, share in seen]
+    assert shares[0] == 0.0 and shares == sorted(shares) and shares[-1] < 1.0
+    lags = len(npoint._lags(32))                       # a Monte Carlo stage moves at every lag
+    assert sum(stage == "cluster function" for stage, _ in seen) == lags
+    assert sum(stage == "S₃ collinear" for stage, _ in seen) == lags
+    off = _stages_of(lambda tell: npoint.npoint_statistics(labels, r_max=32, chords=False, clusters=False,
+                                                           three_point="off", progress=tell))
+    assert off == [("S₂ aperiodic", 0.0)]              # a statistic switched off is no stage
+
+
+def test_a_run_on_values_names_the_correlation_and_the_third_moment():
+    seen = _stages_of(lambda tell: npoint.value_statistics(_smoothed(n=96), boundary="periodic", r_max=32,
+                                                           pairs=2_000, progress=tell))
+    assert list(dict.fromkeys(stage for stage, _ in seen)) == ["ρ periodic", "C₃ equilateral"]
+    shares = [share for _, share in seen]
+    assert shares[0] == 0.0 and shares == sorted(shares) and shares[-1] < 1.0
+
+
+def test_progress_changes_no_number():
+    labels = npoint.boolean_model((96, 96), 8.0, 0.0028, 1).astype(np.float64)
+    quiet = npoint.npoint_statistics(labels, r_max=24, pairs=3_000)
+    told = npoint.npoint_statistics(labels, r_max=24, pairs=3_000, progress=lambda stage, share: None)
+    np.testing.assert_array_equal(quiet["C2"]["values"], told["C2"]["values"])
+    np.testing.assert_array_equal(quiet["S3"]["equilateral"]["values"], told["S3"]["equilateral"]["values"])
+    np.testing.assert_array_equal(quiet["S2"]["aperiodic"]["iso"], told["S2"]["aperiodic"]["iso"])

@@ -311,15 +311,17 @@ def _vertex(y0, x0, r, th):
     return (np.rint(y0 + r * np.sin(th)).astype(np.int64), np.rint(x0 + r * np.cos(th)).astype(np.int64))
 
 
-def cluster_function(labels, mask, phase: int, lags, *, pairs: int, seed: int, periodic: bool):
+def cluster_function(labels, mask, phase: int, lags, *, pairs: int, seed: int, periodic: bool, progress=None):
     """The two-point cluster function C₂(r), the probability that two points a distance r apart lie
     in the same cluster of the phase (Torquato ch. 2), the clusters by 8-connectivity, by Monte Carlo
     over ``pairs`` valid anchors and uniform directions per lag, the end pixel rounded; a draw counts
     when its end is a valid pixel (periodic: after the wrap). Returns ``(C2, inventory)`` with the
     cluster count, the largest's share of the valid pixels, whether it spans the field between two
-    opposite edges, and the sizes."""
+    opposite edges, and the sizes. ``progress`` is told the share of the lags done."""
     from scipy import ndimage
 
+    if progress is not None:
+        progress(0.0)
     mask = np.asarray(mask, bool)
     lab, n = ndimage.label(mask & (np.asarray(labels) == phase), structure=np.ones((3, 3), bool))
     lab = np.where(mask, lab, -1).astype(np.int32)
@@ -329,6 +331,8 @@ def cluster_function(labels, mask, phase: int, lags, *, pairs: int, seed: int, p
     kernel = kernels()["same_cluster"]
     c2 = np.empty(len(lags))
     for i, r in enumerate(lags):
+        if progress is not None and i:
+            progress(i / len(lags))
         y0, x0 = _anchors(rng, valid_flat, lab.shape[1], pairs)
         y1, x1 = _vertex(y0, x0, r, rng.uniform(0.0, 2 * np.pi, pairs))
         hits, trials = kernel(lab, y0, x0, y1, x1, periodic)
@@ -392,12 +396,14 @@ def _triangles(rng, valid_flat, nx, shape, r, pairs):
     return y0, x0, y1, x1, y2, x2
 
 
-def _s3(ind, shape, lags, *, pairs, seed, periodic):
+def _s3(ind, shape, lags, *, pairs, seed, periodic, progress=None):
     rng = np.random.default_rng(seed)
     valid_flat = np.flatnonzero(ind >= 0)
     kernel = kernels()["three_point"]
     s3 = np.empty(len(lags))
     for i, r in enumerate(lags):
+        if progress is not None:
+            progress(i / len(lags))
         hits, trials = kernel(ind, *_triangles(rng, valid_flat, ind.shape[1], shape, r, pairs), periodic)
         s3[i] = hits / trials if trials else np.nan
     return s3
@@ -429,15 +435,37 @@ def _lags(r_max):
     return np.unique(np.concatenate(([0], np.rint(np.geomspace(1, r_max, 24)))).astype(np.int64))
 
 
+# What a stage costs, in seconds where it was measured: an estimator's pair of transforms and a pass
+# of the runs per pixel, the clusters' labelling per pixel, a Monte Carlo draw of a pair and of a
+# triangle. A run's progress uses their ratios alone.
+_COST = {"periodic": 1.7e-8, "aperiodic": 7.5e-8, "runs": 7.3e-9, "label": 1.1e-8, "pair": 3.3e-8, "triangle": 6e-8}
+
+
+def _stages(progress, costs: dict):
+    """``at(stage, part=0.0)`` for a run whose stages are the keys of ``costs`` in the order they
+    run, each with its expected cost: ``progress`` is told the stage and the share of the run's cost
+    behind it, ``part`` of the stage itself included. Without ``progress`` nothing is told."""
+    if progress is None:
+        return lambda stage, part=0.0: None
+    names, total = list(costs), sum(costs.values())
+
+    def at(stage, part=0.0):
+        behind = sum(costs[name] for name in names[:names.index(stage)])
+        progress(stage, (behind + part * costs[stage]) / total)
+
+    return at
+
+
 def npoint_statistics(labels, *, phase=1, boundary="aperiodic", r_max=256, directions=2, chords=True, clusters=True,
-                      three_point="equilateral", pairs=200_000, seed=0, quantum=1.0) -> dict:
+                      three_point="equilateral", pairs=200_000, seed=0, quantum=1.0, progress=None) -> dict:
     """Every statistic of a label field for the device: ``phi`` per phase over the valid pixels; ``S2``
     per estimator (``periodic``, ``aperiodic``, both under ``boundary="both"``), each the ring averages
     and direction cuts with the autocovariance's keys; ``chords`` per phase and direction (the lengths
     in units of ``quantum``, their mean and count) and ``lineal`` per phase and direction, (z, L) up to
     min(r_max, 512); ``C2`` with the clusters' inventory; ``S3`` per triangle shape; ``warnings``. The
     Monte Carlo statistics wrap only under ``boundary="periodic"``. ``r_max`` is capped at half the
-    shorter side."""
+    shorter side. ``progress(stage, share)`` is told each stage as it starts, and a Monte Carlo stage
+    at every lag, with the share of the run's expected cost behind it."""
     labels = np.asarray(labels, dtype=np.float64)
     k = validate_labels(labels)
     mask = np.isfinite(labels)
@@ -449,12 +477,21 @@ def npoint_statistics(labels, *, phase=1, boundary="aperiodic", r_max=256, direc
     warnings = [f"phase {p} covers {100 * f:.2f} % of the valid area" for p, f in phi.items() if f < 0.01]
     out = {"phase": phase, "phases": k, "r_max": r_max, "phi": phi, "S2": {}, "warnings": warnings}
     estimators = ("periodic", "aperiodic") if boundary == "both" else (boundary,)
+    shapes = () if three_point == "off" else SHAPES if three_point == "all" else (three_point,)
+    lags = _lags(r_max)
+    draws = len(lags) * pairs
+    at = _stages(progress, {**{f"S₂ {name}": _COST[name] * lab.size for name in estimators},
+                            **({"chords and lineal path": _COST["runs"] * lab.size * (k + 1)} if chords else {}),
+                            **({"cluster function": _COST["label"] * lab.size + _COST["pair"] * draws} if clusters else {}),
+                            **{f"S₃ {shape}": _COST["triangle"] * draws for shape in shapes}})
     for name in estimators:
+        at(f"S₂ {name}")
         cuts = radial_cuts(s2_lag_map(lab == phase, mask, periodic=name == "periodic"), r_max, directions=directions)
         out["S2"][name] = {**cuts, **autocovariance(cuts["iso"], phi[phase], cuts["r_ring"])}
     if "periodic" in estimators and r_max > side // 4:
         warnings.append(f"r_max {r_max} beyond a quarter of the shorter side ({side}) under the periodic estimator")
     if chords:
+        at("chords and lineal path")
         z_max = min(r_max, 512)
         valid_runs = {d: lengths for d, (lengths, _) in runs(mask.astype(np.float64), mask, 1).items()}
         out["chords"], out["lineal"] = {}, {}
@@ -468,14 +505,14 @@ def npoint_statistics(labels, *, phase=1, boundary="aperiodic", r_max=256, direc
                     warnings.append(f"phase {p}: {chord.size} chords along {d}")
                 out["lineal"][p][d] = lineal_path(lengths, valid_runs[d], z_max)
     wrap = boundary == "periodic"
-    lags = _lags(r_max)
     if clusters:
-        c2, inventory = cluster_function(labels, mask, phase, lags, pairs=pairs, seed=seed, periodic=wrap)
+        c2, inventory = cluster_function(labels, mask, phase, lags, pairs=pairs, seed=seed, periodic=wrap,
+                                         progress=lambda part: at("cluster function", part))
         out["C2"] = {"r": lags, "values": c2, **inventory}
-    if three_point != "off":
+    if shapes:
         ind = _indicator(labels, mask, phase)
-        shapes = SHAPES if three_point == "all" else (three_point,)
-        out["S3"] = {s: {"r": lags, "values": _s3(ind, s, lags, pairs=pairs, seed=seed, periodic=wrap)} for s in shapes}
+        out["S3"] = {s: {"r": lags, "values": _s3(ind, s, lags, pairs=pairs, seed=seed, periodic=wrap,
+                                                  progress=lambda part, s=s: at(f"S₃ {s}", part))} for s in shapes}
     return out
 
 
@@ -494,19 +531,21 @@ def three_point_moment_numpy(z, valid, y0, x0, y1, x1, y2, x2, periodic: bool):
     return float(np.sum((z[y0, x0] * z[y1, x1] * z[y2, x2])[ok])), int(np.count_nonzero(ok))
 
 
-def _c3(z, valid, shape, lags, *, pairs, seed, periodic):
+def _c3(z, valid, shape, lags, *, pairs, seed, periodic, progress=None):
     rng = np.random.default_rng(seed)
     valid_flat = np.flatnonzero(valid)
     kernel = kernels()["three_point_moment"]
     c3 = np.empty(len(lags))
     for i, r in enumerate(lags):
+        if progress is not None:
+            progress(i / len(lags))
         total, trials = kernel(z, valid, *_triangles(rng, valid_flat, z.shape[1], shape, r, pairs), periodic)
         c3[i] = total / trials if trials else np.nan
     return c3
 
 
 def value_statistics(values, *, boundary="aperiodic", r_max=256, directions=2, three_point="equilateral",
-                     pairs=200_000, seed=0) -> dict:
+                     pairs=200_000, seed=0, progress=None) -> dict:
     """The statistics of a field's own values, any real numbers, NaN invalid, read through the
     estimators of the label field. With z = (f − mean) / standard deviation over the valid pixels:
     ``S2`` per estimator holds the correlation ρ(r) = ⟨z(x) z(x + r)⟩, its ring averages, direction
@@ -514,7 +553,8 @@ def value_statistics(values, *, boundary="aperiodic", r_max=256, directions=2, t
     specific surface, a set's); ``S3`` per triangle shape holds the third moment ⟨z z z⟩ by Monte
     Carlo, the connected three-point function, which tends to the skewness as the triangle closes and
     is zero for a Gaussian field. On a two-phase label field ρ is χ/χ(0). ``r_max`` is capped at half
-    the shorter side; the Monte Carlo wraps only under ``boundary="periodic"``."""
+    the shorter side; the Monte Carlo wraps only under ``boundary="periodic"``. ``progress`` is told
+    the stages as :func:`npoint_statistics` tells them."""
     values = np.asarray(values, dtype=np.float64)
     mask = np.isfinite(values)
     if int(mask.sum()) < 2:
@@ -528,18 +568,21 @@ def value_statistics(values, *, boundary="aperiodic", r_max=256, directions=2, t
     warnings = []
     out = {"input": "values", "mean": mean, "std": std, "r_max": r_max, "S2": {}, "warnings": warnings}
     estimators = ("periodic", "aperiodic") if boundary == "both" else (boundary,)
+    shapes = () if three_point == "off" else SHAPES if three_point == "all" else (three_point,)
+    lags = _lags(r_max)
+    at = _stages(progress, {**{f"ρ {name}": _COST[name] * z.size for name in estimators},
+                            **{f"C₃ {shape}": _COST["triangle"] * len(lags) * pairs for shape in shapes}})
     for name in estimators:
+        at(f"ρ {name}")
         cuts = radial_cuts(two_point_lag_map(z, mask, periodic=name == "periodic"), r_max, directions=directions)
         lengths = autocovariance(cuts["iso"], 0.0, cuts["r_ring"])
         del lengths["specific_surface"]
         out["S2"][name] = {**cuts, **lengths}
     if "periodic" in estimators and r_max > side // 4:
         warnings.append(f"r_max {r_max} beyond a quarter of the shorter side ({side}) under the periodic estimator")
-    if three_point != "off":
-        lags = _lags(r_max)
-        shapes = SHAPES if three_point == "all" else (three_point,)
-        out["S3"] = {s: {"r": lags, "values": _c3(z, mask, s, lags, pairs=pairs, seed=seed,
-                                                  periodic=boundary == "periodic")} for s in shapes}
+    if shapes:
+        out["S3"] = {s: {"r": lags, "values": _c3(z, mask, s, lags, pairs=pairs, seed=seed, periodic=boundary == "periodic",
+                                                  progress=lambda part, s=s: at(f"C₃ {s}", part))} for s in shapes}
     return out
 
 

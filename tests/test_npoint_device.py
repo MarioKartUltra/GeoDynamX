@@ -211,3 +211,59 @@ def test_the_window_names_the_correlation_and_the_third_moment_under_values(qtbo
     window.set_result(NPointStatistics().compute(_field(_labels(128)), _params(r_max=16, pairs=5_000)))
     assert names("S2")[0] == "S₂ aperiodic" and window.plots["S2"].titleLabel.text == "S₂(r) and χ(r)/χ(0)"
     assert window.note.text().startswith("phase 1: φ") and window.figure_record()["input"] == "labels"
+
+
+def test_a_run_tells_its_stage_under_the_tools_name_and_the_time_left_at_its_pace(monkeypatch):
+    """The window's strip shows what the tool reports: the stage, and once a second has passed the
+    time left at the pace so far. With encore on, the statistics are the first half of the run and
+    no time is named, encore having no estimate."""
+    import re
+
+    from dynamix.core import encore_backend as E
+    from dynamix.devices import npoint_statistics as module
+
+    clock = iter(range(0, 10_000, 2))                   # two seconds pass between any two readings
+    monkeypatch.setattr(module.time, "perf_counter", lambda: float(next(clock)))
+    seen = []
+    tell = lambda text, share: seen.append((text, share))    # noqa: E731
+    dev = NPointStatistics()
+    dev.compute(_field(_labels(96)), _params(r_max=16, pairs=2_000), progress=tell)
+    assert all(text.startswith("N-point: ") for text, _ in seen)
+    assert seen[0][0] == "N-point: S₂ aperiodic" and seen[0][1] == 0.0          # nothing behind it yet
+    assert all(re.fullmatch(r"N-point: .+, about \d+ s left", text) for text, _ in seen[1:])
+    assert seen[-1][0].startswith("N-point: S₃ equilateral") and seen[-1][1] < 1.0
+    seen.clear()
+    dev.compute(_field(np.random.default_rng(0).standard_normal((64, 64))),
+                _params(input="values", r_max=16, pairs=2_000, three_point="off"), progress=tell)
+    assert seen == [("N-point: ρ aperiodic", 0.0)]
+    seen.clear()
+    monkeypatch.setattr(E, "npcf", lambda *a, **k: {"available": False, "reason": "stand-in", "warnings": []})
+    dev.compute(_field(_labels(96)), _params(r_max=16, pairs=2_000, encore=True), progress=tell)
+    assert seen[-1] == ("N-point: encore multipoles", 0.5)
+    assert all(share <= 0.5 and "left" not in text for text, share in seen)
+
+
+def test_the_strip_names_the_stage_while_the_tool_runs(qtbot, clean_registry):
+    """A run through the main window puts the tool's stages on its strip, where the last run's time
+    stood until the landing."""
+    from conftest import make_field
+    from dynamix.devices import register_builtin_devices
+    from dynamix.shell.main_window import MainWindow
+
+    register_builtin_devices()
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win._auto_run_action.setChecked(True)
+    win.show()
+    win.load_field(make_field(shape=(64, 64)), "mem:x")
+    shown = []
+    set_reading = win._set_compute_reading
+    win._set_compute_reading = lambda text: (shown.append(text), set_reading(text))[1]
+    desc = [{"device": "npoint_statistics", "params": _params(input="values", r_max=16, pairs=2_000)}]
+    with qtbot.waitSignal(win.resolved, timeout=60000):
+        win.strips.set_steps(desc, field=win.field)
+        win._on_chain_edited(desc)
+        qtbot.wait(30)
+    qtbot.waitUntil(lambda: win._thread is None, timeout=60000)
+    assert any(text.startswith("N-point: ρ aperiodic") for text in shown)
+    assert any(text.startswith("N-point: C₃ equilateral") for text in shown)

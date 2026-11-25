@@ -20,6 +20,7 @@ result keeps its keys (``S2`` holds ρ, ``S3`` holds C₃) and its own curve is 
 from __future__ import annotations
 
 import dataclasses
+import time
 
 import numpy as np
 
@@ -30,6 +31,22 @@ from dynamix.model.param import Param, ParamKind
 __all__ = ["NPointStatistics"]
 
 _SHAPES = ("off", "equilateral", "right_isosceles", "collinear", "all")
+
+
+def _told(progress, *, whole: bool):
+    """The core's ``(stage, share)`` as the window shows it: the stage under the tool's name and,
+    once a second has passed, the time left at the pace so far. ``whole`` false: the statistics are
+    the first half of a run whose second half (encore) has no estimate, and no time is named."""
+    if progress is None:
+        return None
+    began = time.perf_counter()
+
+    def tell(stage, share):
+        elapsed = time.perf_counter() - began
+        left = f", about {elapsed * (1 - share) / share:.0f} s left" if whole and share > 0 and elapsed >= 1 else ""
+        progress(f"N-point: {stage}{left}", share if whole else 0.5 * share)
+
+    return tell
 
 
 class NPointStatistics:
@@ -97,13 +114,13 @@ class NPointStatistics:
         if values.ndim != 2:
             raise ValueError("npoint_statistics: a single-band label field (binarize the band first)")
         if str(params.get("input", "labels")) == "values":
-            return self._of_values(values, params)
+            return self._of_values(values, params, progress)
         phase = int(params["phase"])
         stats = npoint.npoint_statistics(
             values, phase=phase, boundary=str(params["boundary"]), r_max=int(params["r_max"]),
             directions=int(params["directions"]), chords=bool(params["chords"]), clusters=bool(params["clusters"]),
             three_point=str(params["three_point"]), pairs=int(params["pairs"]), seed=int(params["seed"]),
-            quantum=float(params["quantum"]))
+            quantum=float(params["quantum"]), progress=_told(progress, whole=not params.get("encore", False)))
         mask = np.isfinite(values) & (values == phase)
         r_max = min(int(params["r_max"]), min(values.shape) - 1)
         L = lineal_path(mask, r_max, "both")
@@ -111,6 +128,8 @@ class NPointStatistics:
         if params.get("encore", False):
             from dynamix.core import encore_backend
 
+            if progress is not None:
+                progress("N-point: encore multipoles", 0.5)
             orders = [int(t) for t in str(params.get("encore_orders", "2,3")).replace(";", ",").split(",") if t.strip()]
             encore = encore_backend.npcf(values, np.isfinite(values), phase, orders=orders,
                                          boundary=str(params["boundary"]), n_points=int(params["encore_points"]),
@@ -133,14 +152,15 @@ class NPointStatistics:
                 "raster_out": values.astype(np.float32), "record": record,
                 "warnings": list(stats.get("warnings") or []), "_shape": tuple(values.shape)}
 
-    def _of_values(self, values, params: dict) -> dict:
+    def _of_values(self, values, params: dict, progress=None) -> dict:
         """The result under Input "values": the core's statistics, the Curve contract's ``r`` and
         ``L`` the correlation under the first estimator, no raster of its own."""
         from dynamix.core import npoint
 
         stats = npoint.value_statistics(
             values, boundary=str(params["boundary"]), r_max=int(params["r_max"]), directions=int(params["directions"]),
-            three_point=str(params["three_point"]), pairs=int(params["pairs"]), seed=int(params["seed"]))
+            three_point=str(params["three_point"]), pairs=int(params["pairs"]), seed=int(params["seed"]),
+            progress=_told(progress, whole=True))
         first = next(iter(stats["S2"].values()))
         record = {"input": "values", "mean": stats["mean"], "std": stats["std"], "boundary": str(params["boundary"]),
                   "r_max": int(params["r_max"]), "directions": int(params["directions"]), "pairs": int(params["pairs"]),
