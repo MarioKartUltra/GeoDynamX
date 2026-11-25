@@ -280,6 +280,90 @@ def test_a_spanning_phase_is_reported_and_the_periodic_step_wraps():
     assert c2[0] > 0                                                  # 4 columns in from either end still reach
 
 
+def walk_the_torus(inside):
+    """The clusters of a boolean image on the torus by a walk that keeps each pixel's place in the unrolled
+    plane: the labels, and per cluster whether the walk met a pixel at two places (the cluster goes around)."""
+    ny, nx = inside.shape
+    lab = np.zeros(inside.shape, int)
+    around = [False]
+    for seed in zip(*np.nonzero(inside)):
+        if lab[seed]:
+            continue
+        lab[seed] = len(around)
+        around.append(False)
+        place = {seed: seed}
+        stack = [seed]
+        while stack:
+            i, j = stack.pop()
+            ui, uj = place[i, j]
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    a, b = (i + di) % ny, (j + dj) % nx
+                    if (di or dj) and inside[a, b]:
+                        if (a, b) not in place:
+                            place[a, b] = (ui + di, uj + dj)
+                            lab[a, b] = lab[seed]
+                            stack.append((a, b))
+                        elif place[a, b] != (ui + di, uj + dj):
+                            around[-1] = True
+    return lab, around
+
+
+def test_periodic_clusters_are_the_torus_clusters():
+    """A disc on the corner of the image is one cluster of the torus and four of the image; under the periodic
+    boundary every pair of the phase is then in one cluster, so C₂ is S₂."""
+    yy, xx = np.mgrid[:64, :64]
+    labels = (np.hypot(np.minimum(yy, 64 - yy), np.minimum(xx, 64 - xx)) <= 10).astype(float)
+    mask = np.ones_like(labels, bool)
+    lags = np.array([0, 2, 4, 8, 12, 16])
+    c2, inv = npoint.cluster_function(labels, mask, 1, lags, pairs=200_000, seed=3, periodic=True)
+    assert inv["clusters"] == 1 and inv["sizes"].tolist() == [int(labels.sum())]
+    assert inv["largest_frac"] == pytest.approx(labels.mean())
+    assert inv["torus"] and not inv["spans"]                          # it meets no image of itself
+    s2 = npoint.radial_cuts(npoint.s2_lag_map(labels == 1, mask, periodic=True), 16)["iso"][lags]
+    assert np.abs(c2 - s2).max() < 3e-3                               # the bound of the one-disc test above
+    _, inv = npoint.cluster_function(labels, mask, 1, lags, pairs=1000, seed=3, periodic=False)
+    assert inv["clusters"] == 4 and not inv["torus"] and not inv["spans"]
+
+
+def test_a_cluster_of_the_torus_spans_where_it_meets_its_own_image():
+    n = 64
+    yy, xx = np.mgrid[:n, :n]
+    band = (yy >= 10) & (yy < 14)                                     # around the rows' axis
+    oblique = (yy - xx) % n < 3                                        # around both axes at once
+    steep = (yy - 2 * xx) % n < 3                                      # twice around one axis for once around the other
+    blob = np.hypot(np.minimum(yy, n - yy), xx - 32) <= 9              # across a seam, around nothing
+    stair = np.abs(yy - (10 + 30 * xx // (n - 1))) <= 1                # edge to edge, the two ends 30 rows apart
+    for cluster, goes in ((band, True), (oblique, True), (steep, True), (blob, False), (stair, False)):
+        assert npoint.wraps(cluster) is goes
+        assert walk_the_torus(cluster)[1][1:] == [goes]
+    mask = np.ones((n, n), bool)
+    # the staircase touches the left and the right edge: it spans the image, and it is no ring of the torus
+    assert npoint.cluster_function(stair.astype(float), mask, 1, np.array([1]), pairs=100, seed=0, periodic=False)[1]["spans"]
+    assert not npoint.cluster_function(stair.astype(float), mask, 1, np.array([1]), pairs=100, seed=0, periodic=True)[1]["spans"]
+
+
+@pytest.mark.parametrize("seed, phi", [(0, 0.30), (1, 0.41), (2, 0.50), (3, 0.62)])
+def test_periodic_inventory_equals_a_walk_of_the_torus(seed, phi):
+    from scipy import ndimage
+
+    rng = np.random.default_rng(seed)
+    field = ndimage.gaussian_filter(rng.standard_normal((48, 56)), 1.5, mode="wrap")
+    mask = rng.random(field.shape) > 0.03                              # holes: an invalid pixel joins nothing
+    inside = (field > np.quantile(field, 1 - phi)) & mask
+    labels = np.where(mask, inside.astype(float), np.nan)
+    lab, around = walk_the_torus(inside)
+    sizes = np.bincount(lab.ravel())[1:]
+    _, inv = npoint.cluster_function(labels, mask, 1, np.array([1]), pairs=100, seed=0, periodic=True)
+    assert inv["clusters"] == len(sizes) and sorted(inv["sizes"].tolist()) == sorted(sizes.tolist())
+    assert inv["largest_frac"] == pytest.approx(sizes.max() / mask.sum())
+    largest = np.flatnonzero(sizes == sizes.max()) + 1
+    if len(largest) == 1:
+        assert inv["spans"] is around[largest[0]]
+    for k in np.unique(lab)[1:]:
+        assert npoint.wraps(lab == k) is around[k]
+
+
 def test_same_cluster_kernel_equals_its_numpy_twin():
     rng = np.random.default_rng(7)
     lab = rng.integers(-1, 4, (50, 70)).astype(np.int32)              # −1 invalid, 0 void, 1..3 clusters

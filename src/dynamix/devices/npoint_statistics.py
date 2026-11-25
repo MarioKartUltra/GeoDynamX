@@ -213,7 +213,7 @@ class NPointStatistics:
         c2 = result.get("C2") or {}
         if "clusters" in c2:
             parts.append(f"{c2['clusters']} clusters, largest {float(c2.get('largest_frac', float('nan'))):.1%}"
-                         + (", spans" if c2.get("spans") else ""))
+                         + ((", wraps" if c2.get("torus") else ", spans") if c2.get("spans") else ""))
         enc = result.get("encore")
         if enc and enc.get("available"):
             secs = sum(sum(t.values()) for t in (enc.get("timings") or {}).values())

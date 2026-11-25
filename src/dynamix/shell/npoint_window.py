@@ -227,7 +227,7 @@ class NPointWindow(QtWidgets.QWidget):
             c2.plot(k * rr[rr > 0], np.asarray(s3["values"], float)[rr > 0], pen=self._pen(warm, "aperiodic", 1.2),
                     symbol="t", symbolSize=4, symbolBrush=warm, symbolPen=None, name=f"{three} {shape.replace('_', ' ')}")
         self._draw_encore(res, cold, warm, ink)
-        inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans") if k in cl}
+        inv = {k: cl[k] for k in ("clusters", "largest_frac", "spans", "torus") if k in cl}
         text = ([f"values: mean {float(res['mean']):.4g}, σ {float(res['std']):.4g}"] if values
                 else [f"phase {phase}: φ {p_phase:.3f}"])
         for estimator, stats in res["S2"].items():
@@ -236,7 +236,8 @@ class NPointWindow(QtWidgets.QWidget):
                 text.append(f"ξ(1/e) {estimator} {format_length(k * float(xi), unit)}")
         if inv:
             text.append(f"clusters {inv.get('clusters', '?')}, largest {inv.get('largest_frac', float('nan')):.1%}"
-                        f"{', spans the field' if inv.get('spans') else ''}")
+                        + ((", wraps the torus" if inv.get("torus") else ", spans the field") if inv.get("spans") else "")
+                        + (" (clusters of the torus)" if inv.get("torus") else ""))
         for w in res.get("warnings") or []:
             text.append(str(w))
         self.note.setText(" · ".join(text))

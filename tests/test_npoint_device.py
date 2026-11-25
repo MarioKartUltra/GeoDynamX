@@ -87,6 +87,25 @@ def test_the_window_draws_the_panels_and_the_main_window_button_opens_it(qtbot):
     assert window.note.text().startswith("no n-point statistics")
 
 
+def test_the_reading_and_the_window_name_the_boundary_rule_of_the_clusters(qtbot):
+    """A band across the width: under the periodic boundary it wraps the torus, under the aperiodic one it
+    spans the field between two edges."""
+    from dynamix.shell.npoint_window import NPointWindow
+
+    band = np.zeros((64, 96))
+    band[20:26] = 1.0
+    dev = NPointStatistics()
+    torus = dev.compute(_field(band), _params(boundary="periodic", r_max=16, pairs=2000, three_point="off"))
+    free = dev.compute(_field(band), _params(boundary="aperiodic", r_max=16, pairs=2000, three_point="off"))
+    assert "1 clusters, largest 9.4%, wraps" in dev.reading(torus, _params(boundary="periodic"))
+    assert "1 clusters, largest 9.4%, spans" in dev.reading(free, _params())
+    window = NPointWindow(torus)
+    qtbot.addWidget(window)
+    assert "largest 9.4%, wraps the torus (clusters of the torus)" in window.note.text()
+    window.set_result(free)
+    assert "largest 9.4%, spans the field" in window.note.text() and "torus" not in window.note.text()
+
+
 def test_the_window_reads_lengths_in_the_fields_unit_when_given_the_conversion(qtbot):
     """Given the main window's pixel-to-length conversion, the lags, the chord lengths and the
     record read in the field's unit and the chord density stays a density in that unit; the

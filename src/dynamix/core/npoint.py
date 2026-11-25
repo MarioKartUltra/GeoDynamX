@@ -311,19 +311,41 @@ def _vertex(y0, x0, r, th):
     return (np.rint(y0 + r * np.sin(th)).astype(np.int64), np.rint(x0 + r * np.cos(th)).astype(np.int64))
 
 
+def clusters(inside, *, periodic: bool):
+    """The 8-connected clusters of a boolean image, labelled 1 … n, and n. The boundary rule is part of what a
+    cluster is (Torquato §12.4.4). Aperiodic, the free boundary of Lee and Torquato: a cluster is what the image
+    holds of it. Periodic: the image is a torus, and the clusters that touch across a seam are one cluster."""
+    if not periodic:
+        from scipy import ndimage
+
+        return ndimage.label(inside, structure=np.ones((3, 3), bool))
+    from dynamix.core.mz_edges import _torus_components
+
+    rows, cols = np.nonzero(inside)
+    lab = np.zeros(np.shape(inside), np.int32)
+    lab[rows, cols] = _torus_components(rows, cols, lab.shape) + 1
+    return lab, int(lab.max())
+
+
+def wraps(cluster) -> bool:
+    """Whether a cluster of the torus meets its own periodic image, the torus's sample-spanning. On the torus
+    doubled along both axes a cluster that goes around neither axis has four separate copies; one that goes
+    around has fewer, since a ring that closes once is cut open by no doubling."""
+    return clusters(np.tile(np.asarray(cluster, bool), (2, 2)), periodic=True)[1] < 4
+
+
 def cluster_function(labels, mask, phase: int, lags, *, pairs: int, seed: int, periodic: bool, progress=None):
     """The two-point cluster function C₂(r), the probability that two points a distance r apart lie
-    in the same cluster of the phase (Torquato ch. 2), the clusters by 8-connectivity, by Monte Carlo
-    over ``pairs`` valid anchors and uniform directions per lag, the end pixel rounded; a draw counts
-    when its end is a valid pixel (periodic: after the wrap). Returns ``(C2, inventory)`` with the
-    cluster count, the largest's share of the valid pixels, whether it spans the field between two
-    opposite edges, and the sizes. ``progress`` is told the share of the lags done."""
-    from scipy import ndimage
-
+    in the same cluster of the phase (Torquato ch. 2), the clusters by 8-connectivity under the boundary
+    rule of :func:`clusters`, by Monte Carlo over ``pairs`` valid anchors and uniform directions per lag,
+    the end pixel rounded; a draw counts when its end is a valid pixel (periodic: after the wrap). Returns
+    ``(C2, inventory)`` with the cluster count, the largest's share of the valid pixels, whether it spans
+    (aperiodic: the field between two opposite edges; periodic, ``torus``: it meets its own image), and the
+    sizes. ``progress`` is told the share of the lags done."""
     if progress is not None:
         progress(0.0)
     mask = np.asarray(mask, bool)
-    lab, n = ndimage.label(mask & (np.asarray(labels) == phase), structure=np.ones((3, 3), bool))
+    lab, n = clusters(mask & (np.asarray(labels) == phase), periodic=periodic)
     lab = np.where(mask, lab, -1).astype(np.int32)
     sizes = np.bincount(lab[lab > 0])[1:]
     rng = np.random.default_rng(seed)
@@ -341,9 +363,9 @@ def cluster_function(labels, mask, phase: int, lags, *, pairs: int, seed: int, p
     if sizes.size:
         big = lab == int(np.argmax(sizes)) + 1
         rows, cols = big.any(axis=1), big.any(axis=0)
-        spans = bool((rows[0] and rows[-1]) or (cols[0] and cols[-1]))
+        spans = wraps(big) if periodic else bool((rows[0] and rows[-1]) or (cols[0] and cols[-1]))
     inventory = {"clusters": int(n), "largest_frac": float(sizes.max() / max(valid_flat.size, 1)) if sizes.size else 0.0,
-                 "spans": spans, "sizes": sizes}
+                 "spans": spans, "torus": bool(periodic), "sizes": sizes}
     return c2, inventory
 
 
