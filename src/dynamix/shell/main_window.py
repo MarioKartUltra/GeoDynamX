@@ -1417,6 +1417,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.reference_panel.setVisible(False)
         self._left_split.addWidget(self.reference_panel)
         self.roi_panel = RoiPanel()
+        self._dock_heights_before_roi: "dict | None" = None     # set while the panel is open
         self.roi_panel.createRequested.connect(self._on_roi_create)
         # Saved ROIs; the active one is what a tool drop runs on.
         self._active_roi_id = None
@@ -7864,8 +7865,26 @@ both ``Canvas`` signals report the
         is not merely untidy: Create acts on whatever layer is selected NOW, so a stale panel is a
         button pointed at the wrong target.
         """
-        self.roi_panel.setVisible(False)
+        self._hide_roi_panel()
         self.canvas.clear_roi_band()
+
+    def _show_roi_panel(self, *args, **kwargs) -> None:
+        """Open the ROI panel (:meth:`RoiPanel.show_roi`), noting the docks' heights first: the
+        panel raises the Processing dock's minimum height, and the dock layout takes the
+        difference from the docks around it."""
+        if self._dock_heights_before_roi is None:
+            self._dock_heights_before_roi = {dock: dock.height() for dock in self.docks.values()
+                                             if dock.isVisible() and not dock.isFloating()}
+        self.roi_panel.show_roi(*args, **kwargs)
+
+    def _hide_roi_panel(self) -> None:
+        """Hide the ROI panel and give the docks the heights they had before it opened; the
+        layout keeps what the panel took otherwise."""
+        self.roi_panel.setVisible(False)
+        heights, self._dock_heights_before_roi = self._dock_heights_before_roi, None
+        if heights:
+            docks = [dock for dock in heights if dock.isVisible() and not dock.isFloating()]
+            self.resizeDocks(docks, [heights[dock] for dock in docks], QtCore.Qt.Vertical)
 
     def _on_roi_panel_closed(self) -> None:
         """The panel's ×: close it, drop the unsaved drawn box and any pending Place box. Saved
@@ -7917,8 +7936,8 @@ both ``Canvas`` signals report the
         values = getattr(self.field, "values", self.field)
         # FILE pixels: a display picture reports its file's dims.
         dims = native_shape(self.field) if hasattr(values, "shape") else None
-        self.roi_panel.show_roi(row, col, h, w, px_to_metres(self.field),
-                                blocked=self._roi_blocked_reason(), dims=dims)
+        self._show_roi_panel(row, col, h, w, px_to_metres(self.field),
+                             blocked=self._roi_blocked_reason(), dims=dims)
 
     def _on_roi_tool_clicked(self) -> None:
         """"ROI…" (left column): open the precision panel WITHOUT a drag -- the manual-dimensions
@@ -7978,7 +7997,7 @@ both ``Canvas`` signals report the
         spec = self.roi_panel.values() or {}
         boundary = spec.get("boundary") or defaults_for(get_device("wtmm2d_roi"))["boundary"]
         self.canvas.disarm_roi_placement()       # idempotent for the canvas's own click path
-        self.roi_panel.setVisible(False)
+        self._hide_roi_panel()
         self._on_roi_create({"roi_row": int(row), "roi_col": int(col),
                              "roi_h": int(h), "roi_w": int(w), "boundary": boundary})
 
@@ -9065,8 +9084,8 @@ both ``Canvas`` signals report the
             h = min(int(d["roi_h"]), dims[0]) if dims else int(d["roi_h"])
             w = min(int(d["roi_w"]), dims[1]) if dims else int(d["roi_w"])
             self.canvas.arm_roi_placement(h, w)
-            self.roi_panel.show_roi(0, 0, h, w, px_to_metres(self.field),
-                                    blocked="hover the raster — click to place and run", dims=dims)
+            self._show_roi_panel(0, 0, h, w, px_to_metres(self.field),
+                                 blocked="hover the raster — click to place and run", dims=dims)
             self._notify("wtmm2d_roi armed — set the window size below, hover the raster, "
                          "click to place and run", "status")
             return

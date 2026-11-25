@@ -1430,3 +1430,24 @@ def test_armed_roi_resizes_and_repositions_despite_an_invalid_old_origin(plain_w
     win.canvas.roiPlaced.emit(8, 10, 24, 30)
     spec = win.roi_panel.values()
     assert (spec['roi_row'], spec['roi_col'], spec['roi_h'], spec['roi_w']) == (8, 10, 24, 30)
+
+
+def test_closing_the_roi_panel_gives_the_docks_their_heights_back(pic_window, qtbot):
+    """The panel raises the Processing dock's minimum height, which the dock layout takes from the
+    docks around it (the tool list above, the chain below); its × returns what it took."""
+    win = pic_window
+    win.resize(1500, 1200)
+    win.show()
+    qtbot.wait(100)
+    before = {name: dock.height() for name, dock in win.docks.items()}
+    win._on_roi_tool_clicked()
+    qtbot.wait(100)
+    assert win.docks["dock.browser"].height() < before["dock.browser"]
+    win.roi_panel.close_button.click()
+    qtbot.wait(100)
+    assert {name: dock.height() for name, dock in win.docks.items()} == before
+    win._on_roi_tool_clicked()                              # and so at every later close
+    qtbot.wait(100)
+    win._reset_roi_selection()                              # a layer switch closes it too
+    qtbot.wait(100)
+    assert {name: dock.height() for name, dock in win.docks.items()} == before
