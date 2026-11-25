@@ -161,6 +161,7 @@ def test_modules_to_reload_widens_a_leaf_change_to_its_dependents():
             "dynamix.shell.components_window",
             "dynamix.shell.npoint_window",
             "dynamix.shell.recurrence_window",
+            "dynamix.shell.graph_window",
             "dynamix.shell.main_window",
         ]
 
@@ -224,6 +225,7 @@ def test_devloop_scan_detects_a_touched_file_and_resolves_its_dependents():
             "dynamix.shell.components_window",
             "dynamix.shell.npoint_window",
             "dynamix.shell.recurrence_window",
+            "dynamix.shell.graph_window",
             "dynamix.shell.main_window",
         ]
     finally:

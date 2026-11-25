@@ -115,6 +115,7 @@ from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA
 from dynamix.shell.components_window import ComponentsWindow
 from dynamix.shell.inpaint_window import InpaintHistogramsWindow
 from dynamix.shell.npoint_window import NPointWindow
+from dynamix.shell.graph_window import GraphWindow
 from dynamix.shell.recurrence_window import RecurrenceWindow
 from dynamix.shell.fork_dialog import FastForkSettingsDialog, ForkDialog, fast_fork_choice
 from dynamix.shell.bus_dialog import BusDialog
@@ -1767,6 +1768,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._recurrence_button.clicked.connect(self._on_recurrence_button_clicked)
         self._recurrence_window: RecurrenceWindow | None = None
         self.right_panel.add_section("Recurrence", self._recurrence_button)
+        # The graph of a result that carries a network: its vertices, its edges and its adjacency.
+        self._graph_button = QtWidgets.QPushButton("Network graph…")
+        self._graph_button.clicked.connect(self._on_graph_button_clicked)
+        self._graph_window: GraphWindow | None = None
+        self.right_panel.add_section("Network", self._graph_button)
         self._refresh_recurrence_button()
 
         # The transect list -- NOT view-scoped (a drawn
@@ -3782,6 +3788,7 @@ both ``Canvas`` signals report the
             "Spectrum": tables or res.get("h_map") is not None or has_ext or self._directional_params() is not None or res.get("_directional") is not None,
             "Curves": self._curves_button.isEnabled(),
             "Recurrence": bool(res.get("recurrence")),
+            "Network": bool(res.get("graph")),
             "Figures": has_ext,
             "Decomposition": self._decomposition_of(res) is not None,
             "Inpainting": bool(res.get("_hists")),
@@ -4445,9 +4452,16 @@ both ``Canvas`` signals report the
         window.activateWindow()
 
     def _refresh_recurrence_button(self) -> None:
-        """Enable the Recurrence scope for a result that carries a line's recurrence, feed an open
-        scope, and tell the Transect panel whether the active tool reads a line."""
+        """Enable the Recurrence scope for a result that carries a line's recurrence and the Network
+        graph for one that carries a network, feed the open windows, and tell the Transect panel
+        whether the active tool reads a line."""
         res = self._active_result if isinstance(self._active_result, dict) else {}
+        self._graph_button.setEnabled(bool(res.get("graph")))
+        self._graph_button.setToolTip(
+            "The network drawn as a graph, its vertices coloured by a measure, beside its adjacency matrix"
+            if res.get("graph") else "No network on the active layer: run Recurrence network on a field")
+        if self._graph_window is not None and self._graph_window.isVisible():
+            self._graph_window.set_result(res)
         enabled = bool(res.get("recurrence"))
         self._recurrence_button.setEnabled(enabled)
         self._recurrence_button.setToolTip(
@@ -4471,6 +4485,19 @@ both ``Canvas`` signals report the
                                   set_params=weak_method(self._set_tool_params))
         window.exportRequested.connect(lambda: self._export_comparison_figure(window, "recurrence"))
         self._recurrence_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_graph_button_clicked(self) -> None:
+        res = self._active_result if isinstance(self._active_result, dict) else {}
+        if not res.get("graph"):
+            return
+        if self._graph_window is not None:
+            self._graph_window.close()
+        window = GraphWindow(res, parent=self)
+        window.exportRequested.connect(lambda: self._export_comparison_figure(window, "network_graph"))
+        self._graph_window = window
         window.show()
         window.raise_()
         window.activateWindow()
