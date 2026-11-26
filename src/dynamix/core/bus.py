@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 __all__ = ["grid_mismatch", "materialize", "native_grid", "parse_sends", "register_plane",
-           "send_grid", "sends_for_field", "shown_plane"]
+           "send_grid", "sends_for_field", "shown_plane", "whole_plane"]
 
 #: Shown rasters of referenced layers, by stamp (a recipe fingerprint -> immutable content).
 #: Bounded: the engine cache keeps the bus results themselves; this only feeds recomputes.
@@ -252,6 +252,13 @@ def _read_window(send: dict, r0: int, c0: int, r1: int, c1: int) -> np.ndarray:
     if nodata is not None:
         values = np.where(values == nodata, np.nan, values)
     return np.where(np.abs(values) >= 3e38, np.nan, values)
+
+
+def whole_plane(send: dict) -> tuple:
+    """``(values, dx, dy)``: the send's whole native plane, float64, and its pixel step, for a
+    tool that reads a send on the send's own grid (the null model's statistics)."""
+    H, W, _x0, dx, _y0, dy = send_grid(send)
+    return _read_window(send, 0, 0, H, W), dx, dy
 
 
 def materialize(target, sends: list):

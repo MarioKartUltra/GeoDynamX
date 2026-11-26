@@ -22,24 +22,27 @@ def _key(send: dict) -> tuple:
 
 class BusDialog(QtWidgets.QDialog):
     """``candidates``: ``[{"label", "sends": [send...], "reason": None | str}]``;
-    ``sends``: the bus's current send list (pre-ticked, in order). OK -> :meth:`sends`."""
+    ``sends``: the bus's current send list (pre-ticked, in order). OK -> :meth:`sends`.
+    ``caption``: a tool's own words for what it reads from its sends, in place of the bus's."""
 
-    def __init__(self, candidates, sends=(), *, title="Route bands to a bus", parent=None):
+    def __init__(self, candidates, sends=(), *, title="Route bands to a bus", caption=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self._by_key: dict = {}
         self._loading = True
         outer = QtWidgets.QVBoxLayout(self)
-        outer.addWidget(QtWidgets.QLabel(
-            "Tick raw bands to send. Only datasets on this bus's grid can send; a processed "
-            "plane enters by forking a derivative first."))
+        head = QtWidgets.QLabel(caption or
+                                "Tick raw bands to send. Only datasets on this bus's grid can send; a processed "
+                                "plane enters by forking a derivative first.")
+        head.setWordWrap(True)
+        outer.addWidget(head)
         row = QtWidgets.QHBoxLayout()
         outer.addLayout(row)
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(["Datasets and bands"])
         row.addWidget(self.tree, 3)
         right = QtWidgets.QVBoxLayout()
-        right.addWidget(QtWidgets.QLabel("Bus order — drag to reorder"))
+        right.addWidget(QtWidgets.QLabel("Sent" if caption else "Bus order — drag to reorder"))
         self.order = QtWidgets.QListWidget()
         self.order.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
         self.order.setDefaultDropAction(QtCore.Qt.MoveAction)

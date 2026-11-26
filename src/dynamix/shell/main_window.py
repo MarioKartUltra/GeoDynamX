@@ -5184,9 +5184,11 @@ both ``Canvas`` signals report the
         self._set_step_param_silently(slot, "_sends", json.dumps(sends))   # the zone's descriptor keeps it across chain edits
         self._on_param_changed(slot, "_sends", json.dumps(sends))
 
-    def _sends_candidates(self, host_field, exclude_layer_id=None) -> list:
+    def _sends_candidates(self, host_field, exclude_layer_id=None, regions: bool = False) -> list:
         """Every raster dataset's bands (file sends, any grid) and every whole-grid raster
-        layer (a live layer send), for a step that reads sends on their own grids."""
+        layer (a live layer send), for a step that reads sends on their own grids; with
+        ``regions``, a region's layer too (what it shows on its region), for a tool that reads
+        its send whole and places nothing by georeference."""
         from dynamix.core.bus import sends_for_field
 
         out = []
@@ -5202,7 +5204,7 @@ both ``Canvas`` signals report the
                 if path and Path(path).is_file():
                     out.append({"label": layer.name, "sends": sends_for_field(field, path, layer.name),
                                 "reason": None})
-            if layer.tags.get("roi.window") or np.asarray(field.values).ndim != 2:
+            if (layer.tags.get("roi.window") and not regions) or np.asarray(field.values).ndim != 2:
                 continue
             out.append({"label": f"{layer.name} (layer)", "reason": None,
                         "sends": [{"layer": layer.layer_id, "label": f"{layer.name} (layer)",
@@ -5225,7 +5227,9 @@ both ``Canvas`` signals report the
         return rel.kind
 
     def _on_sends_edit_requested(self, layer_id: int) -> None:
-        """"Edit sends…": the sends of the layer's first step that declares them, with roles."""
+        """"Edit sends…": the sends of the layer's first step that declares them, with roles; a
+        step whose tool reads its sends in one way (``sends_caption``: the null model's field of
+        statistics) gets the plain list under the tool's own words."""
         from dynamix.core.bus import parse_sends
 
         layer = self._layer_by_id.get(layer_id)
@@ -5239,9 +5243,13 @@ both ``Canvas`` signals report the
         if host is None:
             return
         current = parse_sends(step.params.get("_sends"))
-        dialog = SendsDialog(self._sends_candidates(host, exclude_layer_id=layer_id), current,
-                             relation_of=lambda s: self._relation_text(host, s),
-                             title="Edit sends", parent=self)
+        caption = getattr(get_device(step.device), "sends_caption", None)
+        candidates = self._sends_candidates(host, exclude_layer_id=layer_id, regions=bool(caption))
+        if caption:
+            dialog = BusDialog(candidates, current, title="Edit sends", caption=caption, parent=self)
+        else:
+            dialog = SendsDialog(candidates, current, relation_of=lambda s: self._relation_text(host, s),
+                                 title="Edit sends", parent=self)
         if not dialog.exec():
             return
         if self.layer is None or self.layer.layer_id != layer_id:

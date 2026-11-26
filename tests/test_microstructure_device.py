@@ -82,3 +82,78 @@ def test_null_model_randomizes_the_phases_of_a_continuous_field_and_refuses_hole
     f[3, 3] = np.nan
     with pytest.raises(ValueError, match="invalid pixels"):
         dev.compute(field_of(f), defaults(dev, method="phase_randomized"))
+
+
+def sent(values, stamp, label="A (layer)", step=1.0):
+    """A layer send of ``values``: its plane filed under ``stamp``, as the shell files what a layer shows."""
+    import json
+
+    from dynamix.core.bus import register_plane
+
+    ny, nx = values.shape
+    register_plane(stamp, RasterField(name="a", values=values, frame=LocalFrame(units="px"),
+                                      x_axis=step * np.arange(float(nx)), y_axis=step * np.arange(float(ny))))
+    return json.dumps([{"layer": 7, "stamp": stamp, "label": label}])
+
+
+@pytest.mark.parametrize("method", ["anneal_s2", "anneal_s2_lineal", "gaussian_cut"])
+def test_null_model_reads_its_statistics_from_a_send_and_builds_on_the_host(labels, method):
+    from dynamix.core import reconstruction as rc
+
+    dev = NullModel()
+    host = field_of(np.random.default_rng(3).standard_normal((96, 128)))        # any field: it only fixes the grid
+    params = defaults(dev, method=method, r_max=16, sweeps=20.0, _sends=sent(labels, f"t-{method}"))
+    out = dev.compute(host, params)
+    stamp = out.provenance["null_model"]
+    assert out.values.shape == (96, 128) and set(np.unique(out.values)) == {0.0, 1.0}
+    phi = float(np.mean(labels == 1))
+    assert stamp["phi"] == pytest.approx(phi) and out.values.mean() == pytest.approx(phi, abs=1e-3)
+    assert stamp["target"] == {"label": "A (layer)", "shape": [192, 192],
+                               "send": {"layer": 7, "stamp": f"t-{method}", "label": "A (layer)"}}
+    got, want = rc.directional_s2(out.values == 1, 16), rc.directional_s2(labels == 1, 16)       # held against the SENT field's
+    assert stamp["s2_miss"] == pytest.approx(max(np.abs(got[k] - 0.5 * (want["x"] + want["y"])).max() for k in "xy"))
+    assert stamp["s2_miss"] < {"gaussian_cut": 0.08, "anneal_s2_lineal": 0.03, "anneal_s2": 0.02}[method]
+    assert "statistics of A (layer) (192 × 192 px)" in dev.reading(out, params)
+    np.testing.assert_array_equal(dev.compute(host, params).values, out.values)
+    other = dev.compute(host, {**params, "_sends": sent(labels, f"u-{method}", label="B (layer)")})
+    assert other.name != out.name                                   # the name follows the send, as a bus's does
+
+
+def test_null_model_without_a_send_is_what_it_was(labels):
+    import hashlib
+    import json
+
+    dev = NullModel()
+    own = {"method": "anneal_s2", "phase": 1, "r_max": 16, "sweeps": 20.0, "seed": 0}
+    out = dev.compute(field_of(labels), dict(own))                  # a recipe saved before the tool read sends
+    same = dev.compute(field_of(labels), {**own, "_sends": "[]"})
+    tag = hashlib.sha1(json.dumps(own, sort_keys=True, default=str).encode()).hexdigest()[:8]
+    assert out.name == same.name == f"f+null{tag}" and "target" not in out.provenance["null_model"]
+    np.testing.assert_array_equal(out.values, same.values)
+    assert dev.cache_key("src", {**own, "_sends": "[]"}) == dev.cache_key("src", own)
+    assert dev.declares_sends and "statistics of" not in dev.reading(out, own)
+
+
+def test_null_model_refuses_a_send_it_cannot_read_statistics_from(labels):
+    import json
+
+    dev = NullModel()
+    host = field_of(np.zeros((64, 64)))
+    two = json.dumps(json.loads(sent(labels, "r1")) + json.loads(sent(labels, "r2")))
+    with pytest.raises(ValueError, match="one send"):
+        dev.compute(host, defaults(dev, _sends=two))
+    with pytest.raises(ValueError, match="pixel step"):
+        dev.compute(host, defaults(dev, _sends=sent(labels, "r3", step=2.0)))
+    with pytest.raises(ValueError, match="binarize first"):
+        dev.compute(host, defaults(dev, _sends=sent(np.random.default_rng(0).standard_normal((64, 64)), "r4")))
+    holed = labels.copy()
+    holed[0, 0] = np.nan
+    with pytest.raises(ValueError, match="A \\(layer\\) holds invalid pixels"):
+        dev.compute(host, defaults(dev, _sends=sent(holed, "r5")))
+    with pytest.raises(ValueError, match="not computed yet"):
+        dev.compute(host, defaults(dev, _sends=json.dumps([{"layer": 9, "stamp": "never filed", "label": "B (layer)"}])))
+    f = np.random.default_rng(1).standard_normal((64, 64)).cumsum(1)
+    out = dev.compute(host, defaults(dev, method="phase_randomized", _sends=sent(f, "r6")))
+    assert np.abs(np.fft.rfft2(out.values)) == pytest.approx(np.abs(np.fft.rfft2(f)), rel=1e-6, abs=1e-6)
+    with pytest.raises(ValueError, match="the size of this field"):
+        dev.compute(field_of(np.zeros((32, 64))), defaults(dev, method="phase_randomized", _sends=sent(f, "r7")))
