@@ -663,11 +663,12 @@ def test_the_per_scale_outputs_are_computed_on_a_region_layer(builtins):
             assert np.ptp(r - full[64:160, 64:160]) < 1e-2 and abs(float(np.mean(r - full[64:160, 64:160]))) < 1.0
 
 
-def test_a_run_made_with_paint_on_the_reach_paints_the_reach(dev):
-    """Paint is a view-only choice, so a result is computed under whichever was set. A run made with
-    Paint on the reach has the dense map as its h-map for the method it was computed with, as for the
-    other method's view; the chains are then the view."""
-    p = _params(dev, measure="wtmm", p=2.0, paint="reach")
+@pytest.mark.parametrize("made_with", ["leaders", "p-leaders"])
+def test_a_run_made_with_paint_on_the_reach_paints_the_reach(dev, made_with):
+    """Paint and Method are view-only choices, so a result is computed under whichever were set. A
+    run made with Paint on the reach has the dense map as its h-map for the method it was computed
+    with, as for the other method's view; the chains are then the view."""
+    p = _params(dev, measure="wtmm", p=2.0, paint="reach", method=made_with)
     res = dev.compute(_field(fbm2d(128, 0.5, seed=23)), p)
     reach_h, _reach_r2 = res["_reach"]
     on = res["_support"][res["_fit"][0]]
@@ -678,6 +679,7 @@ def test_a_run_made_with_paint_on_the_reach_paints_the_reach(dev):
         assert np.isfinite(v["h_map"]).mean() > 0.9 and np.isfinite(v["h_map"][~on]).any(), method
         assert v["record"]["paint"] == "reach" and v["_painted_on_maxima"] is False
     assert np.allclose(np.nan_to_num(res["h_map"]), np.nan_to_num(reach_h))
+    assert res["record"]["h_from"] == made_with
     chains = dev.view(res, {**p, "paint": "chains"})
     assert np.array_equal(np.isfinite(chains["h_map"]), on & np.isfinite(reach_h))
     assert chains["_painted_on_maxima"] is True and chains["record"]["paint"] == "chains"
