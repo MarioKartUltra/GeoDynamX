@@ -22,7 +22,8 @@ def _utm(ny=40, nx=50, x0=500005.0, y0=4399995.0, d=10.0):
 
 def test_the_image_corner_is_half_a_pixel_out_from_the_first_centre():
     assert image_transform(_utm()) == pytest.approx((500000.0, 4400000.0, 10.0, -10.0))
-    assert image_transform(_utm(), s=4)[2:] == pytest.approx((40.0, -40.0))
+    # Decimated, a drawn pixel is centred on the sample it shows: its corner half of ITS width out.
+    assert image_transform(_utm(), s=4) == pytest.approx((499985.0, 4400015.0, 40.0, -40.0))
     assert field_crs(_utm()) == "EPSG:32613"
 
 

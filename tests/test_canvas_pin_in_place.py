@@ -138,14 +138,47 @@ def test_a_partial_last_block_keeps_exact_blocks_and_gestures_clamp_to_the_file(
 def test_canvas_lod_decimation_has_no_far_edge_drift(qtbot):
     """The canvas's own display decimation (lod_stride): ceil(n/s) samples each cover exactly
     s pixels -- the rect is ceil(n/s)*s, never n (which squeezed every sample by up to one
-    displayed sample at the far edge)."""
+    displayed sample at the far edge) -- and each block is centred on the pixel its sample was
+    read from: sample k, read at pixel k*s, spans [k*s - s/2, k*s + s/2)."""
     f = RasterField(name="big", values=np.zeros((100, 100)), frame=LocalFrame(),
                     x_axis=np.arange(100.0), y_axis=np.arange(100.0))
     canvas = Canvas()
     qtbot.addWidget(canvas)
     canvas.set_field(f, max_dim=40)                      # lod stride 3 -> 34 samples
-    assert _rect(canvas) == (-0.5, -0.5, 102.0, 102.0)
+    assert _rect(canvas) == (-1.5, -1.5, 102.0, 102.0)
     assert canvas._field_shape() == (100, 100)
+
+
+def test_a_strided_preview_and_the_decimated_picture_it_previews_are_pinned_alike(qtbot):
+    """A live preview holds every s-th sample of a raster, stamped as centred on its samples; the
+    settled raster is drawn through the canvas's own decimation at the same stride. Both show the
+    same samples, so both are pinned to the same rectangle and nothing moves at the landing."""
+    values = np.arange(100.0 * 100.0).reshape(100, 100)
+    f = RasterField(name="big", values=values, frame=LocalFrame(),
+                    x_axis=np.arange(100.0), y_axis=np.arange(100.0))
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.set_field(f, max_dim=40)
+    settled = _rect(canvas)
+    preview = RasterField(name="preview", values=values[::3, ::3], frame=LocalFrame(),
+                          x_axis=np.arange(100.0)[::3], y_axis=np.arange(100.0)[::3])
+    preview.provenance.update(display_stride=3, display_anchor="sample", full_dims=(100, 100))
+    canvas.set_field(preview)
+    assert _rect(canvas) == settled
+
+
+def test_a_block_picture_decimated_by_the_canvas_keeps_its_blocks_centres(qtbot):
+    """A display picture's sample stands for a block of file pixels from its first (4 px: its
+    centre 1.5 px in). Drawn at every 2nd sample, a drawn block is 8 px about that centre."""
+    f = RasterField(name="pic", values=np.zeros((50, 50)), frame=LocalFrame(),
+                    x_axis=np.arange(50.0), y_axis=np.arange(50.0))
+    f.provenance.update(display_stride=4, full_dims=(200, 200))
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.set_field(f)
+    assert _rect(canvas) == (-0.5, -0.5, 200.0, 200.0)
+    canvas.set_field(f, max_dim=25)                      # lod stride 2 -> 25 samples of 8 px
+    assert _rect(canvas) == (-2.5, -2.5, 200.0, 200.0)
 
 
 def test_saved_rois_are_outlined_at_their_file_pixels(qtbot):

@@ -44,19 +44,22 @@ def crs_metres(crs) -> "tuple | None":
 
 def image_transform(field, s: int = 1):
     """``(x0, y0, sx, sy)``: the map coordinate of item pixel (0, 0)'s corner and the step of
-    one drawn pixel at decimation ``s``. A display picture registers on its native file grid."""
+    one drawn pixel at decimation ``s``. A display picture registers on its native file grid. A
+    drawn pixel shows every ``s``-th sample and is centred on the one it shows, so the corner is
+    half of the drawn pixel's own width before that sample's centre."""
     from dynamix.roi.picture import display_stride, file_pixel_grid
 
     stride = display_stride(field)
     grid = file_pixel_grid(field) if stride > 1 else None
     if grid is not None:
         x0, dx, y0, dy, _nx, _ny = grid
-        return x0 - 0.5 * dx, y0 - 0.5 * dy, dx * stride * s, dy * stride * s
+        back = 0.5 + 0.5 * (s - 1) * stride          # a picture's sample is a block from its first file pixel
+        return x0 - back * dx, y0 - back * dy, dx * stride * s, dy * stride * s
     x = np.asarray(field.x_axis, dtype=np.float64)
     y = np.asarray(field.y_axis, dtype=np.float64)
     dx = (x[-1] - x[0]) / (x.size - 1) if x.size > 1 else 1.0
     dy = (y[-1] - y[0]) / (y.size - 1) if y.size > 1 else 1.0
-    return x[0] - 0.5 * dx, y[0] - 0.5 * dy, dx * s, dy * s
+    return x[0] - 0.5 * dx * s, y[0] - 0.5 * dy * s, dx * s, dy * s
 
 
 def reproject_for_display(values, field, dst_crs: str, s: int = 1, max_dim: int = 1024):

@@ -609,13 +609,16 @@ def test_set_field_keeps_full_resolution_extent_under_lod_decimation(qtbot):
     # block by 2) -- the old n-wide rect squeezed samples to 3.75 px and drifted by up to one
     # displayed sample at the far edge. Still the full-resolution grid, never the sample count.
     assert (rect.width(), rect.height()) == (32.0, 40.0)
-    # Center registration (edges drawn "between two pixels"): integer
-    # data coordinate j is the CENTER of pixel j, so the image spans [-0.5, n-0.5].
-    assert (rect.x(), rect.y()) == (-0.5, -0.5)
+    # Center registration (edges drawn "between two pixels"): integer data coordinate j is the
+    # CENTER of pixel j, and a drawn sample is centred on the pixel it was read from: sample k,
+    # read at pixel 4k, spans [4k - 2, 4k + 2), so the image begins half a drawn sample out.
+    assert (rect.x(), rect.y()) == (-2.0, -2.0)
 
 
 def test_set_field_full_resolution_extent_matches_an_undecimated_raster(qtbot):
-    """The same data-space extent, whether or not a stride was applied -- one registration."""
+    """The same data-space size, whether or not a stride was applied -- one registration: a
+    drawn sample sits about the pixel it was read from, so the decimated picture begins
+    (stride - 1)/2 pixels before the full one and every sample is where its pixel is."""
     canvas = Canvas()
     qtbot.addWidget(canvas)
 
@@ -623,8 +626,10 @@ def test_set_field_full_resolution_extent_matches_an_undecimated_raster(qtbot):
     canvas.set_field(values)                                   # stride 1
     plain = canvas.image_item.mapRectToView(canvas.image_item.boundingRect())
     canvas.set_field(values, max_dim=10)                       # stride 4
-    # exact blocks tile a multiple-of-stride grid exactly: the same data-space extent
-    assert canvas.image_item.mapRectToView(canvas.image_item.boundingRect()) == plain
+    drawn = canvas.image_item.mapRectToView(canvas.image_item.boundingRect())
+    # exact blocks tile a multiple-of-stride grid exactly: the same data-space size
+    assert drawn.size() == plain.size()
+    assert (drawn.x(), drawn.y()) == (plain.x() - 1.5, plain.y() - 1.5)
 
 
 def _flagged_result(shape=(64, 64), show_ghosts=True):

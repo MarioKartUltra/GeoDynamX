@@ -2231,8 +2231,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
             cmap = _resolve_cmap(self._colormap or DEFAULT_COLORMAP)
             if cmap is not None:
                 self.footprint_image_item.setColorMap(cmap)
+            # Each sample of the padded picture is centred on the pixel it was read at.
             self.footprint_image_item.setRect(QtCore.QRectF(
-                bc + (pc-.5) * px, br + (pr-.5) * py, padded.shape[1] * s * px, padded.shape[0] * s * py))
+                bc + (pc - s / 2) * px, br + (pr - s / 2) * py, padded.shape[1] * s * px, padded.shape[0] * s * py))
             self.footprint_image_item.setVisible(True)
         else:
             self.footprint_image_item.setVisible(False)
@@ -2780,7 +2781,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # chain sat half a pixel up-left, on the seams between pixels.
         # Native-block registration: the drawn image holds
         # m = ceil(n / s_lod) samples per axis, and each covers EXACTLY S = display_stride *
-        # s_lod FILE pixels -- sample k spans [k*S, (k+1)*S). So the rect is m*S, never the
+        # s_lod FILE pixels, about the centre of the sample it shows. So the rect is m*S, never the
         # stored length: for a display PICTURE that is its native extent (one coordinate
         # system -- the box, the ROI result and the image all speak file pixels), and for the
         # canvas's own LOD it removes the far-edge squeeze (n/m < s per sample). An ordinary
@@ -2797,7 +2798,12 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # block's centre pixel.
         prov = getattr(field, "provenance", None) or {}
         centred = prov.get("display_anchor") == "sample" or (py, px) != (1.0, 1.0)
-        half_x, half_y = (S_x / 2, S_y / 2) if centred else (0.5, 0.5)
+        # The canvas's own decimation draws every ``lod``-th stored sample over ``lod`` samples'
+        # width, about that sample's own centre: a stored sample covers S/lod file pixels from
+        # half a pixel before its first, so its centre is (S/lod - 1)/2 in and the drawn block
+        # starts S/2 before it. At full resolution that is the half pixel.
+        half_x, half_y = ((S_x / 2, S_y / 2) if centred
+                          else (0.5 + (S_x - S_x / lod) / 2, 0.5 + (S_y - S_y / lod) / 2))
         # A raster whose samples register off their pixel index (``display_offset`` = (dx, dy)
         # pixels, x then y, like the LastWave M-Z coarse channel) draws that far off the grid.
         reg_dx, reg_dy = prov.get("display_offset") or (0, 0)

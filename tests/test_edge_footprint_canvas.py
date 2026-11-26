@@ -66,13 +66,15 @@ def test_a_windowed_field_draws_its_footprint_at_its_file_position(qtbot):
 
 
 def test_a_decimated_footprint_spans_the_padded_extent(qtbot):
+    """Every second sample of the padded field, the first read 4 px before the raster: 12 drawn
+    pixels of 2 px, each centred on the pixel it was read at, as a decimated raster's are."""
     canvas = Canvas()
     qtbot.addWidget(canvas)
     canvas.set_field(_field())
     canvas.set_footprint(_footprint(stride=2))
     image = canvas.footprint_image_item
     rect = image.mapRectToView(image.boundingRect())
-    assert (rect.x(), rect.width()) == (-4.5, 24.0)
+    assert (rect.x(), rect.width()) == (-5.0, 24.0)
 
 
 def test_no_band_and_no_padding_draw_nothing_there(qtbot):
