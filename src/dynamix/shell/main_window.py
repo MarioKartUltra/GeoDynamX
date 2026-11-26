@@ -352,6 +352,14 @@ _DEFAULT_COLOR_POINTS = _hex(POINTS_COLOR)
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
+#: The keys of a layer's style that colour and shade a RASTER (the rest dress its overlays): of
+#: the dataset's own layer for the dataset's picture, in every view.
+_RASTER_STYLE = ("colormap", "stretch", "stretch_pct", "center", "center_mode", "bands", "bands_period",
+                 "bands_phase", "bands_k", "bands_q", "levels", "levels_colors", "levels_sieve", "hillshade",
+                 "sun_azimuth", "sun_altitude", "z_factor", "surface", "surface_source", "depth_positive",
+                 "colorbar")
+
+
 def _display_style_of(layer) -> dict:
     """The layer's stored overlay styling, defaults filled — tolerant of absent/garbled tags."""
     out = {}
@@ -1092,6 +1100,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # compute mints a new array), with the strong ref so a reused id() can never alias a
         # dead array. See ``_sync_holder_raster``.
         self._holder_raster_ref: "tuple | None" = None
+        self._styled_owner = None            # the layer whose raster colours the canvas wears
         self._levels_dialog = None           # the Slice window last opened
         #: ``(id(h_map), note)``: what the derived raster on show is, as its row names it.
         self._shown_note: "tuple | None" = None
@@ -2600,8 +2609,41 @@ class MainWindow(QtWidgets.QMainWindow):
         self._feed_cascade()
         self._to_map_live()
 
+    def _raster_owner(self):
+        """The layer whose tags colour the raster on the Raster canvas. A layer's own product (a
+        result's raster, a field its chain made) is its own; the dataset's picture, which is what an
+        analysis layer shows until it has a raster up, is the dataset's own layer's, as the Map and
+        the Vector view draw it."""
+        layer = self.layer
+        if (layer is None or layer.parent_id is None or self._holder_raster_ref is not None
+                or self._is_point_layer(layer)):
+            return layer
+        return next((l for l in self.project.layers
+                     if l.source_id == layer.source_id and l.parent_id is None), layer)
+
+    def _shown_style(self) -> dict:
+        """The active layer's style as the Raster canvas draws it: its own, with the raster's
+        colours those of :meth:`_raster_owner`."""
+        own, owner = _display_style_of(self.layer), self._raster_owner()
+        if owner is None or owner is self.layer:
+            return own
+        theirs = _display_style_of(owner)
+        return {**own, **{k: theirs[k] for k in _RASTER_STYLE}}
+
+    def _owner_id(self) -> "int | None":
+        owner = self._raster_owner()
+        return None if owner is None else owner.layer_id
+
+    def _follow_raster_owner(self) -> None:
+        """The raster on the canvas changed hands (the dataset's picture for the layer's product,
+        or back): the controls and the canvas take the new owner's colours."""
+        if self.layer is not None and self._owner_id() != self._styled_owner:
+            self._sync_display_controls(self.layer)
+
     def _on_display_style_changed(self, name: str, value) -> None:
-        """A display control moved: persist on the ACTIVE layer's tags and restyle the canvas.
+        """A display control moved: persist on the ACTIVE layer's tags and restyle the canvas; a
+        control of the raster's colours persists on the layer that owns the raster on show
+        (:meth:`_raster_owner`).
 
         Allowed on locked/frozen layers — these controls change how the measurement is DRAWN,
         never the measurement, so the lock's edit guard does not apply (same reasoning as
@@ -2618,13 +2660,14 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         if self.layer is None:
             return
+        tags = (self._raster_owner() if name in _RASTER_STYLE else self.layer).tags
         if name in _DISPLAY_PARAM_NAMES:
-            self.layer.tags[f"ui.{name}"] = repr(float(value))
+            tags[f"ui.{name}"] = repr(float(value))
         elif name in ("show_trails", "hillshade", "surface", "depth_positive", "wavelet_cascade",
                       "show_isolated", "colorbar"):
-            self.layer.tags[f"ui.{name}"] = "True" if value else "False"
+            tags[f"ui.{name}"] = "True" if value else "False"
         else:
-            self.layer.tags[f"ui.{name}"] = str(value)
+            tags[f"ui.{name}"] = str(value)
         if name == "color_vtrail" and self.layer.tags.get("ui.show_trails") != "True":
             self.layer.tags["ui.show_trails"] = "True"      # a colour for the trails asks to see them
         node = self.project.layer_stack.node(f"chn:{self.layer.layer_id}")
@@ -2638,13 +2681,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # label on a drag (knob_widgets.py's feedback-loop contract -- the OWNER calls
         # ``set_value`` once it has applied the value). Without this the thickness applied while
         # the number on the knob stayed put. Non-emitting by contract.
-        self.right_panel.set_style_values(_display_style_of(self.layer))
+        style = self._shown_style()
+        self._styled_owner = self._owner_id()
+        self.right_panel.set_style_values(style)
         # While the ACTIVE layer is a point layer, only its point-relevant setter may
         # reach the canvas -- the raster/overlay setters would restyle whatever raster is still
         # displayed with this (unrelated) layer's prefs. See ``_apply_display_style``'s own
         # docstring.
-        self._apply_display_style(_display_style_of(self.layer),
-                                  points_only=self._is_point_layer(self.layer))
+        self._apply_display_style(style, points_only=self._is_point_layer(self.layer))
         self._refresh_panel_relevance()
         # The arrangement scene reads THREE of the new keys (colormap for a layer's own
         # drape, color_vtrail as `_chain_color`'s fallback, color_points for a point layer's own
@@ -2655,7 +2699,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # flipped-away edit is picked up for free by ``_toggle_center_view``'s own unconditional
         # resync on the next flip-in.
         if name == "colormap" and self._center_view != "raster" \
-                and not _display_style_of(self.layer)["hillshade"]:
+                and not style["hillshade"]:
             # In-place LUT swap: a colormap change on a plain drape never needs the full
             # set_layers rebuild the sync runs -- Scene.set_colormap swaps mapper LUTs and
             # renders. Hillshade bakes RGBA, so that case (and every geometry-shaping key below)
@@ -2681,7 +2725,7 @@ off / z from this layer's own values / z from another loaded
         the flag's own resync sees the new source already filed)."""
         if self.layer is None:
             return
-        style = _display_style_of(self.layer)
+        style = self._shown_style()
         own = self._fields.get(self.layer.layer_id)
         own_shape = getattr(getattr(own, "values", None), "shape", None)
         eligible = []
@@ -2707,13 +2751,14 @@ off / z from this layer's own values / z from another loaded
             return
         enabled, source, apply_all = dialog.selection()
         if apply_all:
-            # Sibling tags first, so the active layer's ordinary styleChanged path below
-            # triggers ONE resync that already sees the whole family configured. A sibling
-            # whose id equals the chosen source resolves to its own field -- "same", which
-            # is exactly right for the master standing under its children.
+            # The family's tags first, so the ordinary styleChanged path below triggers ONE
+            # resync that already sees the whole family configured: every layer of the dataset,
+            # the active one too (that path files on the owner of the raster on show, which
+            # need not be the active layer). A layer whose id equals the chosen source resolves
+            # to its own field -- "same", which is exactly right for the master standing under
+            # its children.
             for sib in self.project.layers:
                 if (sib.source_id == self.layer.source_id
-                        and sib.layer_id != self.layer.layer_id
                         and not self._is_point_layer(sib)):
                     sib.tags["ui.surface_source"] = str(source)
                     sib.tags["ui.surface"] = "True" if enabled else "False"
@@ -2741,7 +2786,7 @@ off / z from this layer's own values / z from another loaded
 
         if self.layer is None:
             return
-        current = _display_style_of(self.layer)["colormap"]
+        current = self._shown_style()["colormap"]
         dialog = RampEditorDialog(current, parent=self)
         if dialog.exec() != QtWidgets.QDialog.Accepted:
             return
@@ -2767,7 +2812,7 @@ off / z from this layer's own values / z from another loaded
             values = getattr(self.field, "values", None)
         if values is None:
             return
-        style = _display_style_of(self.layer)
+        style = self._shown_style()
         bands = ((style["bands"], style["bands_period"], style["bands_phase"], int(style["bands_k"]))
                  if style["bands"] != "off" else None)
         dialog = LevelsDialog(np.asarray(values, dtype=np.float64),
@@ -3122,8 +3167,10 @@ off / z from this layer's own values / z from another loaded
         self._on_display_style_changed("levels", breaks_text)
 
     def _sync_display_controls(self, layer) -> None:
-        """On layer switch: show the layer's stored styling and apply it to the canvas."""
-        style = _display_style_of(layer)
+        """On layer switch: show the layer's stored styling and apply it to the canvas (the
+        raster's colours those of the layer that owns the raster on show)."""
+        style = self._shown_style() if layer is self.layer else _display_style_of(layer)
+        self._styled_owner = self._owner_id() if layer is self.layer else layer.layer_id
         self.right_panel.set_style_values(style)     # non-emitting -- RightPanel's own contract
         # A point layer's own styling never reaches the canvas's raster/overlay state
         # -- see ``_apply_display_style``'s own docstring.
@@ -3788,7 +3835,7 @@ both ``Canvas`` signals report the
         # swatches and the isolated toggle hide; the colormap and the stretch are the chains' colours.
         painted = bool(res.get("_painted_on_maxima"))
         overlays = has_ext or has_chains or points
-        style = _display_style_of(self.layer)
+        style = self._shown_style() if self.layer is not None else _display_style_of(None)
         shade = single and style["hillshade"]
         from dynamix.shell.ramps import is_diverging
         diverging = single and is_diverging(style["colormap"])
@@ -5338,6 +5385,7 @@ both ``Canvas`` signals report the
                               else (1.0, 1.0))
         values = np.asarray(result.values)
         self._holder_raster_ref = (id(values), values)   # the next result lands the dataset back
+        self._follow_raster_owner()
         self._active_field = (self.layer.layer_id if self.layer is not None else None, result)
         self._show_stage_reading(result)
         self._apply_raster_visibility(showing_product=True)
@@ -5492,6 +5540,7 @@ both ``Canvas`` signals report the
             if self.layer is not None:
                 self.layer_list.set_layer_name(self.layer.layer_id, self.layer.name)
             self._holder_raster_ref = None
+        self._follow_raster_owner()
         self._sync_colorbar()
 
     def _colorbar_label(self) -> str:
@@ -5513,7 +5562,7 @@ both ``Canvas`` signals report the
         """Show the active layer's colour bar (``ui.colorbar``) with its title, or hide it."""
         if self.layer is None or self._is_point_layer(self.layer):
             return
-        self.canvas.set_colorbar(_display_style_of(self.layer)["colorbar"], self._colorbar_label())
+        self.canvas.set_colorbar(self._shown_style()["colorbar"], self._colorbar_label())
 
     def _on_colorbar_label_edited(self, text: str) -> None:
         """The bar's Title…: the layer's own title, or "" for the automatic one."""
