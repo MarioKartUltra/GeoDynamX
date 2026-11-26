@@ -1092,6 +1092,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # compute mints a new array), with the strong ref so a reused id() can never alias a
         # dead array. See ``_sync_holder_raster``.
         self._holder_raster_ref: "tuple | None" = None
+        self._levels_dialog = None           # the Slice window last opened
         #: ``(id(h_map), note)``: what the derived raster on show is, as its row names it.
         self._shown_note: "tuple | None" = None
         #: (layer_id, field) when the active row's chain ends on a field stage (noise alone,
@@ -2781,6 +2782,7 @@ off / z from this layer's own values / z from another loaded
             dialog.levelsApplied.connect(
                 lambda breaks, *_: breaks and self._on_display_style_changed("bands", "off"))
         dialog.levelsPreviewRequested.connect(self._on_levels_preview_requested)
+        self._levels_dialog = dialog
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -3075,6 +3077,42 @@ off / z from this layer's own values / z from another loaded
             breaks_text, colors_text, min_island = self._levels_vector_pending
             self._levels_vector_pending = None
             self._on_levels_applied(breaks_text, colors_text, min_island)
+
+    def _slice_follows_measure(self, step: int, name: str, old, new) -> None:
+        """A tool's view-only choice picks which of its rasters is on the canvas, and a colour
+        slice is drawn on one raster's values: the slice on show is filed under the choice it was
+        made for (``ui.levels_by_view``) and the new choice's own comes back, or none where it
+        never had one. The controls and the canvas follow before the new raster lands."""
+        tags, keys = self.layer.tags, ("ui.levels", "ui.levels_colors", "ui.levels_sieve")
+        kept = json.loads(tags.get("ui.levels_by_view", "{}"))
+        was, now = (f"{self._names[step]}.{name}={v}" for v in (old, new))
+        if tags.get("ui.levels"):
+            kept[was] = [tags.get(k, "") for k in keys]
+        else:
+            kept.pop(was, None)
+        mine = kept.get(now)
+        for k, v in zip(keys, mine or ("", "", "")):
+            if mine:
+                tags[k] = v
+            else:
+                tags.pop(k, None)
+        if kept:
+            tags["ui.levels_by_view"] = json.dumps(kept, sort_keys=True)
+        else:
+            tags.pop("ui.levels_by_view", None)
+        self._sync_display_controls(self.layer)
+
+    def _reopen_slice_dialog(self) -> None:
+        """An open Slice window shows the histogram of the raster it was opened on: where the
+        raster on the canvas changed under it, it opens again on the new one, in its place."""
+        dialog = self._levels_dialog
+        if dialog is None or not dialog.isVisible():
+            return
+        place = dialog.geometry()
+        dialog.close()
+        dialog.deleteLater()
+        self._on_levels_dialog_requested()
+        self._levels_dialog.setGeometry(place)
 
     def _on_levels_applied(self, breaks_text: str, colors_text: str,
                            min_island: int = 0) -> None:
@@ -8962,6 +9000,7 @@ both ``Canvas`` signals report the
             return
         if not self._edit_confirmed(step_index, name, value):
             return
+        replaced = self._params[step_index].get(name)
         self._params[step_index][name] = value
         if self._inspected_step == step_index:
             self._device_panel.set_values(self._params[step_index])
@@ -8999,6 +9038,13 @@ both ``Canvas`` signals report the
             self._drive_follower_inspectors(int(value))
         device = get_device(self._names[step_index])
         view_only = any(p.name == name and p.view for p in device.params)
+        choice = next((p for p in device.params if p.name == name and p.view and p.kind is ParamKind.CHOICE),
+                      None)
+        if choice is not None and replaced is None:
+            replaced = choice.default                  # a knob never turned sits at its default
+        measure = choice is not None and replaced != value
+        if measure:
+            self._slice_follows_measure(step_index, name, replaced, value)
         if not self._bypassed[step_index] and is_transform(device) and not view_only:
             if self._auto_runs():
                 self._pending_layers.discard(self.layer.layer_id)
@@ -9007,6 +9053,8 @@ both ``Canvas`` signals report the
                 self._mark_transforms_pending()
         else:
             self._reresolve()
+        if measure:
+            self._reopen_slice_dialog()
         if hasattr(device, "sketch") and not view_only:
             self._show_stage_preview(step_index)
         self._sync_recon_section()
