@@ -1360,6 +1360,37 @@ def test_an_roi_forks_its_own_pixels_as_a_dataset(plain_window, qtbot, monkeypat
     np.testing.assert_array_equal(np.asarray(win._field_for_source(roi.source_id).values), parent)
 
 
+def test_what_stands_in_a_forks_place_is_drawn_at_the_forks_place(plain_window, qtbot, monkeypatch):
+    """A fork is drawn where its region was on its source. A field stage's live picture while a knob
+    moves and a tool's result raster stand in the fork's place, so they are pinned there too, where
+    both were drawn from the source's first pixel."""
+    import dynamix.shell.main_window as mw
+
+    def rect():
+        r = win.canvas.image_item.mapRectToView(win.canvas.image_item.boundingRect())
+        return (r.x(), r.y(), r.width(), r.height())
+
+    win = plain_window
+    _save(win, row=4, col=5, h=16, w=20)
+    monkeypatch.setattr(mw, "ForkDialog", _Fork({"name": "roi crop", "bands": [0], "vectors": False,
+                                                 "nest": True, "temporary": True}))
+    win._on_fork_roi_requested(win.project.rois[-1].roi_id)
+    place = (4.5, 3.5, 20.0, 16.0)                              # (col - 1/2, row - 1/2, w, h)
+    assert rect() == place
+    win.add_device("binarize")
+    qtbot.waitUntil(lambda: win._thread is None, timeout=10000)
+    step = win._names.index("binarize")
+    win._on_param_changed(step, "divide_from", "slider")
+    qtbot.waitUntil(lambda: win._thread is None, timeout=10000)
+    win._on_param_changed(step, "divide", float(np.median(win.field.values)))
+    assert win._holder_raster_ref is None and rect() == place   # the live picture, ahead of the run
+    qtbot.waitUntil(lambda: win._thread is None, timeout=10000)
+    assert rect() == place                                      # the field the stage made
+    win.add_device("holder_measure")
+    qtbot.waitUntil(lambda: win._thread is None and win._holder_raster_ref is not None, timeout=30000)
+    assert rect() == place                                      # a result's raster
+
+
 def test_a_refined_field_at_an_roi_draws_over_the_rois_file_pixels(plain_window, qtbot):
     """Dyadic interpolation at the 16 x 20 ROI makes a 31 x 39 field half a file pixel apart; the
     canvas draws it over the ROI's own 16 x 20 file pixels, so the ROI's outline encloses it."""

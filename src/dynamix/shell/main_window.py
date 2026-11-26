@@ -2904,7 +2904,8 @@ off / z from this layer's own values / z from another loaded
                 y_axis=np.asarray(self.field.y_axis)[::s],
                 name=f"{self.field.name}·{label}",
                 provenance={**(getattr(self.field, "provenance", None) or {}), **stamp})
-        self.canvas.set_field(derived)              # in place of the dataset, as the raster it previews
+        # In place of the dataset, as the raster it previews, and at the dataset's place.
+        self.canvas.set_field(derived, **self._dataset_place())
         self._apply_raster_visibility(showing_product=True)
         self._holder_raster_ref = None
         # The Map places a stride preview by its sample axes: block k centred on its sample.
@@ -5440,7 +5441,7 @@ both ``Canvas`` signals report the
                 # The Raster tab shows the selected layer alone: its result raster replaces the
                 # dataset image, pinned at its region, with the layer's own style. Context over
                 # the parent is the Map view's (the layer stack).
-                self.canvas.set_field(derived)
+                self.canvas.set_field(derived, **self._dataset_place())
                 self._apply_raster_visibility(showing_product=True)
                 self.canvas.clear_overlays()
                 self.canvas.set_pick_chains(None)
@@ -6194,6 +6195,15 @@ both ``Canvas`` signals report the
         if base is None or str((getattr(base, "provenance", None) or {}).get("crs")) != str(prov.get("crs")):
             return None
         return base
+
+    def _dataset_place(self) -> dict:
+        """Where the canvas draws the active dataset (a fork at its region of its source, at its own
+        pitch), as :meth:`Canvas.set_field` takes it: what a raster shown in the dataset's place is
+        given too, or it is drawn from the source's first pixel."""
+        if self.field is None:
+            return {}
+        pitch = self._display_pitch(self.field)
+        return {"display_origin": self._display_origin(self.field), "display_pitch": pitch, "roi_pitch": pitch}
 
     def _display_pitch(self, field) -> tuple[float, float]:
         """File pixels of the dataset ``field`` was forked from per sample of ``field``, (rows,
