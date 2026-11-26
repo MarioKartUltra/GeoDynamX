@@ -330,10 +330,11 @@ class CwtLeaders:
         fit_range = (float(scales[fit[0]]), float(scales[fit[-1]])) if fit else (float("nan"), float("nan"))
         # On the maxima measure the dilation spreads each maximum's reading over its disc, so a pixel off
         # the chains only repeats the nearest chain's value: the h-map paints the chains (the maxima pixels
-        # of the finest scale in the fit range) and keeps the dense map as the reach, a Paint choice.
+        # of the finest scale in the fit range) and keeps the dense map as the reach, a Paint choice. Paint
+        # is view-only, so a run is made under either: the map is the one the choice names.
         support = np.isfinite(measured) if on_maxima else None
         h_map_reach, r2_map_reach = h_map, r2_map
-        if on_maxima and fit:
+        if on_maxima and fit and str(params.get("paint", "chains")) == "chains":
             h_map, r2_map = _on_chains(h_map, r2_map, support[fit[0]])
 
         sets = {"cwt-leaders": {"values": [leaders[j] for j in range(len(scales))], "valid": valid,
