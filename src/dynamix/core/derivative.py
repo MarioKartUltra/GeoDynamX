@@ -49,6 +49,10 @@ def raster_choices(result: dict, shown_label: str = "as shown") -> list:
     the raster ON SCREEN first (``raster_out``, else ``h_map``), then the decomposition stacks
     (2D-SSA / tucker components in the numbering the Orientation knob picks, PCs), tucker's
     per-band recon / residual on a multiband field, then the single rasters."""
+    if result.get("_raster_is_data") and result.get("raster_out") is not None:
+        # The raster on screen is a grid of its own (a tool's coarser grid, :func:`result_grid`):
+        # the fork takes it alone, the result's other rasters being on the field's grid.
+        return [(shown_label, np.asarray(result["raster_out"]))]
     shape = tuple(result.get("_shape") or ())
     out = []
 
@@ -84,10 +88,21 @@ def carried_from(field) -> dict:
 
 
 def result_grid(result: dict, field):
-    """``(frame, x_axis, y_axis)`` of the grid the result's pixels and coordinates live on."""
+    """``(frame, x_axis, y_axis)`` of the grid the result's pixels and coordinates live on. A
+    raster that is data on a coarser grid of its own (``_raster_is_data``: sample k at the field's
+    pixel k × ``_display_stride`` + ``_raster_display_offset``, x then y) has the field's axes at
+    those pixels."""
     if result.get("_roi_axes") is not None:
         x, y = result["_roi_axes"]
         return (result.get("_frame") or field.frame), np.asarray(x), np.asarray(y)
+    if result.get("_raster_is_data") and result.get("_display_stride"):
+        from dynamix.geo.mapping import axis_at
+
+        s = int(result["_display_stride"])
+        dx, dy = (float(d) for d in result.get("_raster_display_offset") or (0.0, 0.0))
+        ny, nx = np.shape(result["raster_out"])[:2]
+        return (field.frame, axis_at(field.x_axis, np.arange(nx) * s + dx),
+                axis_at(field.y_axis, np.arange(ny) * s + dy))
     return field.frame, np.asarray(field.x_axis), np.asarray(field.y_axis)
 
 
