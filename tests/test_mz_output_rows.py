@@ -28,6 +28,8 @@ from dynamix.core.rasterfield import RasterField
 from dynamix.engine.resolve import output_key, resolve
 from dynamix.model.device import declared_outputs, defaults_for, get_device
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 DEM = pathlib.Path(__file__).resolve().parents[1] / "docs" / "demo" / "dem_crop.npz"
 NOTE = re.compile(r"(\d+) it · (converged|still improving|rising|diverging) · -?\d+\.\d dB")
 LAZY = ("coarse", "thumbnail", "recon", "recon_edges_only", "residual")

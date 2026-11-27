@@ -13,6 +13,8 @@ from dynamix.core.rasterfield import RasterField
 from dynamix.engine.resolve import output_key, resolve
 from dynamix.model.device import declared_outputs, defaults_for, get_device, validate_params
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 MFA = ("holder_measure", "holder_multiaffine")
 RECON_OF = {"holder_measure": "band_recon_measure",
             "holder_multiaffine": "band_recon_multiaffine"}

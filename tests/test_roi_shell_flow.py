@@ -13,6 +13,8 @@ import pytest
 from dynamix.core.frames import LocalFrame
 from dynamix.core.rasterfield import RasterField
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 
 def _picture(ny=10, nx=14, s=5, full=(50, 70), source="/nonexistent/pic.tif"):
     f = RasterField(name="pic@pic5", values=np.arange(ny * nx, dtype=float).reshape(ny, nx),

@@ -29,6 +29,8 @@ from dynamix.shell.settings import load_settings, update_settings
 
 from tests.test_shell_window import STUB_CHAIN, _FIELD, loaded, stub_devices, window  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 
 class _FakeArrangement:
     """A simple recorder standing in for ``ArrangementView`` -- exactly the methods

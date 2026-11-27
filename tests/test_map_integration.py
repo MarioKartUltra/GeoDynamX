@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from test_roi_shell_flow import _fork, _roi_child, _save, registered_builtins  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 
 @pytest.fixture
 def geo_window(qtbot, registered_builtins, tmp_path):

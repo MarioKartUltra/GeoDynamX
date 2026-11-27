@@ -9,6 +9,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 pytest.importorskip("PySide6")
 rasterio = pytest.importorskip("rasterio")
 

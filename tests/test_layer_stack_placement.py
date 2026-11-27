@@ -102,3 +102,29 @@ def test_a_fork_near_an_roi_result_goes_below_the_outline():
     reconcile(s, [("src0", "dem"), ("src1", "fork")], layers, near={"src:src1": "prod:1"},
               rois=rois)
     assert _tree(s)[0][1][0] == ("roig:roi0", ["roi:roi0", "src:src1", "prod:1"])
+
+
+def test_only_what_is_sent_gets_rows():
+    """Content enters the stack when it is sent: ``send`` names the datasets, layers and ROIs that may
+    be given rows. What already has rows keeps them and what is gone leaves, sent or not."""
+    s = LayerStack()
+    layers = [LayerInfo(1, "src0", HOLDER), LayerInfo(2, "src0", WTMM)]
+    reconcile(s, [("src0", "dem")], layers, send=set())
+    assert _tree(s) == []
+    reconcile(s, [("src0", "dem")], layers, send={"layer:2"})
+    assert _tree(s) == [("ds:src0", ["chn:2", "ext:2"])]                # a tool's layer without its dataset
+    reconcile(s, [("src0", "dem")], layers, send={"src:src0"})
+    assert _tree(s) == [("ds:src0", ["chn:2", "ext:2", "src:src0"])]    # the layer's rows stay
+    reconcile(s, [("src0", "dem")], layers, rois=[("roi0", "src0", "A")], send={"roi:roi0"})
+    assert s.node("roi:roi0") is not None and s.node("prod:1") is None
+    reconcile(s, [("src0", "dem")], [layers[0]], send=set())
+    assert s.node("chn:2") is None and s.node("src:src0") is not None   # gone content leaves
+
+
+def test_a_sent_layer_gets_the_rows_it_comes_to_have():
+    s = LayerStack()
+    reconcile(s, [("src0", "dem")], [LayerInfo(1, "src0", frozenset({"Field"}))], send={"layer:1"})
+    assert _tree(s) == []                                               # nothing to draw yet
+    reconcile(s, [("src0", "dem")], [LayerInfo(1, "src0", WTMM)], send={"layer:1"})
+    assert _tree(s) == [("ds:src0", ["chn:1", "ext:1"])]
+

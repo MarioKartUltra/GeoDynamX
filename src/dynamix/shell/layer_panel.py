@@ -360,9 +360,13 @@ class LayerPanel(QtWidgets.QTreeWidget):
     #: ``(layer_id, output name)`` -- "Mark level" on a per-level output row: the level it shows
     #: joins (or leaves) the levels marked for figures.
     outputMarkToggled = QtCore.Signal(int, str)
+    #: ``(kind, id, send)`` -- "Send to Map" / "Remove from Map": a dataset (``"source"``), a layer
+    #: (``"layer"``) or an ROI (``"roi"``) enters or leaves the stack the Map and the Vector view draw.
+    sendToMapRequested = QtCore.Signal(str, str, bool)
 
     def __init__(self, project=None, parent=None):
         super().__init__(parent)
+        self._on_map: set = set()                       # what is on the Map, told by the window
         self.setColumnCount(2)
         # Column 0 (the NAME column) takes the surplus; column 1 (the button widgets) takes only
         # what its buttons need. Why: with no resize mode set at all,
@@ -1138,7 +1142,20 @@ class LayerPanel(QtWidgets.QTreeWidget):
         remove_action = menu.addAction("Delete layer and children")
         remove_action.triggered.connect(lambda: self.removeRequested.emit(layer_id))
         self._add_layer_actions(menu, layer_id)
+        self._add_map_action(menu, "layer", layer_id)
         return menu
+
+    def set_on_map(self, keys) -> None:
+        """What is on the Map, as ``"source:<id>"``, ``"layer:<id>"`` and ``"roi:<id>"``; the menus
+        word their action by it."""
+        self._on_map = set(keys)
+
+    def _add_map_action(self, menu: QtWidgets.QMenu, kind: str, ident) -> None:
+        """"Send to Map", or "Remove from Map" for what is there: nothing is drawn on the Map or in
+        the Vector view until it is sent."""
+        on = f"{kind}:{ident}" in self._on_map
+        action = menu.addAction("Remove from Map" if on else "Send to Map")
+        action.triggered.connect(lambda: self.sendToMapRequested.emit(kind, str(ident), not on))
 
     def _add_layer_actions(self, menu: QtWidgets.QMenu, layer_id: int) -> None:
         """The actions on a layer's chain and result, on its own row and on the dataset row its
@@ -1194,6 +1211,7 @@ class LayerPanel(QtWidgets.QTreeWidget):
                        if l.source_id == source_id and l.parent_id is None), None)
         if master is not None:
             self._add_layer_actions(menu, master.layer_id)
+        self._add_map_action(menu, "source", source_id)
         remove_src = menu.addAction("Remove dataset")
         remove_src.triggered.connect(lambda: self.removeSourceRequested.emit(source_id))
         return menu
@@ -1229,9 +1247,17 @@ class LayerPanel(QtWidgets.QTreeWidget):
         if len(stackable) >= 2:
             stack = menu.addAction(f"Build band stack from {len(stackable)} selected layers")
             stack.triggered.connect(lambda: self.stackRequested.emit(stackable))
+        send = menu.addAction(f"Send {len(items)} selected rows to the Map")
+        send.triggered.connect(lambda: self._send_selection(items))
         delete = menu.addAction(f"Delete {len(items)} selected rows")
         delete.triggered.connect(lambda: self._remove_selection(items))
         return menu
+
+    def _send_selection(self, items) -> None:
+        layer_ids, roi_ids, source_ids, _bands = self._sort_selection(items)
+        for kind, ids in (("source", source_ids), ("layer", layer_ids), ("roi", roi_ids)):
+            for ident in ids:
+                self.sendToMapRequested.emit(kind, str(ident), True)
 
     def _build_roi_context_menu(self, roi_id: str) -> QtWidgets.QMenu:
         """An ROI row's menu: Fork ROI as dataset… (the region's pixels as a dataset of their
@@ -1239,6 +1265,7 @@ class LayerPanel(QtWidgets.QTreeWidget):
         menu = QtWidgets.QMenu(self)
         fork_action = menu.addAction("Fork ROI as dataset…")
         fork_action.triggered.connect(lambda: self.forkRoiRequested.emit(roi_id))
+        self._add_map_action(menu, "roi", roi_id)
         delete_action = menu.addAction("Delete ROI")
         delete_action.triggered.connect(lambda: self.removeRoiRequested.emit(roi_id))
         return menu

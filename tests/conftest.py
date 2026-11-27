@@ -295,3 +295,30 @@ def pytest_collection_modifyitems(config, items):
     if deselected:
         config.hook.pytest_deselected(items=deselected)
         items[:] = [item for item in items if "pyvista" not in item.keywords]
+
+
+@pytest.fixture
+def everything_sent_to_map(monkeypatch):
+    """For tests about what the Map and the Vector view draw: every dataset, layer and ROI is sent
+    there as it appears, where the app waits for "Send to Map"."""
+    from dynamix.shell.main_window import MainWindow
+
+    plain = MainWindow._reconcile_stack
+
+    def sending(self, near=None):
+        for layer in self.project.layers:
+            layer.tags["map.sent"] = "1"
+        self._stack_send |= {f"src:{sid}" for sid in self.project.sources}
+        self._stack_send |= {f"roi:{roi.roi_id}" for roi in self.project.rois}
+        return plain(self, near)
+
+    monkeypatch.setattr(MainWindow, "_reconcile_stack", sending)
+    # A test that adds a layer to the project by hand has not given the stack its pass.
+    plain_sync = MainWindow._sync_arrangement
+
+    def syncing(self, *args, **kwargs):
+        self._reconcile_stack()
+        return plain_sync(self, *args, **kwargs)
+
+    monkeypatch.setattr(MainWindow, "_sync_arrangement", syncing)
+

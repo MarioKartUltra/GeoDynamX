@@ -206,12 +206,17 @@ def _top(group) -> int:
     return 1 if group.children and getattr(group.children[0], "kind", None) == "outline" else 0
 
 
-def reconcile(stack: LayerStack, sources, layers, near=None, rois=()) -> int:
+def reconcile(stack: LayerStack, sources, layers, near=None, rois=(), send=None) -> int:
     """Give content without a row a row by the default placement, and remove rows whose
     content is gone. Rows already present never move. ``near`` maps a new row id to an
     existing row id: the new row goes to the top of that row's group (a fork). ``rois`` are the
     saved ROIs ``(roi_id, source_id, label)``: each has a group in its dataset's group with its
-    outline row on top. Returns the number of rows removed."""
+    outline row on top. ``send`` names the content that may be given rows (``src:<source>``,
+    ``layer:<id>``, ``roi:<id>``): content outside it gets none; ``None`` is all of it. Returns the
+    number of rows removed."""
+    def sent(key: str) -> bool:
+        return send is None or key in send
+
     near = near or {}
     labels = dict(sources)
     rois = [r for r in rois if r[1] in labels]
@@ -226,7 +231,7 @@ def reconcile(stack: LayerStack, sources, layers, near=None, rois=()) -> int:
 
     for sid, label in sources:
         rid = f"src:{sid}"
-        if stack.node(rid) is not None:
+        if stack.node(rid) is not None or not sent(rid):
             continue
         anchor = near.get(rid)
         parent = stack.parent_of(anchor) if anchor else None
@@ -237,12 +242,16 @@ def reconcile(stack: LayerStack, sources, layers, near=None, rois=()) -> int:
             stack.insert(Row(rid, "raster"), parent.id, _top(parent))
 
     for roi_id, sid, label in rois:
-        if stack.node(f"roi:{roi_id}") is None:
+        if stack.node(f"roi:{roi_id}") is None and sent(f"roi:{roi_id}"):
             group = _auto_group(stack, f"roig:{roi_id}", f"ROI {label}",
                                 parent_id=_auto_group(stack, f"ds:{sid}", labels[sid]).id)
             stack.insert(Row(f"roi:{roi_id}", "outline"), group.id, 0)
 
     for info in layers:
+        if not sent(f"layer:{info.layer_id}"):
+            continue
+        if not (rows_for(info) or info.channels):
+            continue                                    # nothing to draw yet: no empty group
         if info.channels is not None:
             target = _auto_group(stack, f"stack:{info.layer_id}", "Stack", kind="stack")
             for n in range(len(info.channels)):

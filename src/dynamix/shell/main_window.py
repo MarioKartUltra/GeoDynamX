@@ -1413,6 +1413,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.layer_list.outputHideToggled.connect(self._on_output_hide_toggled)
         self.layer_list.saveRackRequested.connect(self._on_save_rack_requested)
         self.layer_list.outputMarkToggled.connect(self._on_output_mark_toggled)
+        self.layer_list.sendToMapRequested.connect(self._on_send_to_map)
         self.resolved.connect(self._fan_out_to_inspectors)
         # What the browser rows were last greyed for (_sync_browser_states).
         self._browser_key = None
@@ -1507,6 +1508,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._ref_map_cache: dict = {}    # ref_id -> (layer, map CRS, the layer in that CRS)
         self.layers_panel = None      # the Layers section, built with the right panel
         self._stack_near: dict = {}   # a fork's row -> the row it was forked from (placement)
+        self._stack_send: set = set()  # a dataset or an ROI sent to the Map, until the stack has its row
         self._footprints: list = []   # dynamix.geo.footprints records (data browser)
         self._previews: dict = {}     # group_key -> (name, preview RasterField) draped on the world
         self._reference_layers: dict = {}   # ref_id -> geo.vectors.VectorLayer (native CRS)
@@ -1811,6 +1813,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                                     "layers_height": int(h)}))
         self.layers_panel.rowSelected.connect(self._on_layers_row_selected)
         self.layers_panel.zoomRequested.connect(self._on_layers_zoom)
+        self.layers_panel.removeRequested.connect(self._on_row_leaves_map)
         self._refresh_panel_relevance()
         self.canvas.transectDrawn.connect(self._on_canvas_transect_drawn)
 
@@ -11227,8 +11230,8 @@ both ``Canvas`` signals report the
     def _stack_entry_flags(self, layer) -> "dict | None":
         """What the layer stack says of ``layer``'s 3-D entry: its rank (the topmost of its
         rows, in drawing order), the raster's and the vectors' opacity, and which of its rows
-        are visible; ``None`` when none is. A layer with no row in the stack draws as it did
-        before the stack existed."""
+        are visible; ``None`` when none is, and for a raster layer with no row in the stack (not
+        sent to the Map). A point layer has no rows and draws as it always did."""
         drawn = self.project.layer_stack.drawn(include_hidden=True)
         state = {row.id: (v, o) for row, v, o in drawn}
         # The lift rank counts the layers that draw vectors, bottom first by their highest
@@ -11245,6 +11248,8 @@ both ``Canvas`` signals report the
             f"src:{sid}" if layer.parent_id is None else None)
         show_outline = state.get(f"roi:{layer.roi_id}", (True, 1.0))[0] if layer.roi_id else True
         if not any(r in state for r in (raster_id, f"ext:{lid}", f"chn:{lid}") if r):
+            if not self._is_point_layer(layer):
+                return None                     # not sent to the Map: not drawn here either
             return {"rank": 0, "raster_opacity": 1.0, "vector_opacity": 1.0,
                     "show_raster": True, "show_extrema": True, "show_chains": False,
                     "show_outline": show_outline, "extrema_style": "blocks"}
@@ -11306,8 +11311,19 @@ both ``Canvas`` signals report the
         near = {**self._stack_near, **(near or {})}
         self._stack_near = {}
         rois = [(r.roi_id, r.source_id, r.label) for r in self.project.rois]
+        # Content enters the stack when it is sent. A dataset's and an ROI's mark is its row; a
+        # layer's rows come and go with its runs, so its mark is a tag, which a layer holding rows
+        # in a stack saved before the mark is given here.
+        held = {rid.split(":")[1] for rid in self.project.layer_stack.row_ids()
+                if rid.split(":")[0] in ("prod", "ext", "chn", "ch")}
+        for layer in self.project.layers:
+            if str(layer.layer_id) in held:
+                layer.tags["map.sent"] = "1"
+        send = self._stack_send | {f"layer:{l.layer_id}" for l in self.project.layers
+                                   if l.tags.get("map.sent") == "1"}
+        self._stack_send = set()
         dropped = reconcile(self.project.layer_stack, sources, self._layer_infos(), near=near,
-                            rois=rois)
+                            rois=rois, send=send)
         for roi in self.project.rois:          # an outline row's eye is the ROI's own H
             node = self.project.layer_stack.node(f"roi:{roi.roi_id}")
             if node is not None:
@@ -11324,8 +11340,61 @@ both ``Canvas`` signals report the
                 self.map_view.set_map_crs(self.project.map_crs)
         if self.layers_panel is not None:
             self.layers_panel.set_stack(self.project.layer_stack)
+        rows = set(self.project.layer_stack.row_ids())
+        self.layer_list.set_on_map(
+            [f"source:{sid}" for sid in self.project.sources if f"src:{sid}" in rows]
+            + [f"roi:{roi.roi_id}" for roi in self.project.rois if f"roi:{roi.roi_id}" in rows]
+            + [f"layer:{l.layer_id}" for l in self.project.layers if l.tags.get("map.sent") == "1"])
         self._redraw_map()
         return dropped
+
+    def _map_rows_of(self, kind: str, ident: str) -> list:
+        """The rows the stack holds for a dataset (``"source"``: its raster and its own layer's
+        rows), a layer or an ROI."""
+        rows = self.project.layer_stack.row_ids()
+        if kind == "roi":
+            return [r for r in rows if r == f"roi:{ident}"]
+        if kind == "source":
+            own = [str(l.layer_id) for l in self.project.layers
+                   if l.source_id == ident and l.parent_id is None]
+            return [r for r in rows if r == f"src:{ident}"] + [r for i in own for r in self._map_rows_of("layer", i)]
+        return [r for r in rows if r.split(":")[0] in ("prod", "ext", "chn", "ch") and r.split(":")[1] == str(ident)]
+
+    def _map_sent(self, kind: str, ident: str) -> bool:
+        """Whether a dataset, a layer or an ROI is on the Map (and so in the Vector view)."""
+        if kind == "layer":
+            layer = self._layer_by_id.get(int(ident))
+            return layer is not None and layer.tags.get("map.sent") == "1"
+        return f"{'src' if kind == 'source' else 'roi'}:{ident}" in self.project.layer_stack.row_ids()
+
+    def _on_send_to_map(self, kind: str, ident: str, send: bool) -> None:
+        """"Send to Map" / "Remove from Map" in the Processing tree: a dataset, a layer or an ROI
+        enters the stack the Map and the Vector view draw, by the default placement, or leaves it.
+        A dataset takes its own layer's rows with it."""
+        layers = ([l for l in self.project.layers if l.source_id == ident and l.parent_id is None]
+                  if kind == "source" else
+                  [l for l in (self._layer_by_id.get(int(ident)),) if l is not None] if kind == "layer" else [])
+        if send:
+            if kind != "layer":
+                self._stack_send.add(f"{'src' if kind == 'source' else 'roi'}:{ident}")
+            for layer in layers:
+                layer.tags["map.sent"] = "1"
+        else:
+            for row in self._map_rows_of(kind, ident):
+                self.project.layer_stack.remove(row)
+            for layer in layers:
+                layer.tags.pop("map.sent", None)
+        self._reconcile_stack()
+        if self._arrangement_shown():
+            self._sync_arrangement()
+
+    def _on_row_leaves_map(self, row_id: str) -> None:
+        """"Remove from Map" on a row of the Layers panel: what the row belongs to leaves the stack."""
+        kind, _, rest = row_id.partition(":")
+        if kind in ("src", "roi"):
+            self._on_send_to_map("source" if kind == "src" else "roi", rest, False)
+        else:
+            self._on_send_to_map("layer", rest.split(":", 1)[0], False)
 
     def _shown_output_of(self, layer):
         """The lazy output ``layer``'s Show puts up, or ``None`` (the field, or an eager
@@ -11807,6 +11876,7 @@ both ``Canvas`` signals report the
             if extent is not None:                  # the Map opens where Raster was looking
                 self.map_view.view.setRange(extent, padding=0)
             self._sync_view_switcher()
+            self._note_empty_map()
             return
         self._ensure_arrangement()
         frame_mode = view == "vector"
@@ -11874,6 +11944,14 @@ both ``Canvas`` signals report the
         self._arrangement.set_scale_space(opts["scale_space"], opts["scale_space_stretch"])
         self._sync_arrangement(frame_mode)
         self._sync_view_switcher()
+        self._note_empty_map()
+
+    def _note_empty_map(self) -> None:
+        """Said on entering the Map or the Vector view while nothing has been sent there, where the
+        status line is free."""
+        if not self.project.layer_stack.row_ids() and not self.statusBar().currentMessage():
+            self._notify("nothing is on the Map: right-click a dataset or a layer in Processing "
+                         "and choose Send to Map", "status")
 
     def _cycle_center_view(self) -> None:
         """Tab's own action (``eventFilter`` calls this now, not :meth:`_toggle_center_view`) --

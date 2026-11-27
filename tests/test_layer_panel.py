@@ -450,7 +450,7 @@ def test_context_menu_has_rename_remove_and_refined_run(panel, project):
     titles = [a.text() for a in menu.actions()]
     assert titles == ["Rename", "Delete layer", "Delete layer and children", "New refined run",
                       "Fork derivative dataset…", "Route bands to a new bus…",
-                      "Save chain as rack…"]
+                      "Save chain as rack…", "Send to Map"]
 
 
 def test_context_menu_remove_action_emits_removeRequested(panel, project, qtbot):
@@ -1361,7 +1361,7 @@ def test_a_result_rows_menu_offers_delete_layer_and_delete_layer_and_children(pa
     titles = [a.text() for a in menu.actions()]
     assert titles == ["Rename", "Delete layer", "Delete layer and children", "New refined run",
                       "Fork derivative dataset…", "Route bands to a new bus…",
-                      "Save chain as rack…"]
+                      "Save chain as rack…", "Send to Map"]
     only = next(a for a in menu.actions() if a.text() == "Delete layer")
     with qtbot.waitSignal(panel.removeLayerOnlyRequested, timeout=1000) as sig:
         only.trigger()
@@ -1376,12 +1376,12 @@ def test_an_roi_row_offers_fork_and_delete_roi_by_menu_and_delete_by_key(panel, 
     source, master, roi = _roi_setup(panel, project)
     item = panel._roi_items[roi.roi_id]
     menu = panel._build_roi_context_menu(roi.roi_id)
-    assert [a.text() for a in menu.actions()] == ["Fork ROI as dataset…", "Delete ROI"]
+    assert [a.text() for a in menu.actions()] == ["Fork ROI as dataset…", "Send to Map", "Delete ROI"]
     with qtbot.waitSignal(panel.forkRoiRequested, timeout=1000) as sig:
         menu.actions()[0].trigger()
     assert sig.args == [roi.roi_id]
     with qtbot.waitSignal(panel.removeRoiRequested, timeout=1000) as sig:
-        menu.actions()[1].trigger()
+        menu.actions()[2].trigger()
     assert sig.args == [roi.roi_id]
     panel.setCurrentItem(item)
     with qtbot.waitSignal(panel.removeRoiRequested, timeout=1000) as sig:
@@ -1483,7 +1483,7 @@ def test_the_dataset_row_offers_its_master_layers_actions(panel, project, qtbot)
     menu = panel._build_source_context_menu(source.source_id)
     assert [a.text() for a in menu.actions()] == ["New refined run", "Fork derivative dataset…",
                                                   "Route bands to a new bus…", "Save chain as rack…",
-                                                  "Remove dataset"]
+                                                  "Send to Map", "Remove dataset"]
     fork = next(a for a in menu.actions() if a.text() == "Fork derivative dataset…")
     with qtbot.waitSignal(panel.forkDerivativeRequested) as blocker:
         fork.trigger()
@@ -1496,10 +1496,10 @@ def test_a_temporary_derivative_row_offers_save_as(panel, project, qtbot):
     master_actions = ["New refined run", "Fork derivative dataset…", "Route bands to a new bus…",
                       "Save chain as rack…"]
     assert [a.text() for a in panel._build_source_context_menu(source.source_id).actions()] \
-        == master_actions + ["Remove dataset"]
+        == master_actions + ["Send to Map", "Remove dataset"]
     source.temporary = True
     menu = panel._build_source_context_menu(source.source_id)
-    assert [a.text() for a in menu.actions()] == ["Save derivative as…", *master_actions, "Remove dataset"]
+    assert [a.text() for a in menu.actions()] == ["Save derivative as…", *master_actions, "Send to Map", "Remove dataset"]
     with qtbot.waitSignal(panel.saveDerivativeRequested) as blocker:
         menu.actions()[0].trigger()
     assert blocker.args == [source.source_id]

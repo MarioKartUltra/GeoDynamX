@@ -20,6 +20,8 @@ from dynamix.core.rasterfield import RasterField
 from dynamix.engine.resolve import output_key, resolve
 from dynamix.model.device import declared_outputs, defaults_for, get_device
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 N = 64
 J = 3
 LASTWAVE = (-0.5, -0.5)

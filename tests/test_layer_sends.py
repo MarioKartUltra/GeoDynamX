@@ -94,7 +94,8 @@ def test_the_multi_selection_menu_builds_a_stack_and_deletes(dem, qtbot):
     lp = win.layer_list
     items = [lp._layer_items[a.layer_id], lp._layer_items[b.layer_id]]
     texts = [x.text() for x in lp._build_multi_context_menu(items).actions()]
-    assert texts == ["Build band stack from 2 selected layers", "Delete 2 selected rows"]
+    assert texts == ["Build band stack from 2 selected layers", "Send 2 selected rows to the Map",
+                     "Delete 2 selected rows"]
     with qtbot.waitSignal(lp.stackRequested) as blocker:
         lp._build_multi_context_menu(items).actions()[0].trigger()
     assert blocker.args == [[a.layer_id, b.layer_id]]

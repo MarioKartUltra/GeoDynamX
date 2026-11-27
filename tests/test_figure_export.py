@@ -15,6 +15,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from tests.test_colorbar import _H, _load, _middle, _rgb
 from tests.test_shell_window import stub_devices, window  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 DEM = pathlib.Path(__file__).resolve().parents[1] / "docs" / "demo" / "dem_crop.npz"
 
 

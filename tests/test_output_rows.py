@@ -13,6 +13,8 @@ from dynamix.core.rasterfield import RasterField
 from dynamix.model.device import defaults_for, get_device
 from dynamix.model.project import Project
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 
 def _shown(canvas):
     """The raster the canvas shows on top: the product when one is up, else the dataset."""

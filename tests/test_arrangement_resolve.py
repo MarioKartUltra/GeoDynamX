@@ -58,6 +58,8 @@ class _BlockingBoomStack(_StubStack):
 rasterio = pytest.importorskip("rasterio", reason="rasterio not installed")
 from rasterio.transform import from_origin      # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 _GEO_CRS = "EPSG:32615"
 
 

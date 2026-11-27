@@ -50,6 +50,7 @@ class LayersPanel(QtWidgets.QWidget):
     opacityChanged = QtCore.Signal()      # a slider tick: the views re-fade, nothing else moved
     rowSelected = QtCore.Signal(str)
     zoomRequested = QtCore.Signal(str)
+    removeRequested = QtCore.Signal(str)  # "Remove from Map" on a row: what the row belongs to leaves the stack
     heightChanged = QtCore.Signal(int)
 
     def __init__(self, stack, label_of, parent=None, height: int = DEFAULT_HEIGHT):
@@ -367,6 +368,8 @@ class LayersPanel(QtWidgets.QWidget):
             menu.addAction("Ungroup").triggered.connect(lambda: self.ungroup(nid))
         menu.addAction("Show only this").triggered.connect(lambda: self._solo(nid))
         menu.addAction("Zoom to").triggered.connect(lambda: self.zoomRequested.emit(nid))
+        if not isinstance(self._stack.node(nid), Group):
+            menu.addAction("Remove from Map").triggered.connect(lambda: self.removeRequested.emit(nid))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _rename(self, group_id) -> None:
