@@ -174,7 +174,7 @@ NEW_MODULES = ["hyperbolic_preview", "figure_fits", "figure_samples", "orientati
               "disorder", "analytic_cwt", "ridge", "leaders", "grand_canonical", "large_deviation", "directional", "interpolating", "fractional", "sem_header", "cwt_leaders",
               "keys", "execution", "deferred", "morse",
                "phases", "finite_difference", "npoint", "encore_backend",
-               "microstructure", "reconstruction", "effective", "consistency"]
+               "microstructure", "reconstruction", "effective", "consistency", "maxima_recon"]
 
 
 def _normalised(path: pathlib.Path) -> str:
