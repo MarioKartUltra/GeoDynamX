@@ -257,6 +257,11 @@ class MZEdges:
             "_display_offset": _DISPLAY_OFFSET,
         }
 
+    def run_rows(self, params: dict) -> tuple:
+        """The rows that compute on Run while Live is off: the LastWave engine's reconstruction
+        rows; the printed algorithm computes them when shown."""
+        return ("recon", "recon_edges_only", "residual") if _engine(params) == "lastwave" else ()
+
     def view(self, result: dict, params: dict) -> dict:
         """The view-only knobs pick or shape a lazy output, which the engine computes and caches
         under its own key; the analysis arrays are shown unchanged. The returned copy's

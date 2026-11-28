@@ -448,6 +448,40 @@ BAND_PER_PARAM = Param("band_per", ParamKind.CHOICE, default="voice", choices=("
                        choice_labels=("per voice (xsmurf)", "per octave"), label="Similitude per")
 
 
+#: The reconstruction rows' knobs, drawn in the right panel's Reconstruction section and
+#: view-only, so the analysis key never sees them; the rows' keys fold them in.
+_RECON = "reconstruction"
+RECON_PARAMS = (
+    Param("recon_method", ParamKind.CHOICE, default="atoms",
+          choices=("atoms", "mz_sobolev", "mz_pocs"),
+          choice_labels=("minimum norm", "M–Z Sobolev", "M–Z projections"), label="Method",
+          view=True, section=_RECON),
+    Param("recon_log10_weight", ParamKind.FLOAT, default=-3.0, min=-8.0, max=2.0,
+          label="Prior weight (log₁₀ w)", view=True, section=_RECON,
+          active_when=("recon_method", ("mz_sobolev",))),
+    Param("recon_coarse", ParamKind.CHOICE, default="low_pass",
+          choices=("low_pass", "thumbnail", "mean_only"),
+          choice_labels=("low-pass", "thumbnail", "mean only"), label="Coarse share", view=True,
+          section=_RECON),
+    Param("recon_unit", ParamKind.CHOICE, default="spans", choices=("spans", "line_points"),
+          choice_labels=("owned stretches", "line maxima only"), label="Keep from each line",
+          view=True, section=_RECON),
+    Param("recon_unowned", ParamKind.BOOL, default=True, label="Keep unowned maxima", view=True,
+          section=_RECON, active_when=("recon_unit", ("spans",))),
+    Param("recon_max_iter", ParamKind.INT, default=300, min=10, max=5000, label="Iterations",
+          view=True, section=_RECON),
+    # Off: the rows compute on Run only, since a Line Hölder drag re-keys them and a solve takes
+    # minutes. It changes no result, so no output reads it.
+    Param("recon_live", ParamKind.BOOL, default=False, label="Live", view=True, section=_RECON),
+)
+#: The knobs the two rows' keys fold in.
+_RECON_KEYS = tuple(p.name for p in RECON_PARAMS if p.name != "recon_live")
+#: The rows a reconstruction runs for.
+_RECON_ROWS = ("reconstruction", "recon_residual")
+#: The edges whose analysis transforms a filled window rather than the padded field.
+_WINDOW_EDGES = ("gaussian_taper", "daf_periodic")
+
+
 def chaining_reading(similitude: float, params: dict) -> str:
     """The two lines beside the similitude knob: the largest Hölder exponent a chain can carry
     through the band at these voices, η and band mode (``chainable_h`` gives the lower limit
@@ -607,7 +641,8 @@ class WTMM2D:
         # maxima; "modulus" and "argument" name the per-scale outputs below, at the level the
         # Transport shows. View-only, so the analysis key never sees it.
         Param("show", ParamKind.CHOICE, default="edges",
-              choices=("edges", "modulus", "argument"), label="Show", view=True),
+              choices=("edges", "modulus", "argument", *_RECON_ROWS), label="Show", view=True),
+        *RECON_PARAMS,
         PRECISION_PARAM,
     )
 
@@ -622,9 +657,25 @@ class WTMM2D:
 
     #: The layer panel's output rows, a radio over ``show``, off by default: the lifted
     #: wavelet-gradient modulus the extrema are detected on, and its argument, one cache entry
-    #: per level, computed on request.
+    #: per level, computed on request; the field rebuilt from the maxima the chain's filters keep,
+    #: and its residual.
     outputs = (Output("modulus", "raster", lazy=True, label="modulus", per_level=True),
-               Output("argument", "raster", lazy=True, label="argument", per_level=True))
+               Output("argument", "raster", lazy=True, label="argument", per_level=True),
+               Output("reconstruction", "raster", lazy=True, selects=True, params=_RECON_KEYS,
+                      label="reconstruction"),
+               Output("recon_residual", "raster", lazy=True, selects=True, params=_RECON_KEYS,
+                      label="residual"))
+
+    def run_rows(self, params: dict) -> tuple:
+        """The rows that compute on Run while Live is off: both reconstruction rows."""
+        return _RECON_ROWS
+
+    def output_refusal(self, name: str, params: dict) -> "str | None":
+        """Why output ``name`` cannot be computed with these knobs, or None: the reconstruction
+        rows under the edges that transform a filled window."""
+        if name in _RECON_ROWS and params.get("edge") in _WINDOW_EDGES:
+            return "the reconstruction inverts the padded transform"
+        return None
 
     def wavelet_profile(self, params: dict, scale_px: float, level: int):
         """The analysing wavelet's section and λ* at ``scale_px`` (the wavelet scale bar)."""
@@ -892,20 +943,10 @@ class WTMM2D:
         own key; the analysis arrays are shown as they are."""
         return result
 
-    def compute_output(self, name: str, values, result: dict, params: dict, *, fetch,
-                       progress=None, cancel=None, level=None) -> dict:
-        """The per-scale output ``name`` (``modulus`` or ``argument``) of scale ``level``
-        (0-based, finest first, clipped into the result's scales as ``scale_select`` clips):
-        the backend's own one-scale cwt and lift
-        (:func:`~dynamix.core.wtmm_levels.run_wtmm2d_level`) over ``values`` dithered exactly
-        as :meth:`compute` dithers them. ``{"raster": float32, "diag": {"level", "scale_px"}}``."""
-        if name not in ("modulus", "argument"):
-            raise ValueError(f"{self.name}: no lazy output named {name!r}")
-        from dynamix.core.wtmm_backend import ComputeCancelled
-        from dynamix.core.wtmm_levels import run_wtmm2d_level
-
-        if cancel is not None and cancel():
-            raise ComputeCancelled()
+    @staticmethod
+    def _analysed(values, result: dict, params: dict) -> np.ndarray:
+        """The field the analysis read: ``values`` integrated by the input integration as the
+        analysis integrated them, then dithered as :meth:`compute` dithers them."""
         values = np.asarray(values)
         if params.get("integration_order", 0.):
             from dynamix.core.fractional import integrate
@@ -922,12 +963,42 @@ class WTMM2D:
             lsb = measure_lsb(values)
             if lsb:
                 values = _dithered(values, lsb)
+        return values
+
+    def compute_output(self, name: str, values, result: dict, params: dict, *, fetch,
+                       progress=None, cancel=None, keeps=None, kept_lines=None,
+                       level=None) -> dict:
+        """The lazy output ``name``. ``modulus`` and ``argument`` are scale ``level``'s (0-based,
+        finest first, clipped into the result's scales as ``scale_select`` clips): the backend's
+        own one-scale cwt and lift (:func:`~dynamix.core.wtmm_levels.run_wtmm2d_level`) over
+        ``values`` dithered exactly as :meth:`compute` dithers them,
+        ``{"raster": float32, "diag": {"level", "scale_px"}}``. ``reconstruction`` is the field
+        the analysis read rebuilt from the maxima the chain keeps (:meth:`_reconstruction`) and
+        ``recon_residual`` that field less it, NaN where the input is, with its ``diag``."""
+        if name in _RECON_ROWS:
+            reason = self.output_refusal(name, params)
+            if reason is not None:
+                raise ValueError(f"{self.name}: {name} is not computed: {reason}")
+            if name == "recon_residual":
+                recon = fetch("reconstruction")
+                residual = self._analysed(values, result, params) - recon["raster"]
+                return {"raster": residual.astype(np.float32), "diag": recon["diag"]}
+            return self._reconstruction(values, result, params, keeps, kept_lines,
+                                        progress=progress, cancel=cancel)
+        if name not in ("modulus", "argument"):
+            raise ValueError(f"{self.name}: no lazy output named {name!r}")
+        from dynamix.core.wtmm_backend import ComputeCancelled
+        from dynamix.core.wtmm_levels import run_wtmm2d_level
+
+        if cancel is not None and cancel():
+            raise ComputeCancelled()
+        values = self._analysed(values, result, params)
         n = len(result["scales"])
         idx = int(np.clip(0 if level is None else int(level), 0, n - 1))
         if progress is not None:
             progress(f"{name} scale {idx + 1}/{n}", 0.0)
         one = None
-        if params.get("edge", "reflect") in ("gaussian_taper", "daf_periodic"):
+        if params.get("edge", "reflect") in _WINDOW_EDGES:
             # the window the analysis transformed (tapered, or extended by the DAF)
             from dynamix.roi.halo import run_whole_level
 
@@ -948,6 +1019,42 @@ class WTMM2D:
         raster = one["mod"] if name == "modulus" else one["arg"]
         return {"raster": np.asarray(raster, dtype=np.float32),
                 "diag": {"level": idx, "scale_px": one["scale"]}}
+
+    def _reconstruction(self, values, result: dict, params: dict, keeps, kept_lines, *,
+                        progress=None, cancel=None) -> dict:
+        """The field the analysis read (:meth:`_analysed`) rebuilt on the Fourier side from the
+        maxima :func:`recon_masks` keeps by the Reconstruction knobs, through the analysis's own
+        transform (its scales, smoother, pad and pad mode; ``core.maxima_recon``). Its ``diag`` is
+        the solver's with the unit, the consistency reading (``still_maxima``, ``new_maxima``) and
+        the h the kept lines read, as the Line Hölder filter reads it (``h_band``, h + η by the
+        OLS estimator) and less η (``h_band_less_eta``)."""
+        from dynamix.core import chain_stats, maxima_recon
+
+        f0 = np.asarray(self._analysed(values, result, params), dtype=np.float64)
+        ran = (result or {}).get("params") or {}
+        op = maxima_recon.MaximaFrame(f0.shape[:2], result["scales"], params["wavelet"],
+                                      smoother_params(params), params["n_voice"],
+                                      ran.get("pad", 0), ran.get("pad_mode", "reflect"))
+        masks = recon_masks(result, keeps, kept_lines, params["recon_unit"],
+                            params["recon_unowned"])
+        img, diag = maxima_recon.reconstruct(
+            f0, masks, op, method=params["recon_method"],
+            log10_weight=params["recon_log10_weight"], coarse=params["recon_coarse"],
+            max_iter=params["recon_max_iter"], progress=progress, cancel=cancel)
+        invalid = ~np.isfinite(f0)
+        diag.update(unit=params["recon_unit"], unowned=bool(params["recon_unowned"]),
+                    **maxima_recon.consistency(img, masks, op, thresh=params["thresh"],
+                                               tie_rule=params["tie_rule"],
+                                               invalid=invalid if invalid.any() else None))
+        chains = result.get("chains") or []
+        h = chain_stats.stats_for(chains, "ols") if chains else np.zeros(0)
+        h = h[np.arange(len(chains)) if kept_lines is None else np.asarray(kept_lines, np.int64)]
+        h = h[np.isfinite(h)]
+        eta = float(params.get("fracint_alpha", 0.0))
+        band = [float(h.min()), float(h.max())] if h.size else None
+        diag.update(h_band=band, h_band_less_eta=None if band is None else [band[0] - eta,
+                                                                             band[1] - eta])
+        return {"raster": img.astype(np.float32), "diag": diag}
 
     # -- ROI runner ----------------------
     _ROI_KEYS = ("n_oct", "n_voice", "a_min", "wavelet", "fracint_alpha", "interpolate",

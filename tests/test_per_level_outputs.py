@@ -137,11 +137,13 @@ def test_no_level_is_level_zero(fake):
 def test_wtmm2d_declares_modulus_and_argument_rows_off_by_default(builtins):
     dev = get_device("wtmm2d")
     outs = declared_outputs(dev)
-    assert [o.name for o in outs] == ["modulus", "argument"]
-    assert all(o.lazy and o.per_level and o.kind == "raster" and o.row for o in outs)
+    assert [o.name for o in outs] == ["modulus", "argument", "reconstruction", "recon_residual"]
+    assert all(o.lazy and o.kind == "raster" and o.row for o in outs)
+    assert [o.per_level for o in outs] == [True, True, False, False]
+    assert [o.selects for o in outs] == [False, False, True, True]
     show = next(p for p in dev.params if p.name == "show")
     assert show.view and show.default == "edges"
-    assert show.choices == ("edges", "modulus", "argument")
+    assert show.choices == ("edges", "modulus", "argument", "reconstruction", "recon_residual")
     assert "show" not in keyed_params(dev, defaults_for(dev))      # the analysis key is unchanged
 
 

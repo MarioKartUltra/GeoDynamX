@@ -309,6 +309,17 @@ _AWAITS_RUN = "press Run"
 #: (:meth:`MainWindow._awaits_run`), the others directly (:meth:`MainWindow._waits_manual`).
 _RUN_ROWS = ("recon", "recon_edges_only", "residual")
 
+
+def _run_rows(step) -> tuple:
+    """The rows of ``step``'s tool that compute on Run while its Live is off, as the tool
+    declares them for its knobs (``run_rows``); none for a tool that declares none."""
+    if step is None:
+        return ()
+    device = get_device(step.device)
+    hook = getattr(device, "run_rows", None)
+    return tuple(hook(validate_params(device, step.params))) if hook is not None else ()
+
+
 #: Colormap + palette + trails preferences (the MODEL half; the right panel builds their combo/swatch/checkbox controls). Deliberately NOT ``Param``s alongside the three
 #: above: ``_DISPLAY_PARAMS``' own float-min/max validation makes no sense for a colormap NAME, a
 #: hex color STRING, or a bool -- these five ride the identical ``layer.tags["ui.<name>"]`` scheme
@@ -815,6 +826,20 @@ def _output_note(value) -> str:
     return ""
 
 
+def _recon_readout(value) -> str:
+    """The Reconstruction section's line beyond a row's reading: how many maxima a
+    reconstruction read and their share of the coefficients, and how many of them are still
+    maxima of it and how many maxima it adds; empty for an output that records none."""
+    diag = (value or {}).get("diag") or {}
+    if "kept_fraction" not in diag:
+        return ""
+    kept = f"{sum(diag['kept'])} maxima · {100.0 * float(diag['kept_fraction']):.2g} % of coefficients"
+    if diag.get("still_maxima") is None:
+        return kept
+    return (f"{kept} · {100.0 * float(diag['still_maxima']):.0f} % still maxima · "
+            f"{int(diag['new_maxima'])} new")
+
+
 def _reconstruction_note(stamp) -> str:
     """The share of a result that is reconstruction, from its fill stamp; a fill under 1 % reads
     "<1 %" so a real fill never shows as 0 %."""
@@ -1292,6 +1317,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._out_request: "tuple | None" = None
         self._out_held: "tuple | None" = None
         self._out_notes: dict[str, str] = {}
+        self._out_readouts: dict[str, str] = {}
         self._out_keys: dict[int, set] = {}
         # ``(layer_id, output name, level)`` -> the output key pinned for that marked level
         # (``ui.marked_levels.<output>``), re-derived at every row sync so a chain edit moves the
@@ -6645,20 +6671,26 @@ both ``Canvas`` signals report the
             panel.levels.set_levels(int(values["n_levels"]), values["recon_levels"],
                                     self._shown_level(), reading)
         step, outputs = layer_outputs(self.layer, self._layer_input())
-        recon = next((o for o in outputs if o.name == "recon"), None)
-        if "algorithm" not in values:
-            reason = "these rows compute when shown"
-        elif values.get("algorithm") != "lastwave":
-            reason = "the printed algorithm runs on show"
-        elif step is None or recon is None:
+        hook = getattr(device, "run_rows", None)
+        rows = tuple(hook(values)) if hook is not None else ()
+        first = rows[0] if rows else "recon"
+        target = next((o for o in outputs if rows and o.name == first), None)
+        if not rows:
+            reason = ("the printed algorithm runs on show" if "algorithm" in values
+                      else "these rows compute when shown")
+        elif step is None or target is None:
             reason = "no reconstruction on this chain"
         else:
-            reason = self._output_refusal(self.layer, step, recon)
-        panel.set_run(reason is None, reason or "compute the reconstruction with these knobs, "
-                                                "continuing from the preview")
+            reason = self._output_refusal(self.layer, step, target)
+        tip = "compute the reconstruction with these knobs"
+        panel.set_run(reason is None, reason or (tip + ", continuing from the preview"
+                                                 if first in _PREVIEW_OF else tip))
         notes = self._output_row_state(self.layer, step, outputs)[0] if step is not None else {}
-        reading = notes.get("recon", notes.get("band", ""))
-        panel.set_reading(f"manual · {reading}" if reading == _AWAITS_RUN else reading)
+        reading = notes.get(first, notes.get("band", ""))
+        key = self._output_keys(self.layer).get(first) if rows else None
+        readout = self._out_readouts.get(key, "") if key in self.cache else ""
+        reading = f"manual · {reading}" if reading == _AWAITS_RUN else reading
+        panel.set_reading(" · ".join(t for t in (reading, readout) if t))
 
     def _on_recon_knob_changed(self, name: str, value) -> None:
         """A Reconstruction-section knob moved: written through the step's own box, the route
@@ -6777,8 +6809,11 @@ both ``Canvas`` signals report the
         if layer is None or self._recon_step() is None:
             return
         step, outputs = layer_outputs(layer, self._layer_input())
+        rows = _run_rows(step)
+        if not rows:
+            return
         shown = shown_output(step, outputs)
-        target = shown if shown in _RUN_ROWS else "recon"
+        target = shown if shown in rows else rows[0]
         key = self._output_keys(layer).get(target)
         if key is None:
             return
@@ -6788,9 +6823,9 @@ both ``Canvas`` signals report the
         if shown == target:
             self._reresolve()
             return
-        self._on_output_hide_toggled(layer.layer_id, "recon", False)
+        self._on_output_hide_toggled(layer.layer_id, target, False)
         step, outputs = layer_outputs(layer, self._layer_input())
-        if shown_output(step, outputs) != "recon" and self._recon_run == run:  # refused (locked)
+        if shown_output(step, outputs) != target and self._recon_run == run:  # refused (locked)
             self._recon_run = None
 
     # -- lazily computed outputs ---------------------------------------------------------------
@@ -6926,15 +6961,16 @@ both ``Canvas`` signals report the
         return not params.get("recon_live", True) and preview_key not in self.cache
 
     def _waits_manual(self, layer, step, name, key) -> bool:
-        """Whether reconstruction row ``name`` without a preview (recon (edges only), residual;
-        :data:`_RUN_ROWS`) waits for Run: Live is off on a LastWave step, the output is not
+        """Whether reconstruction row ``name`` without a preview (one of the rows its tool runs
+        on Run, :func:`_run_rows`: M–Z's recon (edges only) and residual on the LastWave engine,
+        the 2-D WTMM's reconstruction and residual) waits for Run: Live is off, the output is not
         cached and Run has not asked for it (``_recon_run``). Such a row draws the raw field,
         reads :data:`_AWAITS_RUN` and requests nothing."""
-        if name not in _RUN_ROWS or name in _PREVIEW_OF or key is None or step is None:
+        if name in _PREVIEW_OF or key is None or step is None or name not in _run_rows(step):
             return False
         params = validate_params(get_device(step.device), step.params)
-        return (params.get("algorithm") == "lastwave" and not params.get("recon_live", True)
-                and key not in self.cache and self._recon_run != (layer.layer_id, key))
+        return (not params.get("recon_live", True) and key not in self.cache
+                and self._recon_run != (layer.layer_id, key))
 
     def _shown_lazy(self, layer, renderable) -> "tuple | None":
         """``(output, key)`` of the lazy output ``layer``'s step shows, keyed from
@@ -7042,9 +7078,11 @@ both ``Canvas`` signals report the
         return self.cache.get(shown[1])
 
     def _remember_output(self, layer, key: str, value) -> None:
-        """Record a computed output of ``layer``: its row reading, and its key among the layer's
-        output keys, pinned at once while the layer is pinned (F)."""
+        """Record a computed output of ``layer``: its row reading, the Reconstruction section's
+        line beyond it (:func:`_recon_readout`), and its key among the layer's output keys, pinned
+        at once while the layer is pinned (F)."""
         self._out_notes[key] = _output_note(value)
+        self._out_readouts[key] = _recon_readout(value)
         self._out_keys.setdefault(layer.layer_id, set()).add(key)
         if _is_frozen(layer):
             self.cache.pin(key)

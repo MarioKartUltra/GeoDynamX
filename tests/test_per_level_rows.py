@@ -93,7 +93,7 @@ def _row_text(win, layer, name):
 def test_the_rows_are_off_and_request_nothing(win, qtbot, dispatches):
     layer = _wtmm_layer(win, qtbot)
     rows = win.layer_list._output_rows[layer.layer_id]
-    assert list(rows) == ["modulus", "argument"]
+    assert list(rows) == ["modulus", "argument", "reconstruction", "recon_residual"]
     assert all(row.hide_button.isChecked() for row in rows.values())
     _idle(win, qtbot)
     assert dispatches == []

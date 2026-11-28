@@ -307,7 +307,8 @@ def test_an_edges_hidden_tag_hides_nothing_once_no_edges_row_exists(win, qtbot):
     qtbot.waitUntil(lambda: not win.is_computing, timeout=60000)
     assert win.layer is child and [s.device for s in child.chain.steps] == ["wtmm2d"]
     assert child.tags.get("ui.edges_hidden") == "1"
-    assert list(win.layer_list._output_rows[lid]) == ["modulus", "argument"]
+    assert list(win.layer_list._output_rows[lid]) == ["modulus", "argument", "reconstruction",
+                                                      "recon_residual"]
     assert win.canvas.extrema_raster_item.isVisible() is True
     seen = []
 

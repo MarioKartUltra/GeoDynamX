@@ -779,9 +779,35 @@ exactly as the pair does; the three engines agree to float32 tolerance.
 \texttt{border\_scope} (Border scope) & largest & largest, per\_scale & advanced: every scale cut by the coarsest scale's border, as xsmurf's \texttt{rm\_ext} does, or each scale by its own \\
 \texttt{cut\_scope} (Cut scope) & largest & largest, per\_scale & hidden, under spec 22's \texttt{cut}: the coarsest scale's reach at every scale, or each scale's own, never wider than the coarsest's, which also stands in where a scale's reach does not converge \\
 \texttt{edge\_eps} (Edge $\varepsilon$) & 0.001 & $[10^{-6},0.1]$ & advanced: the share of the analyzing wavelet's $|\psi|$ mass left outside its reach, measured on 1024 and 2048 grids and, where the run's own FFT grid is larger, on that grid too (the next power of two, at most 8192); where two radii differ by more than 25\% the reach does not converge, and an ROI reads the whole parent at that scale (up to 64\,Mpx) or warns \\
-\texttt{show} (\emph{view}) & edges & 3 outputs & \texttt{edges} (the edge stack), or the \texttt{modulus} or \texttt{argument} at the shown level (the Outputs rows, \S\ref{sec:perscale}) \\
+\texttt{show} (\emph{view}) & edges & 5 outputs & \texttt{edges} (the edge stack), the \texttt{modulus} or \texttt{argument} at the shown level (the Outputs rows, \S\ref{sec:perscale}), or the \texttt{reconstruction} and its \texttt{recon\_residual} (below) \\
+\texttt{recon\_method} (Method) & atoms & atoms, mz\_sobolev, mz\_pocs & view, in the Reconstruction section: the minimum-norm detail on the kept atoms by CGLS, the same over Mallat and Zhong's Sobolev norm of the transform, or their alternating projections on the continuous frame (P$_\Gamma$ from \dev{mz\_edges}) \\
+\texttt{recon\_log10\_weight} (Prior weight (log$_{10}$ w)) & $-3$ & $[-8,2]$ & view, under mz\_sobolev: $\log_{10}$ of the prior's weight $w$, scaled by the traces of the data and prior Grams so it means the same on any ladder and kept set \\
+\texttt{recon\_coarse} (Coarse share) & low\_pass & low\_pass, thumbnail, mean\_only & view: the coarse channel the rebuilt field keeps as a fixed share: the low-pass at the top scale, that low-pass sampled every $b = \mathrm{round}(2\sigma_{a_n})$ px and trig-interpolated back (Mallat and Zhong's coding mode), or the mean \\
+\texttt{recon\_unit} (Keep from each line) & spans & spans, line\_points & view: from each kept maxima line, the stretch of the chain it owns at each scale (between the modulus minima that separate it from its neighbours there), or its own maxima only \\
+\texttt{recon\_unowned} (Keep unowned maxima) & on & bool & view, under spans: the maxima no line owns, kept where the extrema filters keep them \\
+\texttt{recon\_max\_iter} (Iterations) & 300 & $[10,5000]$ & view: the solver's budget \\
+\texttt{recon\_live} (Live) & off & bool & view: off, the two rows compute on Run only (a Line H\"older drag re-keys them, and a solve can take minutes) \\
 \bottomrule
 \end{longtable}
+
+\textbf{The reconstruction rows.} \texttt{reconstruction} rebuilds the field the analysis read (its
+input integration and dither, nodata filled with the finite mean) from the maxima the layer's
+filters keep, through the analysis's own transform: the smoother's multipliers at every scale of
+the ladder and the pad and pad mode the analysis used, at 64 bits on the Fourier side, with its
+exact adjoint. The coarse channel is a fixed share under the canonical dual,
+$f_c = C\,F^{-1}[c_L\hat\Phi(a_n k)\,F S/D]$ with $D = c_L\hat\Phi^2 + \sum_a|\hat\psi_a|^2$ and
+$c_L = n_\text{voice}/(4\ln 2)$ ($\hat\Phi$ the smoother, the Gaussian envelope for the Mexican
+pair), a frequency where $D$ is under $10^{-3}$ of its peak counting as unseen; the detail is
+fitted to the kept coefficients, each level's rows scaled by $a$. Line H\"older's band selects
+lines by $h + \eta$ (with \texttt{cutoff\_max} for its upper bound); the constraints are the
+un-lifted coefficients, so $\eta$ moves the selection and never the fit. The row reads
+``$K$ it $\cdot$ status $\cdot$ SNR'' (``not converged'' when the budget runs out); the
+Reconstruction section adds the maxima read and their share of the coefficients, the share of
+them still maxima of the result and the count of new maxima, and the record gives the kept lines'
+$h$ as read and less $\eta$. The representation is not unique: the method decides what fills
+between the kept atoms. \texttt{recon\_residual} is the field less the reconstruction, nodata
+kept. The rows are refused on ROI results and under the gaussian\_taper and daf\_periodic edges,
+which transform a filled window.
 
 \textbf{The edge footprint.} While an Edge, padding or Border cut knob moves, and for four seconds
 after, the Raster view draws what they do at the shown scale, from the numbers the run uses: the
