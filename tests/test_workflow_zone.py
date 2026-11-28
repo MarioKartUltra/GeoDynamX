@@ -113,9 +113,10 @@ def test_device_box_exposes_basic_controls_and_leaves_downstream_controls_to_the
     box = DeviceBox(0, dev, defaults_for(dev))
     qtbot.addWidget(box)
 
-    # the basic knobs: the advanced ones live in the inspector's collapsed section, and the hidden
-    # (superseded) ones show only where a project holds another value
-    assert set(box.controls) == {p.name for p in dev.params if p.level == "basic"}
+    # the basic knobs: the advanced ones live in the inspector's collapsed section, the hidden
+    # (superseded) ones show only where a project holds another value, and a right-panel
+    # section's (the Reconstruction knobs) are drawn there
+    assert set(box.controls) == {p.name for p in dev.params if p.level == "basic" and not p.section}
     assert "angle_test" in {p.name for p in dev.params} and "angle_test" not in box.controls
     for new_param in ("smooth", "thresh", "dist2_max", "box_ratio", "similitude"):
         assert new_param not in box.controls
