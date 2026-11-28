@@ -527,6 +527,25 @@ def level_keeps(layer, raw: dict, device, params: dict, level: int,
     return np.isin(flat(base), flat(kept))
 
 
+def kept_lines(raw: dict, result) -> np.ndarray:
+    """The indices into ``raw["chains"]`` (the analysis's maxima lines) of the lines ``result``
+    (the whole stack after the chain's filters) still holds, matched by each line's finest point,
+    since a filter may hand on copies of the line dicts; a finest-scale maximum starts at most one
+    line."""
+    lines = (raw or {}).get("chains") or []
+    if not lines:
+        return np.zeros(0, dtype=np.int64)
+    held = (result.get("chains") if isinstance(result, dict) else None) or []
+    nx = int(raw["_shape"][1])
+
+    def finest(chains):
+        x = np.fromiter((int(c["x"][0]) for c in chains), np.int64, len(chains))
+        y = np.fromiter((int(c["y"][0]) for c in chains), np.int64, len(chains))
+        return y * nx + x
+
+    return np.flatnonzero(np.isin(finest(lines), finest(held))).astype(np.int64)
+
+
 def output_key(device_name: str, output: Output, params: dict, analysis_key: str,
                selection: list | None = None, level: int | None = None) -> str:
     """The cache key of lazy ``output`` of ``device_name``: its own name, the view-only ``params``
@@ -711,10 +730,12 @@ def _output_from_result(layer, field, cache, r, output, name, *, source_id, prog
         device = get_device(r.analysis_device)
         extra = {}
         if output.selects:
-            # What the filters keep at every level, each with its own settings.
+            # What the filters keep at every level, each with its own settings, and the maxima
+            # lines the whole-stack resolve kept.
             extra["keeps"] = [level_keeps(layer, raw, device, r.analysis_params, l,
                                           layer_input)
                               for l in range(1, len(raw.get("extrema") or ()) + 1)]
+            extra["kept_lines"] = kept_lines(raw, r.result)
         if output.per_level:
             extra["level"] = lvl
         value = execution.run(device, r.analysis_params,

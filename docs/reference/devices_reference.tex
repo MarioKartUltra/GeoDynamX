@@ -1881,6 +1881,7 @@ linking is reserved work.
 \begin{longtable}{L l l M}
 \toprule Device.param & Default & Range & Meaning \\ \midrule
 \dev{chain\_holder}.\texttt{cutoff} & $-3$ & $[-3,3]$ & keep chains with H\"older $\ge$ cutoff \\
+\dev{chain\_holder}.\texttt{cutoff\_max} & 10 & $[-10,10]$ & and $\le$ cutoff\_max, the band's upper bound; off at 10 (the hard maximum) \\
 \dev{chain\_holder}.\texttt{estimator} & ols & ols / max & per-chain $h$: log--log OLS slope, or the max-modulus scaling read \\
 \dev{chain\_modulus}.\texttt{threshold} & $-99$ & $[-99,32]$ & keep chains whose max $\log_2|W| \ge$ threshold \\
 \dev{chain\_length}.\texttt{min\_len} & 2 & $[2,64]$ & minimum scales spanned \\

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from dynamix.core.hlines import hline_runs, kernels as run_kernels
 # Private-symbol coupling: `_order_lines` is a PRIVATE name in core, and core is a VERBATIM copy
 # of EQSelect (never modify EQSelect, copies stay verbatim). A future re-copy that
 # renames this helper breaks topology here, and nothing in core's public surface warns of it.
@@ -192,6 +193,84 @@ def vchain_index(model) -> dict[str, frozenset[str]]:
             if hchain_id is not None:
                 vids.setdefault(hchain_id, set()).update(vchain_ids)
     return {hid: frozenset(v) for hid, v in vids.items()}
+
+
+def _line_owner_of_points(result: dict, level: int) -> np.ndarray:
+    """Per extremum of scale ``level``: the maxima line whose point at that scale it is (index
+    into ``result["chains"]``), the higher index where several share it, -1 for none."""
+    ny, nx = _checked_shape(result)
+    ext = result["extrema"][level]
+    chains = result.get("chains") or []
+    n_pts = np.fromiter((len(c["x"]) for c in chains), np.int64, len(chains))
+    owner = np.full(ny * nx, -1, dtype=np.int64)
+    alive = np.flatnonzero(n_pts > level)
+    if alive.size:
+        px = np.fromiter((int(chains[i]["x"][level]) for i in alive), np.int64, alive.size)
+        py = np.fromiter((int(chains[i]["y"][level]) for i in alive), np.int64, alive.size)
+        inside = (px >= 0) & (px < nx) & (py >= 0) & (py < ny)
+        np.maximum.at(owner, py[inside] * nx + px[inside], alive[inside])
+    return owner[np.asarray(ext["y"], np.int64) * nx + np.asarray(ext["x"], np.int64)]
+
+
+def _runs_of(result: dict, level: int) -> tuple:
+    """``(order, starts, closed)`` of scale ``level``'s ordered runs (the stamped ``_hline_runs``,
+    else ordered here), flattened: the extrema indices run after run, each run's offset, and
+    whether it closes on itself (its two ends 8-neighbours, three points or more)."""
+    ext = result["extrema"][level]
+    stamped = result.get("_hline_runs")
+    runs = (stamped[level] if stamped is not None and level < len(stamped)
+            else hline_runs(ext, _checked_shape(result)))
+    lengths = np.fromiter((len(w) for w in runs), np.int64, len(runs))
+    starts = np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64)
+    order = (np.concatenate(runs).astype(np.int64) if runs else np.zeros(0, np.int64))
+    x = np.asarray(ext["x"], np.int64)
+    y = np.asarray(ext["y"], np.int64)
+    head, tail = order[starts[:-1][lengths > 0]], order[starts[1:][lengths > 0] - 1]
+    closed = np.zeros(len(runs), dtype=np.bool_)
+    closed[lengths > 0] = ((lengths[lengths > 0] >= 3) & (np.abs(x[head] - x[tail]) <= 1)
+                           & (np.abs(y[head] - y[tail]) <= 1))
+    return order, starts, closed
+
+
+def owned_spans(result: dict, level: int) -> np.ndarray:
+    """The maxima line (index into ``result["chains"]``, -1 for none) that owns each extremum of
+    scale ``level`` (0-based), in the level's own order. ``result["chains"]`` are the maxima
+    lines; ``extrema[level]["line_id"]`` labels the chains at that scale.
+
+    A line owns, on the chain run it crosses at that scale, the span between the modulus minima
+    that separate it from the neighbouring lines on that run (:func:`split_walk`'s cut, the
+    leftmost minimum on ties); a closed run is cut across its closure the same way, and a run
+    one line crosses is that line's whole. A line's own point always owns its pixel, a point two
+    lines share goes to the higher index (as :func:`vchain_counts` counts it), an owner owns only
+    the run it is on, and a run no line crosses is owned by none."""
+    own = _line_owner_of_points(result, level)
+    order, starts, closed = _runs_of(result, level)
+    out = own.copy()
+    if order.size:
+        mod = np.abs(np.asarray(result["extrema"][level]["mod"], dtype=np.float64))
+        run_kernels()["owners"](order, starts, closed, own, mod, out)
+    return out
+
+
+def owned_spans_numpy(result: dict, level: int) -> np.ndarray:
+    """:func:`owned_spans` through :func:`split_walk`, run by run: the kernel's oracle. A closed
+    run is rotated to start at its last owner, which is appended again at its end, so the arc
+    across the closure is one more span between adjacent owners."""
+    own = _line_owner_of_points(result, level)
+    order, starts, closed = _runs_of(result, level)
+    mod = np.abs(np.asarray(result["extrema"][level]["mod"], dtype=np.float64))
+    out = own.copy()
+    for r, ring in enumerate(closed):
+        walk = order[starts[r]:starts[r + 1]]
+        pos = np.flatnonzero(own[walk] >= 0)
+        if pos.size == 0:
+            continue
+        if ring and pos.size > 1:
+            walk = np.concatenate([np.roll(walk, -int(pos[-1])), walk[pos[-1:]]])
+            pos = np.flatnonzero(own[walk] >= 0)
+        for (a, b), k in zip(split_walk(mod[walk], pos), pos):
+            out[walk[a:b]] = own[walk[k]]
+    return out
 
 
 def vchain_counts(result: dict) -> list[tuple[np.ndarray, np.ndarray]]:

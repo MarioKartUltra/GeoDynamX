@@ -110,6 +110,42 @@ def eta_warning(params: dict) -> "str | None":
             f"pixel lattice (warning level {level:.0e}).")
 
 
+def recon_masks(result: dict, keeps, kept_lines, unit: str, unowned: bool) -> list:
+    """Per level, the (ny, nx) mask of the maxima a reconstruction reads: an extremum the chain's
+    extrema filters keep (``keeps``, a bool per extremum and level; all without) and, by
+    ``unit``, one whose owned span's line is kept (``spans``, :func:`~dynamix.topology.wtmm.
+    owned_spans`; an extremum no line owns by ``unowned``) or one a kept line passes through
+    (``line_points``). ``kept_lines`` indexes ``result["chains"]`` (all of them without). Under
+    ``spans`` with every line kept the filters' keeps stand as they are."""
+    from dynamix.topology.wtmm import owned_spans
+
+    ny, nx = (int(v) for v in result["_shape"][:2])
+    chains = result.get("chains") or []
+    kept = np.ones(len(chains), dtype=bool)
+    if kept_lines is not None:
+        kept = np.isin(np.arange(len(chains)), np.asarray(kept_lines, dtype=np.int64))
+    ruled = unit == "line_points" or not kept.all()
+    n_pts = np.fromiter((len(c["x"]) for c in chains), np.int64, len(chains))
+    masks = []
+    for j, ext in enumerate(result["extrema"]):
+        x = np.asarray(ext["x"], dtype=np.int64)
+        y = np.asarray(ext["y"], dtype=np.int64)
+        keep = np.ones(x.size, dtype=bool) if keeps is None else np.asarray(keeps[j], dtype=bool)
+        if ruled and x.size:
+            if unit == "spans":
+                # the owner -1 reads the appended unowned rule
+                keep = keep & np.append(kept, bool(unowned))[owned_spans(result, j)]
+            else:
+                on = np.flatnonzero(kept & (n_pts > j))
+                px = np.fromiter((int(chains[i]["x"][j]) for i in on), np.int64, on.size)
+                py = np.fromiter((int(chains[i]["y"][j]) for i in on), np.int64, on.size)
+                keep = keep & np.isin(y * nx + x, py * nx + px)
+        mask = np.zeros((ny, nx), dtype=bool)
+        mask[y[keep], x[keep]] = True
+        masks.append(mask)
+    return masks
+
+
 def cut_whole(res: dict, params: dict, shape) -> dict:
     """``edge = "cut"`` on a whole raster: each scale's maxima inside its cone of influence (the
     measured reach, ``dynamix.core.edges.cut_borders``) dropped, the chains trimmed there (spec

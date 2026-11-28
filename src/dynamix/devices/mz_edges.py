@@ -266,7 +266,8 @@ class MZEdges:
         return {**result, "params": {**result.get("params", {}), **current}}
 
     def compute_output(self, name: str, values, result: dict, params: dict, *, fetch,
-                       progress=None, cancel=None, keeps=None, level=None) -> dict:
+                       progress=None, cancel=None, keeps=None, kept_lines=None,
+                       level=None) -> dict:
         """The lazy output ``name`` from the cached analysis ``result`` of ``values``:
         ``{"raster": float32 ndarray, "diag": dict}``, plus ``display_stride``/``full_dims``
         for the thumbnail, whose samples sit every 2^J pixels of the (ny, nx) field. The
@@ -276,8 +277,9 @@ class MZEdges:
         ``recon_edges_only`` and ``recon_preview`` carry ``state``, the ``ReconState`` a
         further run continues from. ``keeps`` (per level, what the chain's filters keep there)
         and the selection knobs choose the maxima a LastWave reconstruction reads
-        (:meth:`_selected`); the printed algorithm reads them all. ``modulus`` and
-        ``argument`` are one dyadic level's gradient (:meth:`_level_output`)."""
+        (:meth:`_selected`); the printed algorithm reads them all. ``kept_lines`` (the maxima
+        lines the filters keep) is not read: the dyadic analysis has no maxima lines.
+        ``modulus`` and ``argument`` are one dyadic level's gradient (:meth:`_level_output`)."""
         values = np.asarray(values)
         if name in ("modulus", "argument"):
             return self._level_output(name, values, params, level)

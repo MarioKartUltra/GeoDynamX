@@ -67,8 +67,13 @@ def _chain_filters():
     return chain_filters
 
 
+#: Line Hölder's upper bound at its hard maximum: the upper test is off.
+_HOLDER_MAX_OFF = 10.0
+
+
 class ChainHolderFilter:
-    """Keep chains whose Hölder exponent is at or above a cutoff.
+    """Keep chains whose Hölder exponent is at or above a cutoff, and at or below an upper bound
+    once that is set under its hard maximum.
 
     The Hölder exponent is the scaling of |W| with scale along a maxima line: low values mean a
     sharp, near-discontinuous feature, high values a smooth one. Thresholding it separates edges
@@ -91,32 +96,44 @@ class ChainHolderFilter:
         # the moment a result lands, and the very next drag-step prunes.
         Param("cutoff", ParamKind.FLOAT, default=-3.0, min=-10.0, max=10.0,
               soft_min=-1.0, soft_max=1.5, label="Hölder ≥"),
+        # The band's upper bound, off at its hard maximum; out of the key there, so every recipe
+        # keyed before it keeps its key.
+        Param("cutoff_max", ParamKind.FLOAT, default=_HOLDER_MAX_OFF, min=-10.0,
+              max=_HOLDER_MAX_OFF, soft_min=-1.0, soft_max=1.5, label="Hölder ≤",
+              keyed_at_default=False),
         Param("estimator", ParamKind.CHOICE, default="ols", choices=("ols", "max"),
               label="Hölder estimator"),
     )
+
+    @staticmethod
+    def _kept(vals, params: dict) -> np.ndarray:
+        """Finite h in [cutoff, cutoff_max], the upper test off at its hard maximum."""
+        keep = np.isfinite(vals) & (vals >= float(params["cutoff"]))
+        upper = float(params.get("cutoff_max", _HOLDER_MAX_OFF))
+        return keep & (vals <= upper) if upper < _HOLDER_MAX_OFF else keep
 
     def apply(self, result: dict, params: dict) -> dict:
         chains = result.get("chains")
         if not chains:
             return result
-        cutoff = float(params["cutoff"])
         estimator = str(params["estimator"])
         sel = selection_of(result)
         if sel is not None:
             # Selection path: the SAME estimator, as a static product column (the builder pins
-            # its agreement with chain_stats); NaN -> dropped, kept iff h >= cutoff.
+            # its agreement with chain_stats); NaN -> dropped, kept iff h is in the band.
             vals = np.asarray(
                 result["chain_product"]["v_holder_ols" if estimator == "ols"
                                         else "v_holder_max"])
-            return _narrow_v(result, sel, np.isfinite(vals) & (vals >= cutoff))
+            return _narrow_v(result, sel, self._kept(vals, params))
         # Vectorized + memoized chain_stats always: cf.filter_by_holder is a per-chain Python
         # loop (~1 s over a 59k-chain DEM); chain_stats.stats_for is the SAME estimator with the
-        # SAME NaN semantics (kept iff h >= cutoff), vectorized and memoized on the cached chains,
-        # so it is ~30x faster with identical output (tests/test_chain_stats.py). The stamped
-        # ``_holder_summary`` lets reading()/data_hints() read the metric range instead of each
-        # recomputing the whole per-chain OLS again this same tweak (the other 2/3 of the 2.5 s).
+        # SAME NaN semantics (kept iff h is in the band), vectorized and memoized on the cached
+        # chains, so it is ~30x faster with identical output (tests/test_chain_stats.py). The
+        # stamped ``_holder_summary`` lets reading()/data_hints() read the metric range instead of
+        # each recomputing the whole per-chain OLS again this same tweak (the other 2/3 of the
+        # 2.5 s).
         vals = chain_stats.stats_for(chains, estimator)
-        mask = np.isfinite(vals) & (vals >= cutoff)
+        mask = self._kept(vals, params)
         kept = [c for c, keep in zip(chains, mask) if keep]
         out = dict(result)
         out["chains"] = kept
@@ -158,9 +175,12 @@ class ChainHolderFilter:
         return f"kept {kept}/{total} · h ∈ [{float(finite.min()):.2f}, {float(finite.max()):.2f}]"
 
     def data_hints(self, result: dict, params: dict) -> dict:
-        """``{"cutoff": (lo, hi, snap)}`` -- ``lo``/``hi`` are the observed Hölder range for the
-        CURRENT estimator (matching ``reading``); ``snap`` is ``lo``, so snapping there is always
-        pass-all ("identical behavior... but the very next drag-step prunes"). Display
+        """``{"cutoff": (lo, hi, snap), "cutoff_max": (lo, hi, snap)}`` -- ``lo``/``hi`` are the
+        observed Hölder range for the CURRENT estimator (matching ``reading``); ``cutoff``'s
+        ``snap`` is ``lo``, so snapping there is always pass-all ("identical behavior... but the
+        very next drag-step prunes"). ``cutoff_max`` takes the range for its slider and never
+        snaps: a bound under the data's floor keeps nothing, deliberately, so its hint's floor is
+        lowered to the current value. Display
         only -- this dict never reaches ``cache_key`` (this is a Filter; only a Transform ever
         computes one), see ``tests/test_chain_filter_devices.py``'s dedicated assertion.
 
@@ -181,17 +201,17 @@ class ChainHolderFilter:
         """
         s = result.get("_holder_summary")
         if s is not None and s.get("estimator") == str(params.get("estimator", "ols")):
-            if s["lo"] is None:
-                return {"cutoff": _NO_HINT}
-            return {"cutoff": (s["lo"], s["hi"], s["lo"])}
-        chains = result.get("chains") or []
-        vals = chain_stats.stats_for(chains, str(params.get("estimator", "ols"))) if chains \
-            else np.array([])
-        finite = vals[np.isfinite(vals)]
-        if finite.size == 0:
-            return {"cutoff": _NO_HINT}
-        lo, hi = float(finite.min()), float(finite.max())
-        return {"cutoff": (lo, hi, lo)}
+            lo, hi = s["lo"], s["hi"]
+        else:
+            chains = result.get("chains") or []
+            vals = chain_stats.stats_for(chains, str(params.get("estimator", "ols"))) if chains \
+                else np.array([])
+            finite = vals[np.isfinite(vals)]
+            lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (None, None)
+        if lo is None:
+            return {"cutoff": _NO_HINT, "cutoff_max": _NO_HINT}
+        upper = float(params.get("cutoff_max", _HOLDER_MAX_OFF))
+        return {"cutoff": (lo, hi, lo), "cutoff_max": (min(lo, upper), hi, upper)}
 
 
 class ChainModulusFilter:
