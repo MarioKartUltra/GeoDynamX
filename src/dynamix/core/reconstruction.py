@@ -73,12 +73,14 @@ def _build(numba) -> dict:
         return a, b
 
     @njit(cache=True)
-    def lineal_delta(a, b, sign, d):
+    def lineal_delta(a, b, n, sign, d):
         """Add to the segment counts d[z] the change when a pixel joins (``sign`` +1) or splits (−1)
-        runs of lengths a and b: a run of length ℓ holds max(ℓ − z, 0) segments of length z."""
+        runs of lengths a and b on a line of ``n`` pixels: a run of length ℓ holds max(ℓ − z, 0)
+        segments of length z, and the run that closes the whole line on the torus holds one from each
+        of its n pixels at every z."""
         whole = a + b + 1
         for z in range(d.shape[0]):
-            v = max(whole - z, 0) - max(a - z, 0) - max(b - z, 0)
+            v = (n if whole == n else max(whole - z, 0)) - max(a - z, 0) - max(b - z, 0)
             d[z] += sign * v
 
     @njit(cache=True)
@@ -112,6 +114,12 @@ def _build(numba) -> dict:
                             a, b = arms(img, i, j, 1)
                             for z in range(nz):
                                 ly[z] += max(b + 1 - z, 0)
+            for i in range(ny):                          # a line of ones has no start: n at every z
+                if img[i].sum() == nx:
+                    lx += nx
+            for j in range(nx):
+                if img[:, j].sum() == ny:
+                    ly += ny
 
         def energy(cx, cy, lx, ly):
             e = 0.0
@@ -150,16 +158,16 @@ def _build(numba) -> dict:
             pair_delta(img, i1, j1, -1.0, dx, dy)
             if weight_l > 0:
                 a, b = arms(img, i1, j1, 0)
-                lineal_delta(a, b, -1.0, dlx)
+                lineal_delta(a, b, nx, -1.0, dlx)
                 a, b = arms(img, i1, j1, 1)
-                lineal_delta(a, b, -1.0, dly)
+                lineal_delta(a, b, ny, -1.0, dly)
             img[i1, j1] = 0
             pair_delta(img, i0, j0, 1.0, dx, dy)
             if weight_l > 0:
                 a, b = arms(img, i0, j0, 0)
-                lineal_delta(a, b, 1.0, dlx)
+                lineal_delta(a, b, nx, 1.0, dlx)
                 a, b = arms(img, i0, j0, 1)
-                lineal_delta(a, b, 1.0, dly)
+                lineal_delta(a, b, ny, 1.0, dly)
             img[i0, j0] = 1
             e_new = energy(cx + dx, cy + dy, lx + dlx, ly + dly)
             if e_new <= e or np.random.random() < math.exp(-(e_new - e) / temp):
@@ -230,6 +238,10 @@ def anneal(target_s2, phi: float, shape, *, target_lineal=None, weight_lineal: f
         img = img.reshape(ny, nx)
     else:
         img = np.ascontiguousarray(start, dtype=np.int8).copy()
+    marked = int(img.sum())
+    if not 0 < marked < ny * nx:                         # a swap takes a pixel of each phase
+        raise ValueError(f"the annealing needs both phases on its canvas: {marked} of its {ny * nx} pixels "
+                         f"({ny} × {nx}) are marked at the fraction {float(phi):.4g}")
     t_s2 = np.ascontiguousarray(target_s2, dtype=np.float64)
     use_l = target_lineal is not None
     t_l = np.ascontiguousarray(target_lineal if use_l else np.zeros(1), dtype=np.float64)

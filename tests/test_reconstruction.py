@@ -85,3 +85,39 @@ def test_phase_randomized_field_keeps_the_spectrum_and_the_mean():
     s = rc.phase_randomized(f, seed=1)
     assert np.abs(np.fft.rfft2(s)) == pytest.approx(np.abs(np.fft.rfft2(f)), rel=1e-6, abs=1e-6)
     assert s.mean() == pytest.approx(f.mean()) and not np.allclose(s, f)
+
+
+def _energy_of(img, goal, weight=1.0):
+    s2 = rc.directional_s2(img, len(goal["s2"]) - 1)
+    lin = rc.directional_lineal(img, len(goal["lineal"]) - 1)
+    e = sum(np.sum((s2[k][1:] - goal["s2"][1:]) ** 2) for k in "xy")
+    return float(e + weight * sum(np.sum((lin[k] - goal["lineal"]) ** 2) for k in "xy"))
+
+
+def test_a_line_wholly_in_the_phase_counts_a_segment_from_every_pixel():
+    """On the torus a row or a column of ones holds a segment of every length from each of its
+    pixels: the tracked lineal path counts it so at the start and where a swap makes or breaks it."""
+    rng = np.random.default_rng(0)
+    goal = rc.targets(rng.random((24, 24)) < 0.55, 6, 6)
+    start = (rng.random((24, 24)) < 0.55).astype(np.int8)
+    start[5, :] = 1
+    start[:, 9] = 1
+    e0, _ = rc.kernels()["anneal"](start.copy(), goal["s2"], goal["lineal"], 1.0, 0, 1.0, 1.0, 10, 0, np.zeros(4))
+    assert e0 == pytest.approx(_energy_of(start, goal), rel=1e-9)
+    # every swap taken at a high temperature: full lines of a dense phase break and close again
+    dense = rng.random((16, 16)) < 0.93
+    goal = rc.targets(dense, 6, 6)
+    for seed in range(4):
+        out = rc.anneal(goal["s2"], goal["phi"], (16, 16), target_lineal=goal["lineal"], sweeps=20.0,
+                        temperature=1e30, seed=seed)
+        assert out["acceptance"] == 1.0
+        assert out["energy"] == pytest.approx(_energy_of(out["image"], goal), rel=1e-9)
+
+
+@pytest.mark.parametrize("phi", [0.001, 0.999])
+def test_anneal_refuses_a_canvas_that_holds_one_phase_only(phi):
+    goal = rc.targets(np.random.default_rng(1).random((32, 32)) < 0.5, 4)
+    with pytest.raises(ValueError, match="both phases"):
+        rc.anneal(goal["s2"], phi, (16, 16))
+    with pytest.raises(ValueError, match="both phases"):
+        rc.anneal(goal["s2"], 0.5, (16, 16), start=np.full((16, 16), phi > 0.5))
