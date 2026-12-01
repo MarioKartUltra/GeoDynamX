@@ -85,6 +85,11 @@ class AnisotropyWindow(QtWidgets.QWidget):
         bar.addWidget(self.bins_spin)
         self.note = QtWidgets.QLabel("")
         bar.addWidget(self.note, 1)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("The plots as a PNG, with a record naming the frame, the fit window and the "
+                                      "exponents")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        bar.addWidget(self.export_button)
         outer.addLayout(bar)
 
         # The fit window, the estimator and the collapse's q on one line; the rescaling
@@ -136,6 +141,9 @@ class AnisotropyWindow(QtWidgets.QWidget):
         self.readout.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         outer.addWidget(self.readout)
 
+        self._rows = QtWidgets.QWidget()                # the three rows of plots
+        rows = QtWidgets.QVBoxLayout(self._rows)
+        rows.setContentsMargins(0, 0, 0, 0)
         row1 = QtWidgets.QHBoxLayout()
         self.pdf_plot = zoom_plot(title="P_a(A) across scales")
         self.pdf_plot.addLegend(offset=(-5, 5))
@@ -145,7 +153,7 @@ class AnisotropyWindow(QtWidgets.QWidget):
         self.sector_plot.addLegend(offset=(-5, 5))
         for w in (self.pdf_plot, self.plane_plot, self.sector_plot):
             row1.addWidget(w, 1)
-        outer.addLayout(row1, 1)
+        rows.addLayout(row1, 1)
 
         row2 = QtWidgets.QHBoxLayout()
         self.comp_plots = [zoom_plot(title="ln P_a(T_ψ1)"), zoom_plot(title="ln P_a(T_ψ2)")]
@@ -154,7 +162,7 @@ class AnisotropyWindow(QtWidgets.QWidget):
         for w in self.comp_plots + self.collapse_plots:
             w.addLegend(offset=(-5, 5))
             row2.addWidget(w, 1)
-        outer.addLayout(row2, 1)
+        rows.addLayout(row2, 1)
 
         row3 = QtWidgets.QHBoxLayout()
         self.mod_plot = zoom_plot(title="P_a(M) across scales")
@@ -174,7 +182,8 @@ class AnisotropyWindow(QtWidgets.QWidget):
         for w in (self.mod_plot, self.qcollapse_plot, self.height_plot, self.angle_plot,
                   self.spectra_plot, self.power_plot):
             row3.addWidget(w, 1)
-        outer.addLayout(row3, 1)
+        rows.addLayout(row3, 1)
+        outer.addWidget(self._rows, 1)
 
         caption = QtWidgets.QLabel(
             "Row 1, Arnéodo, Decoster & Roux 2000 §6: a FLAT P_a(A) means isotropic scaling; the gradient-plane "
@@ -328,6 +337,42 @@ class AnisotropyWindow(QtWidgets.QWidget):
     def _seed(self, *_a) -> None:
         self._seeded = False
         self._draw_rows_2_3()
+
+    # -- the exported figure ------------------------------------------------------------------
+    @property
+    def _glw(self) -> QtWidgets.QWidget:
+        """The widget Export figure… renders: the three rows of plots."""
+        return self._rows
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "directional_roughness")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the plots' titles, the angle frame, the scale the
+        gradient plane shows with its index, the angle bins, the fit window in log₂ a, the
+        estimator, the q of the modulus collapse, each directional exponent's estimate with its σ
+        and the value the collapse is rescaled with, and whether the ± σ companions are drawn."""
+        from dynamix.model.spectra_board import plain
+
+        _c1, _c2, ex, ey = self._labels()
+        h1, h2, s1, s2 = self._estimate()
+        n = len((self._result or {}).get("extrema") or [])
+        k = self.scale_spin.value()
+        plots = (self.pdf_plot, self.plane_plot, self.sector_plot, *self.comp_plots, *self.collapse_plots,
+                 self.mod_plot, self.qcollapse_plot, self.height_plot, self.angle_plot, self.spectra_plot,
+                 self.power_plot)
+        return plain({"window": "directional_roughness", "panels": [p.getPlotItem().titleLabel.text for p in plots],
+                      "frame": self.frame_combo.currentText(), "scale_index": k,
+                      "scale": float(self._scales(n)[k]) if n else None, "bins": self.bins_spin.value(),
+                      "scale_window": [self.lo_spin.value(), self.hi_spin.value()],
+                      "estimator": self.estimator_combo.currentText(), "q": self.q_spin.value(),
+                      "exponents": {ex: {"estimate": h1, "sigma": s1, "rescaled_with": self.hx_spin.value()},
+                                    ey: {"estimate": h2, "sigma": s2, "rescaled_with": self.hy_spin.value()}},
+                      "sigma_companions": self.sweep_check.isChecked()})
 
     # -- drawing ------------------------------------------------------------------------------
     def refresh(self, *_a) -> None:

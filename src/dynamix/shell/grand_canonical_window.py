@@ -137,6 +137,10 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
             self.send_buttons[curve], self.replace_buttons[curve] = button, replace
             pick.addWidget(button)
             pick.addWidget(replace)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("The map's panels as a PNG, with a record naming the grids, the peak and the slice")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        pick.addWidget(self.export_button)
         layout.addLayout(pick)
         self.tabs = QtWidgets.QTabWidget()
         self._glw = pg.GraphicsLayoutWidget()
@@ -466,6 +470,40 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         from dynamix.shell.spectra_board import send
 
         return send(self, self.spectrum(curve), "nothing to pin: Compute D(h, β) first", replace=replace)
+
+    # ------------------------------------------------------------------------------- the exported figure
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "grand_canonical")
+
+    def figure_record(self) -> dict:
+        """What an exported figure of the map's panels records: the panels' axes, the set, the
+        controls and the β of the slice; after a Compute, the scale window in log₂ a, the q, μ, h and
+        β grids it ran on, the peak of D(h, β) (h, β, D) and the count of minima on a q or μ limit,
+        the projection max_β D(h, β) and the slice over h with the slice's points on a limit, and the
+        slice's τ_β(q)."""
+        from dynamix.model.spectra_board import plain
+
+        f, beta = self._fit, self._slice_beta()
+        out = {"window": "grand_canonical", "source": self._source,
+               "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                          for p in (self.map_plot, self.dh_plot, self.mu_plot, self.tau_plot)],
+               "set": self.source_combo.currentText(),
+               "controls": {label: spin.value() for label, spin in self.spins.items()}, "slice_beta": beta}
+        if f is not None:
+            b = int(np.argmin(np.abs(f["beta"] - beta)))
+            c = gc.slice_curves(f["tau"], f["q"], f["mu"], beta)
+            out.update(scale_window=f["window"], peak=self._peak(), on_limits=int(np.sum(f["edge"])),
+                       grids={k: {"min": float(np.min(f[k])), "max": float(np.max(f[k])), "n": int(np.size(f[k]))}
+                              for k in ("q", "mu", "h", "beta")},
+                       h=f["h"], projection=f["projection"],
+                       slice=gc.slice_spectrum(f["tau"], f["q"], f["mu"], beta, f["h"]),
+                       slice_on_limits=np.asarray(f["edge"], bool)[:, b], tau_slice={"q": c["q"], "tau": c["tau"]})
+        return plain(out)
 
     # ------------------------------------------------------------------------------- the tool state
 

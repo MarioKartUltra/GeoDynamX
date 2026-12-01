@@ -267,6 +267,10 @@ class SkeletonDialog(QtWidgets.QDialog):
         self.add_line_button.clicked.connect(self._on_add_line)
         seg.addWidget(self.add_line_button)
         seg.addStretch(1)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the lines drawn and the reference lines")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        seg.addWidget(self.export_button)
         layout.addLayout(seg)
         self.readout = QtWidgets.QLabel("")
         self.readout.setWordWrap(True)
@@ -525,3 +529,38 @@ class SkeletonDialog(QtWidgets.QDialog):
         but never drawn -- there is no on-screen line for it to highlight yet."""
         self._selected = {int(i) for i in indices}
         self._update_highlight()
+
+    # -- the exported figure ------------------------------------------------------------------
+
+    @property
+    def _glw(self) -> QtWidgets.QWidget:
+        """The widget Export figure… renders."""
+        return self._figure
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "skeleton")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the maxima lines given and drawn, the
+        log₂ of the pixel size on the scale axis, whether the lines are normalized at their finest
+        scale, what colours them with the colour bar's levels of h, the histogram's bins and range,
+        the h range of Select h-range with the count of lines selected, the lines per group, and the
+        reference lines with their exponent h_s and intercept log₂ M_s."""
+        from dynamix.model.spectra_board import plain
+
+        lo, hi = sorted((self._h_lo_spin.value(), self._h_hi_spin.value()))
+        return plain({"window": "skeleton",
+                      "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                                 for p in (self._main, self._hist)],
+                      "maxima_lines": len(self._chains), "drawn": self._drawn_n, "px_log2": self._px_log2,
+                      "normalize": self._normalize, "colour_by": self._colour_mode,
+                      "colour_levels": self._colour_bar.levels(),
+                      "histogram": {"bins": _HIST_BINS, "range": _HIST_RANGE}, "h_range": [lo, hi],
+                      "selected": len(self._selected), "groups": self.groups(),
+                      "reference_lines": [{"step": int(line["step"]), "side": line.get("side"),
+                                           "h_s": float(line.get("slope", 0.0)),
+                                           "log2_M_s": float(line.get("intercept", 0.0))} for line in self._lines]})

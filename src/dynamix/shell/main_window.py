@@ -3990,6 +3990,7 @@ both ``Canvas`` signals report the
         if ok and win is not None and win.isVisible():
             _timing_fed(self, win)
             win.set_curves(curves, title)
+            win._opened_on = self._tool_identity(self._active_result)
 
     def _on_curves_button_clicked(self) -> None:
         from dynamix.shell.curve_window import CurveWindow
@@ -3998,6 +3999,7 @@ both ``Canvas`` signals report the
             self._curve_window = CurveWindow(self)
         curves, title = self._active_curves()
         self._curve_window.set_curves(curves, title)
+        self._curve_window._opened_on = self._tool_identity(self._active_result)
         self._curve_window.show()
         self._curve_window.raise_()
 
@@ -4022,6 +4024,8 @@ both ``Canvas`` signals report the
             if not win.pin.isChecked() or win.data is None:
                 win.provenance_context = (self.project, self.layer, self._layer_input(self.layer) if self.layer else FIELD,
                                           self._racks_of(self.layer) if self.layer else None, result)
+        else:
+            win._opened_on = self._tool_identity(result)
         win.set_result(result, self.field, offset=offset,
                        scale_idx=int(self.transport.slider.value()), fit_window=fit_window,
                        directional=self._directional_readings(), **extra)
@@ -8923,8 +8927,13 @@ both ``Canvas`` signals report the
 
             from dynamix.engine.execution import metadata
             from dynamix.engine.gprv_export import _sha256_file
-            product = (self._derived_export_field(self.layer) if export == "derived_npz"
-                       else self._active_result)
+            active = self._active_field
+            if export == "derived_npz":
+                product = self._derived_export_field(self.layer)
+            elif not self._active_result and active is not None and active[0] == self.layer.layer_id:
+                product = active[1]              # the field a chain ending on a field stage produced
+            else:
+                product = self._active_result
             proof = metadata(product)
             guard = {"sha256": _sha256_file(path), "landed": proof.get("_landed"),
                      "output": proof.get("_output_identity"), "print": print_params}

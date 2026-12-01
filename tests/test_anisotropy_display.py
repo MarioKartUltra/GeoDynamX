@@ -95,6 +95,24 @@ def test_the_anisotropy_window_plots_arneodos_three_views(window, qtbot, crs, fr
         assert len(aw.sector_plot.listDataItems()) == 4
 
 
+def test_the_directional_roughness_figure_has_no_record_once_another_layer_is_active(window, qtbot, tmp_path):
+    """The window shows the layer it was fed from; with another layer active and nothing fed to
+    the window, its figure is written with no record of the other layer."""
+    win = window
+    win._start_worker = lambda: None
+    f = _field()
+    win.load_field(f, "mem:aniso")
+    win._active_result = _wtmm_result(f, None)
+    win._on_anisotropy_button_clicked()
+    aw = win._anisotropy_window
+    assert aw._opened_on[0] == win.layer.layer_id
+    win._active_result = {}
+    win.load_field(_field(), "mem:other")
+    assert win.layer.layer_id != aw._opened_on[0]
+    status = win._export_window_figure(tmp_path / "roughness.png", 1, aw)
+    assert (tmp_path / "roughness.png").is_file() and "opened on another layer" in status
+
+
 def test_the_directional_roughness_rows_read_the_components_and_follow_their_controls(qtbot, clean_registry):
     """Khalil et al. 2006 in the window: the component pdfs raw and collapsed, the exponents in
     the readout, the rescaling spins seeded from the estimate until touched, the σ sweep, the

@@ -406,17 +406,19 @@ def write_record(project, layer, export_path, **kw) -> Path:
     """Write :func:`record_for`'s record as ``<export>.gprv`` beside the export, checked by the
     gprv library first (it refuses a record that breaks the format), and the patch beside it
     when the code differs from its commit. An earlier record at that name moves aside to
-    ``<export>.<hash12>.gprv``; it is never rewritten. Returns the record's path."""
+    ``<export>.<hash12>.gprv``; it is never rewritten. A layer on which no step applies (a dataset
+    as opened) has no computation to land: its record holds the dataset and the export alone.
+    Returns the record's path."""
     import gprv
 
     export_path = Path(export_path)
     result = kw.get("result")
     proof = metadata(result).get("_landed")
-    if proof is None:
-        raise ValueError("no landed computation identity; run this recipe before writing provenance")
-    level = kw.pop("level", proof.get("level"))
+    level = kw.pop("level", (proof or {}).get("level"))
     expected = recipe_identity(layer, kw.get("layer_input", FIELD), level=level)
-    if proof != expected:
+    if proof is None and (expected["analysis_key"] is not None or expected["filters"]):
+        raise ValueError("no landed computation identity; run this recipe before writing provenance")
+    if proof is not None and proof != expected:
         raise ValueError("current recipe differs from the landed computation; run it before writing provenance")
     if expected["analysis_key"] is not None and not metadata(result).get("_execution"):
         raise ValueError("no compute-time execution context; run this recipe before writing provenance")

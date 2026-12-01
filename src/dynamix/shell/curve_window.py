@@ -31,6 +31,7 @@ class CurveWindow(QtWidgets.QWidget):
 
         fit_to_screen(self, 720, 520)
         self._curves: list = []
+        self._title = ""
         outer = QtWidgets.QVBoxLayout(self)
         bar = QtWidgets.QHBoxLayout()
         bar.addWidget(QtWidgets.QLabel("Curve"))
@@ -40,6 +41,10 @@ class CurveWindow(QtWidgets.QWidget):
         self.logy_check = QtWidgets.QCheckBox("log y")
         bar.addWidget(self.logx_check)
         bar.addWidget(self.logy_check)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("This plot as a PNG, with a record naming the curve drawn")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        bar.addWidget(self.export_button)
         outer.addLayout(bar)
         self.plot = zoom_plot()
         self.plot.setBackground(current().ground)
@@ -59,6 +64,7 @@ class CurveWindow(QtWidgets.QWidget):
         """The curves on offer; the pick is kept by name across feeds when it still exists."""
         picked = self.curve_combo.currentText()
         self._curves = list(curves)
+        self._title = title
         self.setWindowTitle(f"Curves — {title}" if title else "Curves")
         self.curve_combo.blockSignals(True)
         self.curve_combo.clear()
@@ -73,6 +79,33 @@ class CurveWindow(QtWidgets.QWidget):
     def current(self):
         i = self.curve_combo.currentIndex()
         return self._curves[i] if 0 <= i < len(self._curves) else None
+
+    # -- the exported figure ------------------------------------------------------------------
+    @property
+    def _glw(self) -> QtWidgets.QWidget:
+        """The widget Export figure… renders."""
+        return self.plot
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "curves")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the layer the curves are of, the curves on offer, the
+        curve drawn with its axes, whether each axis is logarithmic, the marks drawn and its note."""
+        from dynamix.model.spectra_board import plain
+
+        c = self.current()
+        logx, logy = self.logx_check.isChecked(), self.logy_check.isChecked()
+        marks = [[x, label] for x, label in (c.marks if c is not None else ())
+                 if np.isfinite(x) and (x > 0 or not logx)]
+        return plain({"window": "curves", "source": self._title, "curves": [k.name for k in self._curves],
+                      "curve": c.name if c is not None else None,
+                      "panels": [{"x": c.xlabel, "y": c.ylabel}] if c is not None else [],
+                      "log_x": logx, "log_y": logy, "marks": marks, "note": c.note if c is not None else ""})
 
     def _adopt_defaults(self) -> None:
         c = self.current()

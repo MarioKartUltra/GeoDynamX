@@ -112,3 +112,47 @@ def test_the_main_windows_curves_button_follows_what_is_on_screen(qtbot, registe
         cw.resize(760, 560)
         qtbot.wait(100)
         cw.grab().save(os.environ["CURVE_PNG"])
+
+
+def test_the_curves_figure_is_recorded_for_the_layer_the_window_shows(qtbot, registered_builtins, tmp_path,
+                                                                      monkeypatch):
+    """Its Export figure… writes the record of the layer the curves came from (here a chain
+    ending on Periodic extension); once another layer is active and the window still shows the
+    first one's curves, the figure is written with no record."""
+    import json
+
+    from PySide6 import QtWidgets
+    from test_roi_shell_flow import _drop
+    from dynamix.shell.figure_export import FigureExportDialog
+    from dynamix.shell.main_window import MainWindow
+    from tests.test_periodic_extension import _smooth
+
+    gprv = pytest.importorskip("gprv")
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win.load_field(_field(_smooth(96, seed=2)), "/nonexistent/smooth.npz")
+    with qtbot.waitSignal(win.resolved, timeout=60000):
+        _drop(win, qtbot, "periodic_extension")
+    qtbot.waitUntil(lambda: not win.is_computing, timeout=60000)
+    win._on_curves_button_clicked()
+    cw = win._curve_window
+    qtbot.addWidget(cw)
+    monkeypatch.setattr(FigureExportDialog, "exec", lambda dialog: 1)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "spectrum.png"), ""))
+    cw.export_button.click()
+    record = tmp_path / "spectrum" / "spectrum.png.gprv"
+    assert gprv.check(record.read_bytes()) == [] and "gprv.check: valid" in win._status_message
+    steps = json.loads(record.read_text(encoding="utf-8"))["processStep"]
+    assert [s["processingInformation"]["identifier"]["code"] for s in steps] == ["periodic_extension/figure",
+                                                                                 "export/figure_png"]
+    assert steps[-1]["processingInformation"]["runTimeParameters"]["figure"]["curve"] == "power spectrum"
+    shown = win.layer.layer_id
+    bare = next(layer for layer in win.project.layers if not layer.chain.steps)     # the dataset as opened
+    with qtbot.waitSignal(win.resolved, timeout=60000):
+        win.layer_list.select_layer(bare.layer_id)
+    assert win.layer.layer_id != shown and not win._curves_button.isEnabled()
+    assert cw.curve_combo.currentText() == "power spectrum"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "again.png"), ""))
+    cw.export_button.click()
+    assert (tmp_path / "again" / "again.png").is_file() and not (tmp_path / "again" / "again.png.gprv").exists()
+    assert "opened on another layer" in win._status_message

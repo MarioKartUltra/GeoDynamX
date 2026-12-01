@@ -100,6 +100,34 @@ class ConsistencyWindow(SharedRangeFollower, QtWidgets.QDialog):
         type(self).held.clear()
         self._draw_held()
 
+    # -- the exported figure ------------------------------------------------------------------
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "scaling_checks")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the set and the set it is held
+        against, the orders drawn, q max, the frame with the lift η and d, the fit range in log₂ a
+        with the levels inside it, ζ(q) with its errors, the drift of ζ(2)/2 inside the range, the
+        order at which the exponents as computed reach d, the two sets' agreement, the Sobolev
+        check and the names of the held fits drawn beside them."""
+        from dynamix.model.spectra_board import plain
+
+        fit = self._fit or {}
+        return plain({"window": "scaling_checks", "source": self._source,
+                      "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                                 for p in (self.sf_plot, self.local_plot, self.zeta_plot, self.part_plot)],
+                      "set": self.set_combo.currentData(), "against": self.against_combo.currentData(),
+                      "orders": ORDERS, "q_max": self.q_spin.value(), "frame": self.frame_combo.currentText(),
+                      "eta": self._gamma, "d": self._d, "scale_window": fit.get("range"),
+                      "levels": fit.get("levels"), "q": fit.get("q"), "zeta": fit.get("zeta"),
+                      "zeta_err": fit.get("zeta_err"), "drift": fit.get("drift"),
+                      "critical_order": fit.get("critical_order"), "agreement": fit.get("agreement"),
+                      "sobolev": fit.get("sobolev"), "held": [entry["name"] for entry in type(self).held]})
+
     # -- ui ---------------------------------------------------------------------------------
     def _build_ui(self, lo: float, hi: float) -> None:
         from dynamix.shell.window_fit import fit_to_screen, remember_geometry
@@ -148,6 +176,10 @@ class ConsistencyWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.clear_button.clicked.connect(lambda _c=False: self.clear_held())
         controls.addWidget(self.hold_button)
         controls.addWidget(self.clear_button)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the fit and the checks")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        controls.addWidget(self.export_button)
         layout.addLayout(controls)
         for widget in (self.set_combo, self.against_combo, self.frame_combo):
             widget.currentIndexChanged.connect(lambda _i: self._refit())

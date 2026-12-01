@@ -162,10 +162,14 @@ class LogCumulantsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.send_button.clicked.connect(lambda _c=False: self.send_to_board())
         self.replace_button = ReplaceButton(self, "cumulant", self.send_to_board, "cumulant spectrum", self.send_button,
                                             table=lambda w: w.set_combo.currentText())
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the cumulants and their ranges")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
         sending = QtWidgets.QHBoxLayout()
         sending.addStretch(1)
         sending.addWidget(self.send_button)
         sending.addWidget(self.replace_button)
+        sending.addWidget(self.export_button)
         layout.addLayout(sending)
         fit_to_screen(self, 1000, 760)
         remember_geometry(self, "log_cumulants")
@@ -252,6 +256,30 @@ class LogCumulantsWindow(SharedRangeFollower, QtWidgets.QDialog):
         if self._fit is None:
             return send(self, None, "no cumulant spectrum to pin")
         return send(self, self.spectrum(), "the cumulant expansion has no finite D(h)", replace=replace)
+
+    # -- the exported figure ------------------------------------------------------------------
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "log_cumulants")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the set, the frame with the lift η,
+        whether the ranges move together, each order's fit range in log₂ a, c₁ … c₄ with their σ,
+        R² and level counts, the sign they follow and Arneodo's values."""
+        from dynamix.model.spectra_board import plain
+
+        cums = (self._fit or {}).get("cumulants") or {}
+        return plain({"window": "log_cumulants", "source": self._source,
+                      "panels": [{"x": self.plots[m].getAxis("bottom").labelText,
+                                  "y": self.plots[m].getAxis("left").labelText} for m in ORDERS],
+                      "set": self.set_combo.currentText(), "frame": self.frame_combo.currentText(),
+                      "eta": self._gamma, "sync_ranges": self.sync_check.isChecked(), "ranges": cums.get("range"),
+                      "cumulants": {k: cums.get(k) for k in ("c1", "c2", "c3", "c4", "sigma", "r2", "n")},
+                      "cumulant_sign": spectra.CUMULANT_SIGN,
+                      "arneodo": spectra.arneodo_cumulants(cums) if cums else None})
 
     @staticmethod
     def _label(m: int, c: float, reg: dict) -> str:

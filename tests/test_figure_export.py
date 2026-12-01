@@ -65,6 +65,18 @@ def _record(png) -> dict:
     return step["processingInformation"]["runTimeParameters"]["figure"]
 
 
+def _strict(png) -> dict:
+    """The record beside ``png`` parsed as strict JSON: a bare NaN or Infinity is refused."""
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+
+    return json.loads(png.with_name(png.name + ".gprv").read_text(encoding="utf-8"), parse_constant=refuse)
+
+
+def _steps(record: dict) -> list:
+    return [s["processingInformation"]["identifier"]["code"] for s in record["processStep"]]
+
+
 def _array(image: QtGui.QImage) -> np.ndarray:
     """``image``'s RGB pixels as an ``(h, w, 3)`` int array."""
     rgba = image.convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
@@ -186,6 +198,51 @@ def test_the_command_renders_the_map_view_with_its_bars(qtbot, window, tmp_path,
     assert figure["display"] is None
     [row] = figure["rows"]                       # one raster row on the map, with its mapping
     assert row["colormap"] == "RdBu" and row["limits"][0] < row["limits"][1]
+    assert "gprv.check: valid" in w._status_message
+
+
+def test_a_figure_of_a_chain_ending_on_a_field_stage_records_the_stage(qtbot, window, tmp_path, monkeypatch):
+    """A chain that ends on a field stage shows the field the stage produced; the figure's record
+    names the stage, as the derived raster's record of the same layer does."""
+    w = _shown(qtbot, _load(qtbot, window, _H, "h"))
+    desc = [{"device": "binarize", "params": {}}]
+    with qtbot.waitSignal(w.resolved, timeout=20000):
+        w.strips.set_steps(desc, field=w.field)
+        w._on_chain_edited(desc)
+    assert not w._active_result and w._active_field is not None
+    png = _export(w, monkeypatch, tmp_path / "labels.png")
+    assert _record(png)["view"] == "raster view"
+    record = _strict(png)
+    assert _steps(record) == ["binarize/figure", "export/figure_png"]
+    assert record["processStep"][0]["processingInformation"]["runTimeParameters"]["divide_from"] == "histogram"
+    assert "gprv.check: valid" in w._status_message
+
+
+def test_a_figure_of_a_dataset_as_opened_records_the_dataset_and_the_print(qtbot, stub_devices, tmp_path,
+                                                                          monkeypatch):
+    """A dataset shown as opened, with no tool on its layer: the record cites the dataset by its
+    hash and holds the print step alone."""
+    import hashlib
+
+    from dynamix.core.frames import LocalFrame
+    from dynamix.core.rasterfield import RasterField
+    from dynamix.shell.main_window import MainWindow
+
+    data = tmp_path / "h.npz"
+    RasterField(name="h", values=_H, frame=LocalFrame(units="px"), x_axis=np.arange(float(_H.shape[1])),
+                y_axis=np.arange(float(_H.shape[0]))).save_npz(str(data))
+    w = MainWindow(steps=())
+    qtbot.addWidget(w)
+    w.load_field(RasterField.from_file(str(data)), str(data))
+    _shown(qtbot, w)
+    assert not w.layer.chain.steps
+    png = _export(w, monkeypatch, tmp_path / "raw.png")
+    assert _record(png)["view"] == "raster view"
+    record = _strict(png)
+    assert _steps(record) == ["export/figure_png"]
+    source = next(s for s in record["source"] if s["id"] == "s1")
+    assert source["sourceCitation"] == {"title": "h.npz", "sha256": hashlib.sha256(data.read_bytes()).hexdigest()}
+    assert record["processStep"][0]["source"] == ["s1"]
     assert "gprv.check: valid" in w._status_message
 
 
@@ -383,3 +440,180 @@ def test_a_figure_with_log_cumulants_records_their_sign(qtbot, window, tmp_path,
     qtbot.waitExposed(spectra_window)
     (entry,) = _record(_export_window(spectra_window, monkeypatch, tmp_path / "spectra.png")[0])["spectra"]
     assert entry["kind"] == "cumulant" and entry["cumulant_sign"] == spectra.CUMULANT_SIGN
+
+
+def _window_figure(qtbot, w, tool, monkeypatch, tmp_path, stem) -> dict:
+    """``tool``, a tool window over the main window ``w``, shown and its Export figure… run: the
+    PNG twice the size of the plots it renders, offered under the layer's name and ``stem``, its
+    record checked by the gprv library and strict JSON. Returns the record's figure."""
+    qtbot.addWidget(tool)
+    tool.show()
+    qtbot.waitExposed(tool)
+    png, offered = _export_window(tool, monkeypatch, tmp_path / f"{stem}.png")
+    assert offered == f"{w.layer.name}_{stem}.png"
+    image = QtGui.QImage(str(png))
+    assert (image.width(), image.height()) == (2 * tool._glw.width(), 2 * tool._glw.height())
+    figure = _record(png)
+    assert _strict(png)["processStep"][-1]["processingInformation"]["runTimeParameters"]["figure"] == figure
+    assert figure["window"] == stem and "gprv.check: valid" in w._status_message
+    return figure
+
+
+def _values(listed) -> np.ndarray:
+    """A record's list of numbers as an array, a value recorded as null (not finite) as NaN."""
+    return np.array([np.nan if v is None else v for v in listed], dtype=np.float64)
+
+
+def test_a_figure_from_the_scaling_checks_records_the_fit_and_the_checks(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.shell.consistency_window import ConsistencyWindow
+    from tests.test_consistency_window import _samples
+
+    w = _signed(qtbot, window)
+    tool = ConsistencyWindow(_samples(H=0.8), levels=(1, 5), source="L1", parent=w)
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "scaling_checks")
+    fit = tool.current_fit()
+    assert figure["panels"][0] == {"x": "log₂ a", "y": "log₂ S(q, a)"}
+    assert [p["y"] for p in figure["panels"][1:]] == ["ζ(q)/q between neighbouring scales", "ζ(q)", "ζ(q) − q ζ(1)"]
+    assert (figure["source"], figure["set"], figure["against"]) == ("L1", "leaders", "coefficients")
+    assert figure["scale_window"] == pytest.approx([1.0, 5.0]) and figure["frame"] == "original"
+    np.testing.assert_allclose(_values(figure["zeta"]), fit["zeta"])
+    np.testing.assert_allclose(_values(figure["q"]), fit["q"])
+    assert figure["critical_order"] == pytest.approx(fit["critical_order"])
+
+
+def test_a_figure_from_the_structure_functions_records_the_fit(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.shell.structure_functions_window import StructureFunctionsWindow
+    from tests.test_structure_functions_window import _samples
+
+    w = _signed(qtbot, window)
+    tool = StructureFunctionsWindow(_samples(), levels=(2, 5), source="L1", parent=w)
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "structure_functions")
+    fit = tool.current_fit()
+    assert [p["y"] for p in figure["panels"]] == ["log₂ S(q, a)", "τ(q) = ζ(q) − d", "h(q)", "D(h)"]
+    assert figure["set"] == "leaders" and figure["kind"] == "WLSF" and figure["scale_window"] == pytest.approx([2.0, 5.0])
+    assert figure["fit_mode"] == "naive" and figure["weights"] == "uniform" and figure["penalty"] is None
+    for key in ("q", "tau", "h", "D"):
+        np.testing.assert_allclose(_values(figure[key]), fit[key])
+
+
+def test_a_figure_from_the_log_cumulants_records_each_order_over_its_range(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.core import spectra
+    from dynamix.shell.log_cumulants_window import _NAMES, LogCumulantsWindow
+    from tests.test_log_cumulants_window import _samples
+
+    w = _signed(qtbot, window)
+    tool = LogCumulantsWindow(_samples(), levels=(1, 5), source="L1", parent=w)
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "log_cumulants")
+    c = tool.current_fit()["cumulants"]
+    assert [p["y"] for p in figure["panels"]] == [_NAMES[m] for m in (1, 2, 3, 4)]
+    assert figure["set"] == "leaders" and figure["ranges"] == {str(m): [1.0, 5.0] for m in (1, 2, 3, 4)}
+    assert [figure["cumulants"][f"c{m}"] for m in (1, 2, 3, 4)] == pytest.approx([c[f"c{m}"] for m in (1, 2, 3, 4)])
+    assert figure["cumulant_sign"] == spectra.CUMULANT_SIGN
+    assert figure["arneodo"]["c2"] == pytest.approx(-c["c2"])
+
+
+def test_a_figure_from_the_large_deviations_records_the_rule_and_the_curve(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.shell.large_deviations_window import LargeDeviationsWindow
+    from tests.test_spectrum_window import _per_scale_set
+
+    w = _signed(qtbot, window)
+    sets, _h, _D = _per_scale_set()
+    tool = LargeDeviationsWindow(sets, log2_L=7.0, source="L1", parent=w)
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "large_deviations")
+    fit = tool.current_fit()
+    assert figure["panels"] == [{"x": "h_λ = log₂ M / log₂(a/L)", "y": "cells"}, {"x": "h", "y": "D_LD(h)"}]
+    assert (figure["set"], figure["rule"], figure["length_px"]) == ("synthetic", "adaptive ε", 128.0)
+    assert figure["scale_window"] == [1.0, 5.0] and figure["prefactor"] is True
+    np.testing.assert_allclose(_values(figure["h"]), fit["h"])
+    np.testing.assert_allclose(_values(figure["D"]), fit["D"])
+
+
+def test_a_figure_from_the_grand_canonical_window_records_the_map_and_the_slice(qtbot, window, tmp_path,
+                                                                               monkeypatch):
+    from dynamix.shell.grand_canonical_window import GrandCanonicalWindow
+    from tests.test_grand_canonical_window import _grids, _set
+
+    w = _signed(qtbot, window)
+    tool = GrandCanonicalWindow({"CWT leaders": _set()}, log2_L=7.0, source="L1", parent=w)
+    _grids(tool)
+    with qtbot.waitSignal(tool.fitChanged, timeout=30000, check_params_cb=lambda f: bool(f.get("valid"))):
+        tool.apply_button.click()
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "grand_canonical")
+    assert figure["panels"][0] == {"x": "h", "y": "β"} and figure["set"] == "CWT leaders"
+    assert figure["slice_beta"] == 0.0 and figure["peak"] == pytest.approx(list(tool._peak()))
+    assert figure["grids"]["beta"] == {"min": -1.0, "max": 2.0, "n": 13}
+    assert figure["scale_window"] == pytest.approx(list(tool.current_fit()["window"]))
+    np.testing.assert_allclose(_values(figure["projection"]), tool.current_fit()["projection"])
+
+
+def test_a_figure_from_the_generalized_spectrum_records_the_computed_spectrum(qtbot, window, tmp_path,
+                                                                             monkeypatch):
+    from dynamix.shell.generalized_spectrum_window import GeneralizedSpectrumWindow
+
+    w = _signed(qtbot, window)
+    scales = 2.0 ** np.arange(1, 6)
+    sets = {"leaders": {"scales": scales, "mods": [np.array([a ** 0.4, a ** 0.8]) for a in scales]}}
+    tool = GeneralizedSpectrumWindow(sets, log2_L=7.0, source="L1", parent=w)
+    tool.spins["γ max"].setValue(2)
+    with qtbot.waitSignal(tool.fitChanged, timeout=30000, check_params_cb=lambda f: bool(f and f.get("valid"))):
+        tool.apply_button.click()
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "generalized_spectrum")
+    fit = tool.current_fit()
+    assert [p["y"] for p in figure["panels"]] == ["generalized spectrum upper estimate", "log₂ Z_g(q, a)",
+                                                  "τ_g(q)", "c_γ(q) = −q² τ_g″"]
+    assert figure["set"] == "leaders" and figure["controls"]["γ max"] == 2.0
+    assert figure["scale_window"] == pytest.approx(list(fit["window"]))
+    np.testing.assert_allclose(_values(figure["D"]), fit["D"])
+
+
+def test_a_figure_from_the_curves_window_records_the_curve_on_show(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.model.curves import Curve
+    from dynamix.shell.curve_window import CurveWindow
+
+    w = _signed(qtbot, window)
+    tool = CurveWindow(w)
+    k = np.linspace(0.01, 0.5, 50)
+    tool.set_curves([Curve("spectrum", k, 1 / k ** 2, "k", "P", logx=True, logy=True, marks=((0.1, "f_b"),),
+                           note="band limit 0.1"),
+                     Curve("fraction", k, np.linspace(0, 1, 50), "k", "fraction")], "smooth")
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "curves")
+    assert (figure["source"], figure["curve"], figure["note"]) == ("smooth", "spectrum", "band limit 0.1")
+    assert figure["panels"] == [{"x": "k", "y": "P"}] and figure["log_x"] and figure["log_y"]
+    assert figure["marks"] == [[0.1, "f_b"]] and figure["curves"] == ["spectrum", "fraction"]
+
+
+def test_a_figure_from_the_skeleton_records_the_lines_and_the_reference_lines(qtbot, window, tmp_path,
+                                                                            monkeypatch):
+    from dynamix.shell.skeleton_dialog import SkeletonDialog
+    from tests.test_skeleton_dialog import _chains
+
+    w = _signed(qtbot, window)
+    tool = SkeletonDialog(_chains(), None, parent=w, lines=[{"step": 2, "side": "slower", "slope": 0.5,
+                                                             "intercept": 1.0}])
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "skeleton")
+    assert figure["panels"] == [{"x": "log₂ scale", "y": "log₂|W|"}, {"x": "h", "y": "count"}]
+    assert (figure["maxima_lines"], figure["drawn"], figure["normalize"], figure["colour_by"]) == (30, 30, False, "slope")
+    assert figure["reference_lines"] == [{"step": 2, "side": "slower", "h_s": 0.5, "log2_M_s": 1.0}]
+    assert len(figure["colour_levels"]) == 2 and figure["histogram"] == {"bins": 50, "range": [-3.0, 2.0]}
+
+
+def test_a_figure_from_the_directional_roughness_records_the_estimates(qtbot, window, tmp_path, monkeypatch):
+    from dynamix.model.device import defaults_for, get_device
+    from dynamix.shell.anisotropy_window import AnisotropyWindow
+    from tests.test_anisotropy_display import _field
+
+    w = _signed(qtbot, window)
+    field = _field()
+    dev = get_device("wtmm2d")
+    result = dev.compute(field, {**defaults_for(dev), "n_oct": 3})
+    tool = AnisotropyWindow(w)
+    tool.set_result(result, field, scale_idx=1)
+    figure = _window_figure(qtbot, w, tool, monkeypatch, tmp_path, "directional_roughness")
+    assert len(figure["panels"]) == 13 and figure["panels"][0] == "P_a(A) across scales"
+    assert figure["panels"][1] == tool.plane_plot.getPlotItem().titleLabel.text      # the scale on show named
+    assert figure["panels"][1].startswith("WTMMM in the gradient plane, a = ")
+    assert figure["frame"] == "pixel angle A" and figure["scale_index"] == 1 and figure["estimator"] == "median slope"
+    assert figure["scale_window"] == pytest.approx([tool.lo_spin.value(), tool.hi_spin.value()])
+    h1, h2, _s1, _s2 = tool._estimate()
+    assert figure["exponents"]["H_x"]["estimate"] == pytest.approx(h1)
+    assert figure["exponents"]["H_y"]["rescaled_with"] == pytest.approx(tool.hy_spin.value())

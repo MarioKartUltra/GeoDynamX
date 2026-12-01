@@ -99,7 +99,7 @@ _MODULE_ORDER = (
     "window_fit", "cache_inspector", "shared_range", "browser", "chain_strip", "workflow_zone", "rack_editor", "transport", "canvas",
     "wavelet_bar", "colorbar", "figure_export", "map_view", "inspector", "roi_panel",
     "right_panel", "row_icons", "layer_panel", "layers_panel", "arrangement_facade", "view_dialog", "topology_panel",
-    "skeleton_dialog", "transect_panel", "profile_dialog", "spectra_board", "multifractal_window",
+    "transect_panel", "profile_dialog", "spectra_board", "skeleton_dialog", "multifractal_window",
     "spectrum_window", "structure_functions_window", "log_cumulants_window", "large_deviations_window", "generalized_spectrum_window",
     "grand_canonical_window", "consistency_window", "spectra_window", "microcanonical_window",
     "anisotropy_window", "figure_data", "slope_plot", "directional_figures", "directional_scaling_window", "curve_window", "surface_dialog", "levels_dialog", "ramp_editor", "components_window",
@@ -126,9 +126,9 @@ _DEPENDS_ON = {
     "figure_data": (),
     "slope_plot": ("plot_zoom", "theme",),
     "directional_figures": ("plot_zoom", "figure_data", "slope_plot", "theme", "window_fit", "settings"),
-    "anisotropy_window": ("plot_zoom", "window_fit", "theme", ),
+    "anisotropy_window": ("plot_zoom", "window_fit", "theme", "spectra_board", ),
     "directional_scaling_window": ("multifractal_window", "plot_zoom", "theme", "settings", "window_fit"),
-    "curve_window": ("plot_zoom", "window_fit", "theme", ),
+    "curve_window": ("plot_zoom", "window_fit", "theme", "spectra_board", ),
     "npoint_window": ("plot_zoom", "window_fit", "theme", "multifractal_window", ),
     "recurrence_window": ("multifractal_window", "plot_zoom", "theme", "window_fit", ),
     "graph_window": ("plot_zoom", "theme", "window_fit", ),
@@ -194,8 +194,9 @@ _DEPENDS_ON = {
     # "layer_panel" above.
     "topology_panel": (),
     # The "Skeleton plot…" dialog -- a pyqtgraph figure on the theme's ground with the shared
-    # wheel gesture, fitted to the screen; ``dynamix.core.chain_stats`` outside the shell.
-    "skeleton_dialog": ("plot_zoom", "theme", "window_fit"),
+    # wheel gesture, fitted to the screen, its Export figure… through spectra_board's ancestor
+    # lookup; ``dynamix.core.chain_stats`` outside the shell.
+    "skeleton_dialog": ("plot_zoom", "theme", "window_fit", "spectra_board"),
     # The transect list -- self-contained (only
     # ``dynamix.model.project`` for the ``TransectRecord`` dataclass, no other ``dynamix.shell.*``
     # module), same shape as "topology_panel"/"skeleton_dialog" above.
@@ -220,7 +221,7 @@ _DEPENDS_ON = {
     # core/model modules outside the shell.
     "structure_functions_window": ("theme", "shared_range", "multifractal_window", "window_fit", "spectra_board", ),
     "log_cumulants_window": ("theme", "shared_range", "multifractal_window", "window_fit", "spectra_board", ),
-    "consistency_window": ("theme", "shared_range", "multifractal_window", "window_fit", ),
+    "consistency_window": ("theme", "shared_range", "multifractal_window", "window_fit", "spectra_board", ),
     "large_deviations_window": ("theme", "shared_range", "multifractal_window", "window_fit", "spectra_board", ),
     "generalized_spectrum_window": ("plot_zoom", "theme", "shared_range", "window_fit", "multifractal_window",
                                     "spectra_board", ),

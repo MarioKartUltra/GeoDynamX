@@ -206,6 +206,10 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
             self.send_buttons[curve], self.replace_buttons[curve] = button, replace
             pick.addWidget(button)
             pick.addWidget(replace)
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the grids and the spectrum computed")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
+        pick.addWidget(self.export_button)
         layout.addLayout(pick)
         # Four panels: D(h) and the partition function above, τ_g(q) and the specific heat
         # c_γ(q) = −q² τ_g″ below; the partition panel carries the scale-window sliders.
@@ -671,3 +675,41 @@ class GeneralizedSpectrumWindow(SharedRangeFollower, QtWidgets.QDialog):
 
         return send(self, self.spectrum(curve), "nothing to pin: Compute the generalized spectrum first"
                     if self._fit is None else f"no {curve} spectrum in this fit", replace=replace)
+
+    # -- the exported figure ---------------------------------------------------------------
+
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "generalized_spectrum")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the set, the controls, whether the
+        amplitude reference is automatic, the frame with the lift η and the γ and δ the diagrams
+        are drawn at; after a Compute, the scale window in log₂ a, the amplitude reference c₁,₀,
+        the spectrum over h with the points converged in γ, still falling at γ max and on a q or δ
+        limit, the Legendre spectrum (γ = 0), the leave-one-scale-out band, the grid-bracketed h
+        range, the γ convergence count and the hollows found."""
+        from dynamix.model.spectra_board import plain
+
+        fit = self._fit
+        out = {"window": "generalized_spectrum", "source": self._source,
+               "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                          for p in (self.plot, self.diagram_plot, self.tau_plot, self.cq_plot)],
+               "set": self.source_combo.currentText(),
+               "controls": {label: spin.value() for label, spin in self.spins.items()},
+               "amplitude_auto": self.auto_amplitude_check.isChecked(), "frame": self.frame_combo.currentText(),
+               "eta": self._gamma,
+               "diagrams_at": {"gamma": float(self.gamma_combo.currentText()) if self.gamma_combo.count() else None,
+                               "delta": float(self.delta_combo.currentText()) if self.delta_combo.count() else None}}
+        if fit is not None:
+            band = fit.get("band")
+            out.update(scale_window=fit["window"], reference_amplitude=fit["ensemble"]["reference_amplitude"],
+                       h=fit["h"], D=fit["D"], converged=fit["solid"], still_falling=fit["open"],
+                       on_limits=fit["pinned"], legendre=fit.get("legendre"),
+                       band=None if band is None else {"lo": band["lo"], "hi": band["hi"]},
+                       grid_bracketed=fit["grid_bracketed"], gamma_converged=fit["gamma_converged"],
+                       jackknife=fit["jackknife"], hollows=fit["hollows"])
+        return plain(out)

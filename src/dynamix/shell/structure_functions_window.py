@@ -242,10 +242,14 @@ class StructureFunctionsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.send_button.clicked.connect(lambda _c=False: self.send_to_board())
         self.replace_button = ReplaceButton(self, "structure_functions", self.send_to_board, "structure-function spectrum",
                                             self.send_button, table=lambda w: w.set_combo.currentData())
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the fit")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
         sending = QtWidgets.QHBoxLayout()
         sending.addStretch(1)
         sending.addWidget(self.send_button)
         sending.addWidget(self.replace_button)
+        sending.addWidget(self.export_button)
         layout.addLayout(sending)
         fit_to_screen(self, 1100, 760)
         remember_geometry(self, "structure_functions")
@@ -394,6 +398,34 @@ class StructureFunctionsWindow(SharedRangeFollower, QtWidgets.QDialog):
         if self._fit is None:
             return send(self, None, "no structure-function spectrum to pin")
         return send(self, self.spectrum(), "the structure functions give no finite D(h)", replace=replace)
+
+    # -- the exported figure ------------------------------------------------------------------
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "structure_functions")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the set and its structure functions,
+        the moment grid, the penalty γ and δ of a generalized table, the weights, the fit mode, the
+        frame with the lift η, the fit range in log₂ a, and τ(q), h(q) and D(h) with their errors
+        and the Legendre hull of τ."""
+        from dynamix.model.spectra_board import plain
+
+        fit = self._fit or {}
+        lo, hi = sorted(float(v) for v in self._region.getRegion())
+        return plain({"window": "structure_functions", "source": self._source,
+                      "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                                 for p in (self.family_plot, *self.plots.values())],
+                      "set": self.set_combo.currentData(), "kind": fit.get("kind"),
+                      "q_grid": [s.value() for s in (self.qmin_spin, self.qmax_spin, self.qstep_spin)],
+                      "penalty": fit.get("generalized"), "weights": self.weights_combo.currentText(),
+                      "fit_mode": FIT_MODES[self.fit_combo.currentText()], "frame": self.frame_combo.currentText(),
+                      "eta": self._gamma, "scale_window": [lo, hi],
+                      **{k: fit.get(k) for k in ("q", "tau", "tau_err", "h", "h_err", "D", "D_err")},
+                      "hull": fit.get("hull")})
 
     def _rebuild_family(self, table: dict) -> None:
         for item in self._family_items:

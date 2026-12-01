@@ -192,10 +192,14 @@ class LargeDeviationsWindow(SharedRangeFollower, QtWidgets.QDialog):
         self.send_button.clicked.connect(lambda _c=False: self.send_to_board())
         self.replace_button = ReplaceButton(self, "large_deviations", self.send_to_board, "large-deviation spectrum", self.send_button,
                                             table=lambda w: w.source_combo.currentText())
+        self.export_button = QtWidgets.QPushButton("Export figure…")
+        self.export_button.setToolTip("These plots as a PNG, with a record naming the rule and the curve drawn")
+        self.export_button.clicked.connect(lambda _c=False: self._export_figure())
         sending = QtWidgets.QHBoxLayout()
         sending.addStretch(1)
         sending.addWidget(self.send_button)
         sending.addWidget(self.replace_button)
+        sending.addWidget(self.export_button)
         layout.addLayout(sending)
         fit_to_screen(self, 1100, 640)
         remember_geometry(self, "large_deviations")
@@ -345,6 +349,36 @@ class LargeDeviationsWindow(SharedRangeFollower, QtWidgets.QDialog):
         if self._fit is None:
             return send(self, None, "no large-deviation spectrum to pin")
         return send(self, self.spectrum(), "no finite large-deviation spectrum to pin", replace=replace)
+
+    # -- the exported figure ------------------------------------------------------------------
+    def _export_figure(self) -> None:
+        from dynamix.shell.spectra_board import ancestor_with
+
+        main = ancestor_with(self.parentWidget(), "_export_comparison_figure")
+        if main is not None:
+            main._export_comparison_figure(self, "large_deviations")
+
+    def figure_record(self) -> dict:
+        """What an exported figure records: the panels' axes, the set and what it estimates, the
+        bin rule, the scale window in log₂ a with the length L the exponents are read against,
+        whether the prefactor c₁,₀ is taken off and its value, the moment grid of the adaptive rule
+        or the h grid of the fixed sweep with the widths ε, whether the θ± profiles are drawn, and
+        the curve on show (the narrowest ε's under the sweep)."""
+        from dynamix.model.spectra_board import plain
+
+        fit = self._fit or {}
+        adaptive = self.rule_combo.currentText() == LD_RULES[0]
+        grid = ((self.qmin_spin, self.qmax_spin, self.qstep_spin) if adaptive
+                else (self.hmin_spin, self.hmax_spin, self.hstep_spin))
+        return plain({"window": "large_deviations", "source": self._source,
+                      "panels": [{"x": p.getAxis("bottom").labelText, "y": p.getAxis("left").labelText}
+                                 for p in (self.hist_plot, self.dh_plot)],
+                      "set": self.source_combo.currentText(), "target": fit.get("target"),
+                      "rule": self.rule_combo.currentText(), "scale_window": fit.get("window"),
+                      "length_px": fit.get("length_px"), "prefactor": self.prefactor_check.isChecked(),
+                      "intercept": fit.get("intercept"), ("q_grid" if adaptive else "h_grid"): [s.value() for s in grid],
+                      "eps": fit.get("eps"), "profiles": "D_plus" in fit, "q": fit.get("q"),
+                      "h": fit.get("h"), "D": fit.get("D")})
 
     def _sync_legend(self, rule: str) -> None:
         self._legend.clear()
