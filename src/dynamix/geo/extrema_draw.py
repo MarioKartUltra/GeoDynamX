@@ -52,27 +52,41 @@ def group_rgb(chains, scale_idx: int, cols, rows, ext=None):
     if not where:
         return out
     ci, ri = np.rint(np.asarray(cols, dtype=np.float64)).astype(int), np.rint(np.asarray(rows, dtype=np.float64)).astype(int)
+    wx, wy = np.array(list(where), dtype=np.int64).T
+    colour = np.array(list(where.values()), dtype=np.int64)
     if ext is not None and "line_id" in ext and "x" in ext and "y" in ext:
-        # the colour of every chain a tagged line touches, by the chain's id at this scale
+        # the colour of every chain a tagged line touches, by the chain's id at this scale; of two
+        # tagged lines on one chain, the one later in ``where`` gives it
         ex, ey = np.asarray(ext["x"]).astype(int), np.asarray(ext["y"]).astype(int)
         lid = np.asarray(ext["line_id"]).astype(int)
-        colour_of_line = {}
-        for (c, r), colour in where.items():
-            hit = np.flatnonzero((ex == c) & (ey == r))
-            for h in hit:
-                if lid[h] >= 0:
-                    colour_of_line[int(lid[h])] = colour
-        if colour_of_line:
-            # the points asked for, matched to the extrema by position, then by their chain's id
-            key = {(int(c), int(r)): int(l) for c, r, l in zip(ex, ey, lid)}
-            for i, (c, r) in enumerate(zip(ci, ri)):
-                line = key.get((int(c), int(r)))
-                if line is not None and line in colour_of_line:
-                    out[i] = colour_of_line[line]
-    for i, (c, r) in enumerate(zip(ci, ri)):
-        if (int(c), int(r)) in where:
-            out[i] = where[(int(c), int(r))]
+        tag = _last_at(wx, wy, ex, ey)
+        touched = (tag >= 0) & (lid >= 0)
+        if touched.any():
+            line_tag = np.full(int(lid.max()) + 1, -1)
+            np.maximum.at(line_tag, lid[touched], tag[touched])
+            # the points asked for, matched to the extrema by position (the last maximum at a
+            # repeated one), then by their chain's id
+            at = _last_at(ex, ey, ci, ri)
+            line = np.where(at >= 0, lid[at], -1)
+            on = line >= 0
+            on[on] = line_tag[line[on]] >= 0
+            out[on] = colour[line_tag[line[on]]]
+    own = _last_at(wx, wy, ci, ri)
+    out[own >= 0] = colour[own[own >= 0]]
     return out
+
+
+def _last_at(tx, ty, qx, qy) -> np.ndarray:
+    """Per query position ``(qx, qy)``, the index of the last table position ``(tx, ty)`` equal
+    to it, −1 where none. ``y + i·x`` sorts the positions row by row (complex numbers order by
+    real, then imaginary part), and the stable sort keeps a repeated position's entries in
+    index order, so the right-hand search lands on the last of them."""
+    if tx.size == 0:
+        return np.full(qx.size, -1)
+    key = ty + 1j * tx
+    order = np.argsort(key, kind="stable")
+    at = order[np.maximum(np.searchsorted(key[order], qy + 1j * qx, side="right") - 1, 0)]
+    return np.where((tx[at] == qx) & (ty[at] == qy), at, -1)
 
 
 def colour_index(scalars) -> np.ndarray:
