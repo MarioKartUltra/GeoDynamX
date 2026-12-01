@@ -139,15 +139,16 @@ def build_chain_product(extrema, chains, scales, shape, *, runs=None) -> dict:
         layer_runs = runs[si] if runs is not None and si < len(runs) \
             else hline_runs(layer, shape)
         covered = np.zeros(lx.size, dtype=bool)
-        for run in layer_runs:
+        if len(layer_runs):
+            run = np.concatenate(layer_runs)          # the scale's runs end to end, in run order
             covered[run] = True
             h_xs.append(lx[run])
             h_ys.append(ly[run])
             h_mods.append(lmod[run])
             h_args.append(larg[run])
             h_srcs.append(run.astype(np.int64))
-            h_lens.append(run.size)
-            h_scales.append(si)
+            h_lens.extend(map(len, layer_runs))
+            h_scales.extend([si] * len(layer_runs))
             if has_sub:
                 h_xfs.append(lxf[run])
                 h_yfs.append(lyf[run])
