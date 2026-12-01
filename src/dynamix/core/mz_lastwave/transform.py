@@ -23,6 +23,7 @@ import numpy as np
 
 from dynamix.core.mz_edges import _mirror2d
 from dynamix.core.mz_lastwave._kernels import kernels
+from dynamix.core.parallel_lock import PARALLEL_LOCK
 
 #: The p3.1 (H1, G1, K1) and p3.2 (H2, G2, K2) filters as ``(size, shift, symmetry, values)``,
 #: exactly as LastWave's filter files hold them: ``values[0]`` is the centre tap and
@@ -99,16 +100,19 @@ def _decompose(t, x):
     for l in range(t.J):
         s = 2 ** l
         f, sym, l1, r1, size = _taps("H1", s)
-        k.conv_rows(x, t._t1, f, sym, l1, r1, s, size)
-        k.conv_cols(t._t1, t.S_full[l + 1], f, sym, l1, r1, s, size, 1.0)
+        with PARALLEL_LOCK:
+            k.conv_rows(x, t._t1, f, sym, l1, r1, s, size)
+            k.conv_cols(t._t1, t.S_full[l + 1], f, sym, l1, r1, s, size, 1.0)
         g, gsym, gl1, gr1, gsize = _taps("G1", s)
-        k.conv_rows(x, t._t1, g, gsym, gl1, gr1, s, gsize)
-        fct = fact(l + 1)
-        k.scale_into(t._t1, t.Wx_full[l + 1], fct)
-        k.conv_cols(x, t.Wy_full[l + 1], g, gsym, gl1, gr1, s, gsize, fct)
+        with PARALLEL_LOCK:
+            k.conv_rows(x, t._t1, g, gsym, gl1, gr1, s, gsize)
+            fct = fact(l + 1)
+            k.scale_into(t._t1, t.Wx_full[l + 1], fct)
+            k.conv_cols(x, t.Wy_full[l + 1], g, gsym, gl1, gr1, s, gsize, fct)
         x = t.S_full[l + 1]
-    for l in range(1, t.J + 1):
-        k.scale_into(t.S_full[l], t.S_full[l], fact(l))
+    with PARALLEL_LOCK:
+        for l in range(1, t.J + 1):
+            k.scale_into(t.S_full[l], t.S_full[l], fact(l))
     return t
 
 
@@ -117,24 +121,27 @@ def _recompose(t, SJ, out):
     ``t.full_shape``) into ``out``. ``t``'s arrays are read, never written."""
     k = kernels()
     S = t._t3
-    k.scale_into(SJ, S, 1.0 / fact(t.J))
+    with PARALLEL_LOCK:
+        k.scale_into(SJ, S, 1.0 / fact(t.J))
     for l in range(t.J - 1, -1, -1):
         s = 2 ** l
         inv = 1.0 / fact(l + 1)
         dst = out if l == 0 else t._t3
         f, sym, l1, r1, size = _taps("H2", s)
-        k.conv_rows(S, t._t1, f, sym, l1, r1, s, size)
-        k.conv_cols(t._t1, dst, f, sym, l1, r1, s, size, 1.0)
+        with PARALLEL_LOCK:
+            k.conv_rows(S, t._t1, f, sym, l1, r1, s, size)
+            k.conv_cols(t._t1, dst, f, sym, l1, r1, s, size, 1.0)
         g, gsym, gl1, gr1, gsize = _taps("G2", s)
         c, csym, cl1, cr1, csize = _taps("K2", s)
-        k.scale_into(t.Wx_full[l + 1], t._t2, inv)
-        k.conv_rows(t._t2, t._t1, g, gsym, gl1, gr1, s, gsize)
-        k.conv_cols(t._t1, t._t2, c, csym, cl1, cr1, s, csize, 1.0)
-        k.add_into(dst, t._t2)
-        k.scale_into(t.Wy_full[l + 1], t._t2, inv)
-        k.conv_rows(t._t2, t._t1, c, csym, cl1, cr1, s, csize)
-        k.conv_cols(t._t1, t._t2, g, gsym, gl1, gr1, s, gsize, 1.0)
-        k.add_into(dst, t._t2)
+        with PARALLEL_LOCK:
+            k.scale_into(t.Wx_full[l + 1], t._t2, inv)
+            k.conv_rows(t._t2, t._t1, g, gsym, gl1, gr1, s, gsize)
+            k.conv_cols(t._t1, t._t2, c, csym, cl1, cr1, s, csize, 1.0)
+            k.add_into(dst, t._t2)
+            k.scale_into(t.Wy_full[l + 1], t._t2, inv)
+            k.conv_rows(t._t2, t._t1, c, csym, cl1, cr1, s, csize)
+            k.conv_cols(t._t1, t._t2, g, gsym, gl1, gr1, s, gsize, 1.0)
+            k.add_into(dst, t._t2)
         S = dst
     return out
 
@@ -176,7 +183,8 @@ def polar(t, l):
     v = np.ascontiguousarray(t.Wy[l])
     M = np.empty(t.shape)
     A = np.empty(t.shape)
-    kernels().polar(h, v, M, A)
+    with PARALLEL_LOCK:
+        kernels().polar(h, v, M, A)
     return M, A
 
 

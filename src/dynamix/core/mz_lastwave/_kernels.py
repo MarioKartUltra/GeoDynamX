@@ -8,7 +8,9 @@ columns), the polar / cartesian conversions of ``coordinate.c``, ``W2_interp`` a
 projection passes of ``ext2_proj.c``. They are compiled with ``fastmath=False`` and
 ``cache=True``; the row loops run in parallel, one row (or one block of columns) per thread, which
 leaves every output value's arithmetic unchanged. numba is imported only when :func:`kernels` is
-first called.
+first called. Each call from Python into a parallel kernel holds
+:data:`~dynamix.core.parallel_lock.PARALLEL_LOCK`; ``interp``, the one serial kernel, runs inside
+the projection kernels.
 """
 from __future__ import annotations
 

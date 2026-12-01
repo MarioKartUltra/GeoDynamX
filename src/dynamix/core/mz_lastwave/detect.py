@@ -30,6 +30,7 @@ import numpy as np
 
 from dynamix.core.mz_lastwave._kernels import _NEEDS_NUMBA, kernels
 from dynamix.core.mz_lastwave.transform import BORDERS, FACT1, fact
+from dynamix.core.parallel_lock import PARALLEL_LOCK
 
 _KERNELS: dict = {}
 
@@ -148,7 +149,8 @@ def _detect_kernels() -> dict:
 def _polar(hor: np.ndarray, ver: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     m = np.empty(hor.shape)
     a = np.empty(hor.shape)
-    kernels().polar(hor, ver, m, a)
+    with PARALLEL_LOCK:
+        kernels().polar(hor, ver, m, a)
     return m, a
 
 
@@ -186,7 +188,8 @@ class Extrep:
         mag, arg = self.denormalised(l)
         h = np.empty(mag.shape)
         v = np.empty(mag.shape)
-        kernels().cartesian(mag, arg, h, v)
+        with PARALLEL_LOCK:
+            kernels().cartesian(mag, arg, h, v)
         return h, v
 
 

@@ -22,6 +22,8 @@ import math
 
 import numpy as np
 
+from dynamix.core.parallel_lock import PARALLEL_LOCK
+
 _KERNELS: dict = {}
 _NEG = -np.inf
 try:                                                        # the parallel range when numba is present
@@ -149,7 +151,8 @@ def _disc_sum_py(src, finite, R, total, count):
 
 def _kernels() -> dict:
     """Lazily njit(cache=True, parallel=True)-compile the disc kernels, the output rows spread
-    over the cores; the Python bodies when numba is absent."""
+    over the cores; the Python bodies when numba is absent. Each call holds
+    :data:`~dynamix.core.parallel_lock.PARALLEL_LOCK`."""
     if not _KERNELS:
         try:
             from numba import njit
@@ -172,7 +175,8 @@ def disc_dilate(src, R: float) -> np.ndarray:
     src = np.asarray(src, dtype=np.float32)
     filled = np.where(np.isfinite(src), src, np.float32(_NEG)).astype(np.float32)
     out = np.full(src.shape, _NEG, dtype=np.float32)
-    _kernels()["max"](filled, float(R), out)
+    with PARALLEL_LOCK:
+        _kernels()["max"](filled, float(R), out)
     out[~np.isfinite(out)] = np.nan
     return out
 
@@ -184,7 +188,8 @@ def disc_argmax(src, R: float) -> tuple[np.ndarray, np.ndarray]:
     filled = np.where(np.isfinite(src), src, np.float32(_NEG)).astype(np.float32)
     out = np.full(src.shape, _NEG, dtype=np.float32)
     arg = np.full(src.shape, -1, dtype=np.int64)
-    _kernels()["argmax"](filled, float(R), out, arg)
+    with PARALLEL_LOCK:
+        _kernels()["argmax"](filled, float(R), out, arg)
     bad = ~np.isfinite(out)
     out[bad] = np.nan
     arg[bad] = -1
@@ -198,8 +203,9 @@ def disc_boxsum(src, R: float) -> tuple[np.ndarray, np.ndarray]:
     finite = np.isfinite(src)
     total = np.zeros(src.shape, dtype=np.float64)
     count = np.zeros(src.shape, dtype=np.int64)
-    _kernels()["sum"](np.where(finite, src, 0.0).astype(np.float64), finite.astype(np.int64),
-                      float(R), total, count)
+    values, flags = np.where(finite, src, 0.0).astype(np.float64), finite.astype(np.int64)
+    with PARALLEL_LOCK:
+        _kernels()["sum"](values, flags, float(R), total, count)
     return total.astype(np.float32), count
 
 

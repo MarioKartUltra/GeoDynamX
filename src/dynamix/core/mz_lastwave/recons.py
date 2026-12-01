@@ -34,6 +34,7 @@ import numpy as np
 from dynamix.core.mz_edges import _fourier_upsample_torus, _snr_db
 from dynamix.core.mz_lastwave._kernels import kernels
 from dynamix.core.mz_lastwave.transform import BORDERS, Transform, _decompose, _recompose
+from dynamix.core.parallel_lock import PARALLEL_LOCK
 
 #: The decay constant of LastWave's ``ext2_proj.c``: ``1 / 5.8**(2 / s) = exp(−κ / s)``.
 KAPPA_LASTWAVE = 2 * math.log(5.8)
@@ -117,15 +118,16 @@ class _Engine:
     def project(self):
         """``W2_point_repr_projection`` on the workspace transform, in place."""
         k = kernels()
-        for l in range(1, self.t.J + 1):
-            h, v = self.t.Wx_full[l], self.t.Wy_full[l]
-            k.proj1_rows(h, self.ext[l], self.hor[l], self.decay[l])
-            k.proj1_cols(v, self.ext[l], self.ver[l], self.decay[l])
-            if self.clip:
-                k.polar(h, v, self.mod, self.arg)
-                k.clip_rows(self.mod, self.arg, self.ext[l], self.mag[l])
-                k.clip_cols(self.mod, self.arg, self.ext[l], self.mag[l])
-                k.cartesian(self.mod, self.arg, h, v)
+        with PARALLEL_LOCK:
+            for l in range(1, self.t.J + 1):
+                h, v = self.t.Wx_full[l], self.t.Wy_full[l]
+                k.proj1_rows(h, self.ext[l], self.hor[l], self.decay[l])
+                k.proj1_cols(v, self.ext[l], self.ver[l], self.decay[l])
+                if self.clip:
+                    k.polar(h, v, self.mod, self.arg)
+                    k.clip_rows(self.mod, self.arg, self.ext[l], self.mag[l])
+                    k.clip_cols(self.mod, self.arg, self.ext[l], self.mag[l])
+                    k.cartesian(self.mod, self.arg, h, v)
 
     def synthesise(self, out):
         _recompose(self.t, self.pin, out)

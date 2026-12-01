@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from dynamix.core.parallel_lock import PARALLEL_LOCK
+
 #: The default q grid (the vendored ``DEFAULT_Q_LIST``, 0.1 steps from -3 to 6).
 DEFAULT_Q_LIST: np.ndarray = np.arange(-3.0, 6.0 + 1e-9, 0.1)
 
@@ -34,7 +36,8 @@ def moment_grid(lo: float, hi: float, step: float, *, max_points: int = 10000) -
 
 
 def _kernels():
-    """The accumulation kernel, compiled on first use (``cache=True``)."""
+    """The accumulation kernel, compiled on first use (``cache=True``); each call holds
+    :data:`~dynamix.core.parallel_lock.PARALLEL_LOCK`."""
     global _KERNELS
     if _KERNELS is None:
         import numba
@@ -86,7 +89,9 @@ def _accumulate(M: np.ndarray, q: np.ndarray) -> tuple:
     n_q, n_sc = len(q), M.shape[1]
     sums = tuple(np.zeros((n_q, n_sc), dtype=np.float64) for _ in range(4))
     if M.size:
-        _kernels()(np.ascontiguousarray(M), np.ascontiguousarray(q), *sums)
+        M, q = np.ascontiguousarray(M), np.ascontiguousarray(q)
+        with PARALLEL_LOCK:
+            _kernels()(M, q, *sums)
     return sums
 
 
