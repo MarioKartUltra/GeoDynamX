@@ -341,3 +341,24 @@ def test_the_px_bar_reads_a_placed_pixel_in_the_unit_of_the_groups_frame(cl_wind
     assert f"src:{small}" not in win.map_view.reasons()
     assert win.layer.source_id == small
     assert win.map_view._pixel_metres == pytest.approx(150e-9)
+
+
+def test_a_group_whose_top_was_removed_keeps_a_loaded_members_frame(cl_window, monkeypatch):
+    """Remove dataset keeps the dataset's record and the links onto it. With the sample's root in
+    another group, the group reads in the frame of a member that is loaded: its unit and its
+    rows downward."""
+    win, ids, folder = cl_window
+    zone, zoom = ids["zone"], ids["zoom"]
+    monkeypatch.setitem(IMAGES, "wide", (4.0, (0.0, 0.0), "14:00:00"))
+    win.open_path(str(_write(folder, "wide")))
+    wide = win.layer.source_id
+    assert win._place_in_sample(zoom, name="OR90", anchor=zone) is None
+    assert win._place_in_sample(wide, sample_id="smp0", anchor=None) is None   # joins, untied
+    win._set_center_view("map")
+    assert win.map_view._group.group == zone and win.map_view.view.yInverted()
+    win._on_remove_source_requested(zone, confirm=False)
+    win._redraw_map()
+    assert win.map_view._group.group == zoom
+    assert win.map_view._group.frame is not None
+    assert win.map_view.view.yInverted()
+    assert win.map_view._unit_metres == pytest.approx(1e-6)

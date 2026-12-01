@@ -338,13 +338,22 @@ def root(project, sample_id, frames: dict):
 
 def display_member(project, source_id, frames: dict) -> str:
     """The member whose frame ``source_id``'s group reads in: the sample's root when the group
-    holds it, the group's top otherwise; the dataset itself when it is in no sample."""
+    holds it, the group's top otherwise; the dataset itself when it is in no sample. A top that
+    holds no frame (a removed dataset keeps its record and the links onto it) gives way to the
+    group's member of largest footprint among those in ``frames``, the earlier source on a tie,
+    and to the dataset itself when none is."""
     sample = _ref(project, source_id).sample
     if sample is None:
         return source_id
     group = group_of(project, source_id)
     r = root(project, sample, frames)
-    return r if r in group else top_of(project, source_id)
+    if r in group:
+        return r
+    top = top_of(project, source_id)
+    if top in frames:
+        return top
+    held = [m for m in group if m in frames]
+    return max(held, key=lambda m: footprint(project, m, frames), default=source_id)
 
 
 # --------------------------------------------------------------------------- the header route

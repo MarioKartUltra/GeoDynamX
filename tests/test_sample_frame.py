@@ -282,6 +282,24 @@ def test_a_group_not_tied_to_the_root_reads_in_its_tops_frame():
     assert sf.display_member(unplaced, "src0", {}) == "src0"
 
 
+def test_a_group_whose_top_is_not_loaded_reads_in_its_largest_loaded_members_frame():
+    p = _project("overview", "zone", "zoom", "other")
+    _put(p, "src1", "src0", _t(1, 1))
+    _put(p, "src2", "src1", _t(2, 2))
+    # the overview holds no frame (a removed dataset keeps its record and the links onto it)
+    # and the sample's root is a member no link ties to this group
+    frames = {"src1": _frame(0.5, size=(300, 300)), "src2": _frame(0.1, size=(300, 300)),
+              "src3": _frame(4.0)}
+    assert sf.root(p, p.sources["src0"].sample, frames) == "src3"
+    assert sf.top_of(p, "src2") == "src0"
+    assert sf.display_member(p, "src1", frames) == "src1"
+    assert sf.display_member(p, "src2", frames) == "src1"
+    assert sf.between(p, "src2", "src1") == (_t(2, 2), 0.0)
+    del frames["src1"]
+    assert sf.display_member(p, "src2", frames) == "src2"
+    assert sf.display_member(p, "src1", {"src3": _frame(4.0)}) == "src1"   # none loaded: itself
+
+
 # --------------------------------------------------------------------------- the header route
 
 #: One session's four cathodoluminescence images: pixel size (µm), the stage's move from the zone
