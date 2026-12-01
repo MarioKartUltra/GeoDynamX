@@ -1,4 +1,4 @@
-# The two test gates on the three targets: the mlx engine on Apple Silicon (macos-14 runners are
+# The two test gates on the three targets: the mlx engine on Apple Silicon (macos-15 runners are
 # arm64), FFTW3 on Windows and on Linux. The gates are the ones docs describe for a developer's
 # machine: the headless set (no Qt) and the Qt-only set under the offscreen platform, both without the
 # scene tests (the `pyvista` marker), which run in their own job allowed to fail because pyvista's
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest, ubuntu-latest]
+        os: [macos-15, windows-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -159,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest, ubuntu-latest]
+        os: [macos-15, windows-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
