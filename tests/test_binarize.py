@@ -4,6 +4,7 @@
 histogram's valley or slid by hand, the phases by quantiles or edges; the stamp on the field."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,46 @@ def _bimodal(n=200, seed=0):
     a = rng.normal(-1.0, 0.25, (n, n // 2))
     b = rng.normal(1.0, 0.25, (n, n - n // 2))
     return np.concatenate([a, b], axis=1)
+
+
+def _method_reports(steps, field, tmp_path) -> tuple:
+    """``(result, reports)``: the chain ``steps`` (device name, params) run on ``field`` and the
+    record of its export written, checked by the gprv library and read as strict JSON; ``reports``
+    holds each step's method report, None where a step has none. Needs ``clean_registry``."""
+    gprv = pytest.importorskip("gprv")
+    from dynamix.devices import register_builtin_devices
+    from dynamix.engine.cache import Cache
+    from dynamix.engine.gprv_export import write_record
+    from dynamix.engine.resolve import resolve
+    from dynamix.model.chain import Chain, DeviceRef
+    from dynamix.model.project import Project
+
+    register_builtin_devices()
+    project = Project()
+    source = project.add_source("input.npz", sha256="a" * 64)
+    layer = project.add_layer("test", source.source_id, Chain(tuple(DeviceRef(n, dict(p)) for n, p in steps)))
+    result = resolve(layer, field, Cache()).result
+    out = tmp_path / "export.npz"
+    out.write_bytes(b"exported bytes")
+    data = write_record(project, layer, out, export="derived_npz", result=result).read_bytes()
+    assert gprv.check(data) == []
+
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+
+    record = json.loads(data, parse_constant=refuse)
+    return result, [next((r["description"] for r in st.get("report", []) if r["name"] == "method"), None)
+                    for st in record["processStep"][:-1]]
+
+
+def test_the_record_names_the_divides_the_labels_were_cut_at_and_how_they_were_found(clean_registry, tmp_path):
+    out, (report,) = _method_reports([("binarize", _params())], _field(_bimodal() + 0.4), tmp_path)
+    stamp = out.provenance["binarize"]
+    assert stamp["how"] == "valley" and abs(stamp["divides"][0] - 0.4) < 0.3    # the knob's divide stays 0
+    assert report == {"divides": stamp["divides"], "how": "valley"}
+    _slid, (report,) = _method_reports([("binarize", _params(divide_from="slider", divide=0.25))],
+                                       _field(_bimodal()), tmp_path)
+    assert report == {"divides": [0.25], "how": "slider"}
 
 
 def test_the_valley_sits_between_two_modes_and_the_median_stands_in_for_one():

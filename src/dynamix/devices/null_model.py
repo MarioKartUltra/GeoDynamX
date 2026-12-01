@@ -39,6 +39,19 @@ _LABELS = ("Annealed: S₂", "Annealed: S₂ and lineal path", "Gaussian level c
 class NullModel:
     """A realization with the field's two-point statistics; the stamp on the field."""
 
+    @staticmethod
+    def provenance_outcome(result, params):
+        """What the knobs do not hold, from the stamp on the realization: φ, the lag the statistics
+        were kept to (r max held inside both grids), the miss on S₂, the annealing's energy and
+        acceptance or the level cut's clipped share, the realization's size and, with a send, the
+        size of the field the statistics were read from."""
+        stamp = result.provenance["null_model"]
+        out = {k: stamp[k] for k in ("phi", "r_max", "s2_miss", "energy", "acceptance", "clipped") if k in stamp}
+        out["shape"] = [int(n) for n in np.shape(result.values)]
+        if "target" in stamp:
+            out["target"] = {"shape": stamp["target"]["shape"]}
+        return out
+
     name = "null_model"
     origin = dataclasses.replace(FIRST_PARTY, citation="Yeong & Torquato (1998), Phys. Rev. E 57, 495; "
                                  "Torquato (2002), Random Heterogeneous Materials, §8.2, §12.6")

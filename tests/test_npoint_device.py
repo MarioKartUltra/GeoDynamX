@@ -183,6 +183,36 @@ def test_encore_takes_the_lag_the_statistics_reach_and_the_record_names_it(monke
     assert seen["rmax"] == 32.0 and res["record"]["r_max"] == 32
 
 
+@pytest.mark.parametrize("over", [{}, {"input": "values"}])
+def test_the_provenance_record_names_the_lag_the_statistics_reached(clean_registry, tmp_path, over):
+    """The knob asks 256 px; a 64-px field holds the lag to 32, on labels and on values alike, and
+    the record's method report says so beside the knob."""
+    from tests.test_binarize import _method_reports
+
+    params = _params(three_point="off", clusters=False, **over)
+    res, (report,) = _method_reports([("npoint_statistics", params)], _field(_labels(64)), tmp_path)
+    assert params["r_max"] == 256 and res["r_max"] == 32 and report == {"r_max": 32}
+
+
+def test_the_provenance_record_names_the_lag_and_the_catalog_handed_to_encore(clean_registry, tmp_path,
+                                                                            monkeypatch):
+    """encore's own radii and the catalog's size as drawn; its binary's place, command lines and
+    timings stay out of the record."""
+    from dynamix.core import encore_backend as E
+    from tests.test_binarize import _method_reports
+
+    def fake_npcf(labels, mask, phase, **kw):
+        return {"available": True, "root": "/opt/encore", "phase": phase, "n_points": 300, "orders": (2,),
+                "rmin": kw["rmin"], "rmax": kw["rmax"], "nside": 32, "precision": kw["precision"],
+                "estimators": {}, "timings": {"aperiodic": {"data": 0.25}}, "commands": ["/opt/encore/encore -in d"],
+                "warnings": []}
+
+    monkeypatch.setattr(E, "npcf", fake_npcf)
+    params = _params(three_point="off", clusters=False, encore=True)
+    res, (report,) = _method_reports([("npoint_statistics", params)], _field(_labels(64)), tmp_path)
+    assert report == {"r_max": 32, "encore": {"rmax": 32.0, "n_points": 300}}
+
+
 def test_a_phase_the_field_does_not_hold_is_refused_by_name():
     with pytest.raises(ValueError, match="phase 2: the field holds the phases 0 … 1"):
         NPointStatistics().compute(_field(_labels(64)), _params(phase=2, r_max=8, three_point="off", pairs=1_000))

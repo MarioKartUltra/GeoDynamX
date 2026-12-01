@@ -52,6 +52,17 @@ def _told(progress, *, whole: bool):
 class NPointStatistics:
     """S₂, χ, chords, L(z), C₂ and S₃ of a label field, in both boundary estimators."""
 
+    @staticmethod
+    def provenance_outcome(result, params):
+        """The lag the statistics reached, r max held to half the shorter side of the field read
+        (the region's, on a region), and, when encore ran, the largest radius and the number of
+        points it was handed."""
+        out = {"r_max": int(result["r_max"])}
+        encore = result.get("encore")
+        if encore and encore.get("available"):
+            out["encore"] = {"rmax": encore["rmax"], "n_points": encore["n_points"]}
+        return out
+
     name = "npoint_statistics"
     origin = dataclasses.replace(FIRST_PARTY, citation="Torquato (2002), Random Heterogeneous "
                                  "Materials, ch. 2: the n-point probability functions of a two-phase medium")

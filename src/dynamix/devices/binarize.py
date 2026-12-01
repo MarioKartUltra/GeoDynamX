@@ -38,6 +38,12 @@ def _edges(text: str) -> np.ndarray:
 class Binarize:
     """Labels 0 … phases − 1 from the field's values at the divides; the stamp on the field."""
 
+    @staticmethod
+    def provenance_outcome(result, params):
+        """The divides the labels were cut at and how they were found, from the stamp on the field."""
+        stamp = result.provenance["binarize"]
+        return {"divides": stamp["divides"], "how": stamp["how"]}
+
     name = "binarize"
     origin = dataclasses.replace(FIRST_PARTY, citation="Torquato (2002), Random Heterogeneous "
                                  "Materials, ch. 2: the indicator field of a phase")

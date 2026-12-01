@@ -62,6 +62,38 @@ def test_microstructure_refuses_a_continuous_field():
         dev.compute(field_of(np.random.default_rng(0).standard_normal((32, 32))), defaults(dev))
 
 
+def test_the_provenance_record_names_the_lag_microstructure_used(labels, clean_registry, tmp_path):
+    """The knob asks 128 px; a 64-px field holds the lag to 32, and the record's method report says
+    so beside the knob."""
+    from tests.test_binarize import _method_reports
+
+    params = defaults(Microstructure())
+    res, (report,) = _method_reports([("microstructure", params)], field_of(labels[:64, :64]), tmp_path)
+    assert params["r_max"] == 128 and res["r_max"] == 32 and report == {"r_max": 32}
+
+
+@pytest.mark.parametrize("method", ["anneal_s2", "gaussian_cut", "phase_randomized"])
+def test_the_provenance_record_names_what_the_null_model_kept_and_reached(labels, clean_registry, tmp_path,
+                                                                         method):
+    """The stamp's numbers the knobs do not hold: φ, the lag held inside both grids, the annealing's
+    energy and acceptance or the level cut's clipped share, the miss on S₂, the realization's size
+    and, under a send, the size of the field the statistics were read from."""
+    from tests.test_binarize import _method_reports
+
+    dev = NullModel()
+    host = field_of(np.random.default_rng(3).standard_normal((48, 64)))
+    sends = sent(labels if method != "phase_randomized" else host.values, f"rec-{method}")
+    params = defaults(dev, method=method, r_max=48, sweeps=5.0, _sends=sends)
+    out, (report,) = _method_reports([("null_model", params)], host, tmp_path)
+    stamp = out.provenance["null_model"]
+    reached = {"anneal_s2": ("energy", "acceptance"), "gaussian_cut": ("clipped",), "phase_randomized": ()}[method]
+    kept = {} if method == "phase_randomized" else {"phi": stamp["phi"], "r_max": 23, "s2_miss": stamp["s2_miss"]}
+    assert stamp.get("r_max", 23) == 23                           # half the host's 48 px, less one
+    assert report == {**kept, **{k: stamp[k] for k in reached}, "shape": [48, 64],
+                      "target": {"shape": list(stamp["target"]["shape"])}}
+    assert stamp["target"]["shape"] == ([192, 192] if method != "phase_randomized" else [48, 64])
+
+
 @pytest.mark.parametrize("method", ["anneal_s2", "anneal_s2_lineal", "gaussian_cut"])
 def test_null_model_keeps_the_fraction_and_the_two_point_function(labels, method):
     dev = NullModel()

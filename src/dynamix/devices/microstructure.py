@@ -33,6 +33,11 @@ _PERIODIC = "the image holds invalid pixels: the periodic statistics (window var
 class Microstructure:
     """Pore sizes, the small-lag law, coarseness, clusters and property bounds of a label field."""
 
+    @staticmethod
+    def provenance_outcome(result, params):
+        """The lag the run used: r max held to half the field's shorter side."""
+        return {"r_max": int(result["r_max"])}
+
     name = "microstructure"
     origin = dataclasses.replace(FIRST_PARTY, citation="Torquato (2002), Random Heterogeneous Materials, "
                                  "ch. 2, 9, 11, 20, 21: descriptors of a two-phase medium and the bounds they give")
