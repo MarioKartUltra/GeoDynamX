@@ -158,6 +158,10 @@ ignore_imports = [
     "dynamix.core.wavelet_profiles -> dynamix.model.device",
     # inpainting asks geo whether a field is georeferenced; a core-level predicate is a later spec
     "dynamix.core.inpaint.grid -> dynamix.geo.mapping",
+    # a raster on its own coarser grid takes its axes through geo's axis interpolation; a core-level one is a later spec
+    "dynamix.core.derivative -> dynamix.geo.mapping",
+    # a header placement reads each file's pixel grid and frame through geo's placement helpers; passing them in is a later spec
+    "dynamix.core.sample_frame -> dynamix.geo.placement",
 ]
 
 [[tool.importlinter.contracts]]
