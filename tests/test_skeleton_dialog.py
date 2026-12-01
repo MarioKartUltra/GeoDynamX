@@ -301,6 +301,29 @@ def test_select_h_range_tolerates_an_inverted_spin_pair(qtbot):
     assert received == [[0]]
 
 
+def test_new_chains_give_the_h_range_spins_their_own_slopes(qtbot):
+    dialog = SkeletonDialog([_chain(6, s, seed=i) for i, s in enumerate(np.linspace(-1.0, -0.5, 20))], None)
+    qtbot.addWidget(dialog)
+
+    dialog.set_chains([_chain(6, s, seed=i) for i, s in enumerate(np.linspace(1.5, 2.5, 20))])
+
+    finite = dialog._h[np.isfinite(dialog._h)]
+    assert dialog._h_lo_spin.value() == pytest.approx(float(finite.min()), abs=1e-3)
+    assert dialog._h_hi_spin.value() == pytest.approx(float(finite.max()), abs=1e-3)
+    assert dialog._h_lo_spin.minimum() == pytest.approx(float(finite.min()) - 1.0, abs=1e-3)
+    assert dialog._h_hi_spin.maximum() == pytest.approx(float(finite.max()) + 1.0, abs=1e-3)
+    received = []
+    dialog.selectionRequested.connect(received.append)
+    dialog._h_lo_spin.setValue(2.2)
+    dialog._select_button.click()
+    assert received == [[i for i, h in enumerate(dialog._h) if h >= 2.2]]
+    # a bound typed inside the next chains' range is kept at their landing; the other follows its end
+    dialog.set_chains([_chain(6, s, seed=i) for i, s in enumerate(np.linspace(1.0, 3.0, 20))])
+    finite = dialog._h[np.isfinite(dialog._h)]
+    assert dialog._h_lo_spin.value() == pytest.approx(2.2)
+    assert dialog._h_hi_spin.value() == pytest.approx(float(finite.max()), abs=1e-3)
+
+
 # ------------------------------------------------------------------------------- set_selection
 
 

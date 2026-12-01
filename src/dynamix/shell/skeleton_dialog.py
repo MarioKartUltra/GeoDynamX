@@ -179,8 +179,18 @@ class SkeletonDialog(QtWidgets.QDialog):
 
     def set_chains(self, chains, lines=None) -> None:
         """The layer landed anew (a reference line moved, a filter changed): the same window takes
-        the new chains and the chain's Skeleton line steps, keeps its mode and its view."""
+        the new chains and the chain's Skeleton line steps, keeps its mode and its view. The h-range
+        spins take the new chains' range, as :meth:`_make_h_spin` gives it; a bound left at the old
+        chains' end, or lying outside the new chains, goes to the new end, and a bound typed inside
+        them is kept."""
+        ends = (self._h_lo, self._h_hi)
         self._take_chains(chains)
+        for spin, old, new in ((self._h_lo_spin, ends[0], self._h_lo), (self._h_hi_spin, ends[1], self._h_hi)):
+            typed = spin.value()
+            kept = abs(typed - old) > 5.1e-4 and self._h_lo <= typed <= self._h_hi   # the spin shows 3 decimals
+            spin.setRange(self._h_lo - 1.0, self._h_hi + 1.0)
+            spin.setSingleStep(max((self._h_hi - self._h_lo) / 100.0, 1e-6))
+            spin.setValue(typed if kept else new)
         self._lines = [dict(line) for line in (lines or ())]
         self._selected = set()
         for item in (*self._bin_items, self._unfit_item, self._highlight_item, *self._group_items.values()):
