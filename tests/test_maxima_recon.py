@@ -317,7 +317,9 @@ def test_complete_cover_in_the_padded_modes(mode):
     f0 = _cosine((128, 128))
     img, diag = mr.reconstruct(f0, _every(op), op, max_iter=500)
     assert diag["status"] == "converged"
-    assert diag["snr_db"] == pytest.approx(_PADDED_SNR[mode], abs=0.05)
+    # the last tenth of a decibel at 50 dB follows the FFT engine's rounding (52.86 to 52.98 for
+    # the zero pad across mlx and FFTW builds)
+    assert diag["snr_db"] == pytest.approx(_PADDED_SNR[mode], abs=0.3)
 
 
 # ------------------------------------------------------------------ T5 the identity trap

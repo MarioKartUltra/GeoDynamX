@@ -1388,8 +1388,10 @@ def test_what_stands_in_a_forks_place_is_drawn_at_the_forks_place(plain_window, 
     assert win._holder_raster_ref is None and rect() == place   # the live picture, ahead of the run
     qtbot.waitUntil(lambda: win._thread is None, timeout=10000)
     assert rect() == place                                      # the field the stage made
+    shown = win._holder_raster_ref                              # the stage's field, still up
     win.add_device("holder_measure")
-    qtbot.waitUntil(lambda: win._thread is None and win._holder_raster_ref is not None, timeout=30000)
+    qtbot.waitUntil(lambda: win._thread is None and win._holder_raster_ref is not None
+                    and win._holder_raster_ref is not shown, timeout=30000)
     assert rect() == place                                      # a result's raster
 
 

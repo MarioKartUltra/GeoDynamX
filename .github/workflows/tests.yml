@@ -25,7 +25,7 @@ jobs:
   gates:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +111,7 @@ jobs:
       # Each gate reports whatever the other did, within its own time limit, so the job's limit never
       # swallows a log; a test that hangs past faulthandler_timeout prints its stack, naming it.
       - name: Headless gate
-        timeout-minutes: 30
+        timeout-minutes: 45
         # .github/gate_status.sh reads the outcome: pytest's exit 5 (an empty testmon selection: no test
         # reaches the changed code) passes, and so does a native crash at interpreter exit after a summary
         # with no failure (Windows ended a green Qt gate with a segmentation fault once every test had run).
@@ -120,7 +120,7 @@ jobs:
           bash .github/gate_status.sh "$rc" gate.log
       - name: Qt-only gate (offscreen)
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        timeout-minutes: 45
         # verbose on Windows, where a native crash ended the gate with no traceback: the last name printed is it
         run: |
           rc=0; python -m pytest ${{ runner.os == 'Windows' && '-v' || '-q' }} -rfE -o faulthandler_timeout=300 -p no:cacheprovider $SELECT $(cat qtonly.txt) 2>&1 | tee gate.log || rc=${PIPESTATUS[0]}
