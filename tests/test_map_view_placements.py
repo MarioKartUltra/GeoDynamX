@@ -229,8 +229,9 @@ def test_the_outer_pixel_edges_land_where_between_puts_them(qtbot, monkeypatch, 
     assert (item.width(), item.height()) == (50 // stride, 40 // stride)
     matrix, _u = sf.between(p, "src1", "src0")
     for j, i in ((0, 0), (item.width(), 0), (0, item.height()), (item.width(), item.height())):
-        x = zoom.x_axis[0] - 0.075 + j * stride * 0.15
-        y = zoom.y_axis[0] - 0.075 + i * stride * 0.15
+        # a drawn block is centred on the sample it shows: half of its own width before it
+        x = zoom.x_axis[0] - 0.075 * stride + j * stride * 0.15
+        y = zoom.y_axis[0] - 0.075 * stride + i * stride * 0.15
         _assert_rel(_xy(item.mapToView(QtCore.QPointF(j, i))), sf.apply(matrix, x, y), 1e-9)
 
 

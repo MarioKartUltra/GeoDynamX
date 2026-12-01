@@ -14,6 +14,8 @@ from test_roi_shell_flow import _fork, _Fork, _roi_child, _save, registered_buil
 from dynamix.core import sample_frame as sf
 from dynamix.core.sample_frame import Placement
 
+pytestmark = pytest.mark.usefixtures("everything_sent_to_map")
+
 ROWS, COLS, STRIP = 72, 64, 8
 #: Pixel size (µm), the stage's move from the zone image (µm) and the time of each image.
 IMAGES = {"zone": (0.79057, (0.0, 0.0), "14:17:59"),
