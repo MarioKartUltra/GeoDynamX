@@ -33,11 +33,10 @@ def valley(values, *, bins: int = 80, smooth_bins: float = 2.0, min_separation: 
     dens = np.convolve(counts.astype(np.float64), k / k.sum(), mode="same")
     peaks = [i for i in range(1, bins - 1) if dens[i] >= dens[i - 1] and dens[i] > dens[i + 1]]
     peaks.sort(key=lambda i: -dens[i])
-    for a in peaks[:6]:
-        for b in peaks[:6]:
-            if b - a >= min_separation:
-                i = a + int(np.argmin(dens[a:b + 1]))
-                return float(centres[i]), "valley"
+    for b in peaks[1:]:                                  # the highest mode's highest separated partner, on either side
+        if abs(b - peaks[0]) >= min_separation:
+            left, right = sorted((peaks[0], b))
+            return float(centres[left + int(np.argmin(dens[left:right + 1]))]), "valley"
     return float(np.median(v)), "median"
 
 

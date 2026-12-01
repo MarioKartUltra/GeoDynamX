@@ -41,6 +41,16 @@ def test_the_valley_sits_between_two_modes_and_the_median_stands_in_for_one():
     assert phases.valley(np.full((3, 3), np.nan))[1] == "median"             # nothing finite: no crash
 
 
+@pytest.mark.parametrize("weights, between", [((3, 5, 1), (0.0, 5.0)), ((1, 5, 3), (5.0, 10.0))])
+def test_the_valley_lies_between_the_two_highest_of_three_modes(weights, between):
+    """The second mode may stand on either side of the highest; a smaller third mode beyond the
+    highest takes no part."""
+    rng = np.random.default_rng(0)
+    sample = np.concatenate([rng.normal(m, 0.6, 4000 * w) for m, w in zip((0.0, 5.0, 10.0), weights)])
+    d, how = phases.valley(sample)
+    assert how == "valley" and between[0] + 1.5 < d < between[1] - 1.5
+
+
 def test_binarize_labels_keep_nan_and_follow_the_divides_and_the_side():
     v = np.array([[0.0, 1.0, 2.0], [np.nan, 1.5, 0.5]])
     out = phases.binarize(v, [1.0])
