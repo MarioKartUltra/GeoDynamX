@@ -15,7 +15,7 @@ function/method that actually needs it, so a plain ``import
 dynamix.core.wtmm_backend`` never drags any of them into ``sys.modules``.
 
 This slice implements the scale ladder, the 2D continuous wavelet
-transform (CWT) stage, pure-numpy non-maximum-suppression (NMS) extrema
+transform (CWT) stage, non-maximum-suppression (NMS) extrema
 detection with within-scale line labeling, cross-scale chaining, 2D
 partition-function delegation, the EBSD alpha-Jacobian tensor pipeline, and
 the thin 1D pipeline delegation:
@@ -25,7 +25,9 @@ the thin 1D pipeline delegation:
 methods), the private maxima-line ordering kernels (:func:`_walk_lines_py`,
 :func:`_smooth_dips_py`, njit-compiled on demand by :func:`_line_kernels`,
 driven by :func:`_order_lines`), the shared single-scale NMS core
-(:func:`_nms_extrema_scale`), the private numpy transcription
+(:func:`_nms_extrema_scale`; its per-pixel test :func:`_nms_peak_mask_py`,
+njit-compiled by :func:`_line_kernels`, with the whole-array numpy twin
+:func:`_nms_peak_mask_numpy`), the private numpy transcription
 of ``wtmm_ebsd.cwt2d.cwt_2d_f32`` (:func:`_cwt2d_numpy`, its FFTs from the
 FFT policy) used as the engine when ``mlx`` is unavailable, the numpy
 transcription of ``wtmm_ebsd.cwt2d.tensor_svd_3x2``
@@ -130,7 +132,7 @@ _DERIVATIVE_NAMES = ("dx", "dy", "dxx", "dxy", "dyy", "dxxx", "dxxy", "dxyy", "d
 
 def _build_wavelet_filters_numpy(kx: np.ndarray, ky: np.ndarray, scale: float,
                                   wavelet: str = "gaussian", params: "dict | None" = None,
-                                  dtype=np.float32) -> dict:
+                                  dtype=np.float32, names=_DERIVATIVE_NAMES) -> dict:
     """Fourier-domain derivative filters at one scale (numpy transcription).
 
     Exact transcription of ``wtmm_ebsd.cwt2d._build_wavelet_filters_f32``,
@@ -145,6 +147,8 @@ def _build_wavelet_filters_numpy(kx: np.ndarray, ky: np.ndarray, scale: float,
     the grid and the nine filters follow the same rule (:func:`smoothers.derivative_filters`);
     ``params`` are that smoother's parameters (``alpha``, ``q``). ``dtype`` is the real
     precision: float32 (complex64 filters, the reference's) or float64 at 64-bit FFTs.
+    ``names`` are the derivatives built, all nine by default; each filter's arithmetic is the
+    same whichever others are built with it.
     """
     sx = (kx * scale).astype(dtype)
     sy = (ky * scale).astype(dtype)
@@ -157,34 +161,36 @@ def _build_wavelet_filters_numpy(kx: np.ndarray, ky: np.ndarray, scale: float,
 
     if wavelet == "mexican":
         k2 = sx * sx + sy * sy
-        return {
-            "dx":   to_complex(zero,                    sx * k2 * gauss),
-            "dy":   to_complex(zero,                    sy * k2 * gauss),
-            "dxx":  to_complex(-sx * sx * k2 * gauss,    zero),
-            "dxy":  to_complex(-sy * sx * k2 * gauss,    zero),
-            "dyy":  to_complex(-sy * sy * k2 * gauss,    zero),
-            "dxxx": to_complex(zero, -sx * sx * sx * k2 * gauss),
-            "dxxy": to_complex(zero, -sx * sx * sy * k2 * gauss),
-            "dxyy": to_complex(zero, -sx * sy * sy * k2 * gauss),
-            "dyyy": to_complex(zero, -sy * sy * sy * k2 * gauss),
+        parts = {
+            "dx":   lambda: (zero,                    sx * k2 * gauss),
+            "dy":   lambda: (zero,                    sy * k2 * gauss),
+            "dxx":  lambda: (-sx * sx * k2 * gauss,    zero),
+            "dxy":  lambda: (-sy * sx * k2 * gauss,    zero),
+            "dyy":  lambda: (-sy * sy * k2 * gauss,    zero),
+            "dxxx": lambda: (zero, -sx * sx * sx * k2 * gauss),
+            "dxxy": lambda: (zero, -sx * sx * sy * k2 * gauss),
+            "dxyy": lambda: (zero, -sx * sy * sy * k2 * gauss),
+            "dyyy": lambda: (zero, -sy * sy * sy * k2 * gauss),
         }
+        return {name: to_complex(*parts[name]()) for name in names}
     if wavelet != "gaussian":
         from dynamix.core.smoothers import NAMES, derivative_filters, smoother
         if wavelet not in NAMES:
             raise ValueError(f"unknown wavelet {wavelet!r}; expected one of {NAMES}")
         sm = smoother(wavelet, params)
-        return derivative_filters(sx, sy, sm.theta_hat(sx, sy), _DERIVATIVE_NAMES, dtype=dtype)
-    return {
-        "dx":   to_complex(zero,                    sx * gauss),
-        "dy":   to_complex(zero,                    sy * gauss),
-        "dxx":  to_complex(-sx * sx * gauss,         zero),
-        "dxy":  to_complex(-sy * sx * gauss,         zero),
-        "dyy":  to_complex(-sy * sy * gauss,         zero),
-        "dxxx": to_complex(zero, -sx * sx * sx * gauss),
-        "dxxy": to_complex(zero, -sx * sx * sy * gauss),
-        "dxyy": to_complex(zero, -sx * sy * sy * gauss),
-        "dyyy": to_complex(zero, -sy * sy * sy * gauss),
+        return derivative_filters(sx, sy, sm.theta_hat(sx, sy), names, dtype=dtype)
+    parts = {
+        "dx":   lambda: (zero,                    sx * gauss),
+        "dy":   lambda: (zero,                    sy * gauss),
+        "dxx":  lambda: (-sx * sx * gauss,         zero),
+        "dxy":  lambda: (-sy * sx * gauss,         zero),
+        "dyy":  lambda: (-sy * sy * gauss,         zero),
+        "dxxx": lambda: (zero, -sx * sx * sx * gauss),
+        "dxxy": lambda: (zero, -sx * sx * sy * gauss),
+        "dxyy": lambda: (zero, -sx * sy * sy * gauss),
+        "dyyy": lambda: (zero, -sy * sy * sy * gauss),
     }
+    return {name: to_complex(*parts[name]()) for name in names}
 
 
 #: What the FFT torus holds beyond the real data, by edge mode (spec 25): the numpy pad mode, or None
@@ -249,7 +255,7 @@ def _cwt2d_numpy(image: np.ndarray, scales, *, pad: int = 32, derivs: str = "fir
     result["arg"] = np.zeros((n_scales, ny, nx), dtype=real)
     for i, scale in enumerate(scales):
         filters = _build_wavelet_filters_numpy(kx, ky, scale, wavelet=wavelet, params=params,
-                                               dtype=real)
+                                               dtype=real, names=names)
         for name in names:
             conv = _F.ifft2(image_fft * filters[name])
             result[name][i] = conv.real.astype(real)[crop]
@@ -292,7 +298,8 @@ def _cwt2d_mlx(image: np.ndarray, scales, *, pad: int = 32, derivs: str = "first
     result["mod"] = np.zeros((n_scales, ny, nx), dtype=np.float32)
     result["arg"] = np.zeros((n_scales, ny, nx), dtype=np.float32)
     for i, scale in enumerate(scales):
-        filters = _build_wavelet_filters_numpy(kx, ky, scale, wavelet=wavelet, params=params)
+        filters = _build_wavelet_filters_numpy(kx, ky, scale, wavelet=wavelet, params=params,
+                                               names=names)
         for name in names:
             conv = mx.fft.ifft2(image_fft * mx.array(filters[name]))
             mx.eval(conv)
@@ -467,7 +474,9 @@ def _smooth_dips_py(mod, seg):
 
 
 def _line_kernels() -> dict:
-    """Lazily njit(cache=True)-compile the maxima-line kernels."""
+    """Lazily njit(cache=True)-compile the maxima-line kernels and the NMS kernel. Without numba
+    the line kernels run as plain Python and the NMS as its whole-array twin
+    (:func:`_nms_peak_mask_numpy`)."""
     if not _LINE_KERNELS:
         try:
             from numba import njit
@@ -477,6 +486,10 @@ def _line_kernels() -> dict:
         else:
             _LINE_KERNELS["walk"] = njit(cache=True)(_walk_lines_py)
             _LINE_KERNELS["smooth"] = njit(cache=True)(_smooth_dips_py)
+            # One core: numba's workqueue threading layer, the one present without TBB or
+            # OpenMP, aborts the process when two threads enter parallel regions at once, and a
+            # deferred product's parallel kernel can run on the GUI thread during a compute.
+            _LINE_KERNELS["nms"] = njit(cache=True)(_nms_peak_mask_py)
     return _LINE_KERNELS
 
 
@@ -532,24 +545,14 @@ TIE_RULES = ("asymmetric", "strict", "keep_both")
 _NEAREST_AXIS = 0.9995
 
 
-def _nms_peaks_scale(mod, arg, *, invalid=None, radius: int = 0, grid=None, real_block=None,
-                     real_origin=(0, 0), tie_rule: str = "asymmetric") -> tuple:
-    """The threshold-free half of :func:`_nms_extrema_scale`: the NMS peak mask with the
-    invalid dilation and the data block applied, and the modulus maximum the threshold is
-    a fraction of. The two interpolations per pixel here are the extrema stage's cost, so a
-    threshold change keeps these in the stage store and only re-thresholds and re-labels
-    them (:func:`_extrema_from_peaks`)."""
-    from scipy.ndimage import binary_dilation, map_coordinates
+def _nms_peak_mask_numpy(m, a, yy, xx, tie_rule: str):
+    """The NMS test on the whole array at once, the ``nms`` kernel's twin and test oracle: a
+    pixel of the float64 modulus ``m`` is kept when it beats the modulus one step along the
+    argument ``a`` and one step against it at the grid coordinates ``yy``, ``xx``, read
+    bilinearly, ties broken by ``tie_rule``."""
+    from scipy.ndimage import map_coordinates
 
-    if tie_rule not in TIE_RULES:
-        raise ValueError(f"unknown tie_rule {tie_rule!r}; expected one of {TIE_RULES}")
-    m = np.asarray(mod, dtype=np.float64)
-    a = np.asarray(arg, dtype=np.float64)
     ny, nx = m.shape
-    if grid is None:
-        grid = np.mgrid[0:ny, 0:nx].astype(np.float64)
-    yy, xx = grid
-
     cx = np.cos(a)
     sy = np.sin(a)
     fore = map_coordinates(m, [yy + sy, xx + cx], order=1, mode="nearest")
@@ -566,6 +569,94 @@ def _nms_peaks_scale(mod, arg, *, invalid=None, radius: int = 0, grid=None, real
             fore = np.where(near, nearest(sy, cx), fore)
             back = np.where(near, nearest(-sy, -cx), back)
 
+    if tie_rule == "keep_both":
+        return (m >= fore) & (m >= back)
+    if tie_rule == "asymmetric":
+        return (m > fore) & (m >= back)
+    return (m > fore) & (m > back)
+
+
+def _nms_peak_mask_py(m, cx, sy, yy, xx, rule, peak):
+    """:func:`_nms_peak_mask_numpy` pixel by pixel into ``peak``, njit-compiled as the ``nms``
+    kernel by :func:`_line_kernels`. ``cx`` and ``sy`` are numpy's cosine and sine of the
+    argument (libm's sine can differ from numpy's in the last bit), ``rule`` is the tie rule's
+    index in :data:`TIE_RULES`. Each bilinear read repeats ``map_coordinates(order=1,
+    mode="nearest")`` operation for operation: the footprint indices clamped into the image,
+    the second weight one minus the first, ``(value * wy) * wx`` summed from zero with the
+    column index fastest; a NaN coordinate reads NaN."""
+    ny, nx = m.shape
+
+    def bilinear(y, x):
+        if y != y or x != x:
+            return np.nan
+        fy = np.floor(y)
+        fx = np.floor(x)
+        wy0 = 1.0 - (y - fy)
+        wx0 = 1.0 - (x - fx)
+        wy1 = 1.0 - wy0
+        wx1 = 1.0 - wx0
+        r0 = min(max(int(fy), 0), ny - 1)
+        r1 = min(max(int(fy) + 1, 0), ny - 1)
+        c0 = min(max(int(fx), 0), nx - 1)
+        c1 = min(max(int(fx) + 1, 0), nx - 1)
+        t = 0.0
+        t += m[r0, c0] * wy0 * wx0
+        t += m[r0, c1] * wy0 * wx1
+        t += m[r1, c0] * wy1 * wx0
+        t += m[r1, c1] * wy1 * wx1
+        return t
+
+    for i in range(ny):
+        for j in range(nx):
+            y = yy[i, j]
+            x = xx[i, j]
+            c = cx[i, j]
+            s = sy[i, j]
+            if rule != 2 and (abs(c) > _NEAREST_AXIS or abs(s) > _NEAREST_AXIS):
+                # the C's (int)(x + g + 0.5), as in the twin
+                fore = m[min(max(int(y + s + 0.5), 0), ny - 1),
+                         min(max(int(x + c + 0.5), 0), nx - 1)]
+                back = m[min(max(int(y - s + 0.5), 0), ny - 1),
+                         min(max(int(x - c + 0.5), 0), nx - 1)]
+            else:
+                fore = bilinear(y + s, x + c)
+                back = bilinear(y - s, x - c)
+            v = m[i, j]
+            if rule == 2:
+                peak[i, j] = v >= fore and v >= back
+            elif rule == 0:
+                peak[i, j] = v > fore and v >= back
+            else:
+                peak[i, j] = v > fore and v > back
+
+
+def _nms_peaks_scale(mod, arg, *, invalid=None, radius: int = 0, grid=None, real_block=None,
+                     real_origin=(0, 0), tie_rule: str = "asymmetric",
+                     invalid_dist=None) -> tuple:
+    """The threshold-free half of :func:`_nms_extrema_scale`: the NMS peak mask with the
+    invalid dilation and the data block applied, and the modulus maximum the threshold is
+    a fraction of. The two interpolations per pixel here are the extrema stage's cost, so a
+    threshold change keeps these in the stage store and only re-thresholds and re-labels
+    them (:func:`_extrema_from_peaks`). ``invalid_dist`` is :func:`_invalid_distance` of
+    ``invalid``, passed by a caller that runs many scales on one field; computed here when None.
+    The per-pixel test runs in the ``nms`` kernel (:func:`_line_kernels`) where numba is
+    installed, and in its twin :func:`_nms_peak_mask_numpy` otherwise."""
+    if tie_rule not in TIE_RULES:
+        raise ValueError(f"unknown tie_rule {tie_rule!r}; expected one of {TIE_RULES}")
+    m = np.asarray(mod, dtype=np.float64)
+    a = np.asarray(arg, dtype=np.float64)
+    ny, nx = m.shape
+    if grid is None:
+        grid = np.mgrid[0:ny, 0:nx].astype(np.float64)
+    yy, xx = grid
+
+    kernel = _line_kernels().get("nms")
+    if kernel is None:
+        peak = _nms_peak_mask_numpy(m, a, yy, xx, tie_rule)
+    else:
+        peak = np.empty((ny, nx), dtype=bool)
+        kernel(m, np.cos(a), np.sin(a), yy, xx, TIE_RULES.index(tie_rule), peak)
+
     if real_block is None:
         mmax = m.max()
     else:
@@ -575,12 +666,6 @@ def _nms_peaks_scale(mod, arg, *, invalid=None, radius: int = 0, grid=None, real
         rows, cols = (int(v) for v in real_block)
         r0, c0 = (int(v) for v in (real_origin or (0, 0)))
         mmax = m[r0:r0 + rows, c0:c0 + cols].max()
-    if tie_rule == "keep_both":
-        peak = (m >= fore) & (m >= back)
-    elif tie_rule == "asymmetric":
-        peak = (m > fore) & (m >= back)
-    else:
-        peak = (m > fore) & (m > back)
     if real_block is not None:
         peak[:r0, :] = False
         peak[r0 + rows:, :] = False
@@ -588,16 +673,29 @@ def _nms_peaks_scale(mod, arg, *, invalid=None, radius: int = 0, grid=None, real
         peak[:, c0 + cols:] = False
 
     if invalid is not None and invalid.any():
-        # 8-connectivity (full 3x3) structuring element so each iteration grows
-        # the invalid region by one pixel in Chebyshev distance (a square halo),
-        # matching the "support touches an originally-NaN pixel" contract
-        # language for a square dilation footprint rather than the smaller
-        # diamond (L1) footprint scipy's default cross gives.
-        dilated = (binary_dilation(invalid, structure=np.ones((3, 3)), iterations=radius)
-                   if radius > 0 else invalid)
-        peak &= ~dilated
+        # The invalid region grown by ``radius`` pixels in Chebyshev distance (a square halo,
+        # the full 3x3 structuring element iterated), matching the "support touches an
+        # originally-NaN pixel" contract language for a square footprint rather than the
+        # smaller diamond (L1) one: the pixels within chessboard distance ``radius`` of it.
+        if radius > 0:
+            if invalid_dist is None:
+                invalid_dist = _invalid_distance(invalid)
+            peak &= invalid_dist > radius
+        else:
+            peak &= ~invalid
 
     return peak, float(mmax)
+
+
+def _invalid_distance(invalid):
+    """The chessboard distance of every pixel to the nearest ``invalid`` pixel (0 on them), or
+    None when none is invalid. ``distance <= r`` is ``invalid`` dilated ``r`` times by the full
+    3x3 structuring element, pixels beyond the image counting as valid in both, so one transform
+    gives the halo at every scale."""
+    if invalid is None or not invalid.any():
+        return None
+    from scipy.ndimage import distance_transform_cdt
+    return distance_transform_cdt(~np.asarray(invalid, dtype=bool), metric="chessboard")
 
 
 def _extrema_from_peaks(mod, arg, peak, mmax: float, thresh: float) -> dict:
@@ -775,7 +873,7 @@ class _XsmShim:
 
 def _nms_extrema_scale(mod, arg, *, thresh: float = 1e-3, invalid=None,
                        radius: int = 0, grid=None, real_block=None, real_origin=(0, 0),
-                       tie_rule: str = "asymmetric") -> dict:
+                       tie_rule: str = "asymmetric", invalid_dist=None) -> dict:
     """Single-scale NMS modulus maxima -- the core shared by both entry points.
 
     :meth:`PythonWTMMBackend.extrema2d` calls this once per scale, and
@@ -799,6 +897,9 @@ def _nms_extrema_scale(mod, arg, *, thresh: float = 1e-3, invalid=None,
         ``None`` (``extrema2d`` builds it once and reuses it across scales).
     tie_rule : str
         One of :data:`TIE_RULES`.
+    invalid_dist : (ny, nx) int array or None
+        :func:`_invalid_distance` of ``invalid``; computed on demand when ``None``
+        (``extrema2d`` computes it once and reuses it across scales).
 
     Returns
     -------
@@ -807,7 +908,7 @@ def _nms_extrema_scale(mod, arg, *, thresh: float = 1e-3, invalid=None,
     """
     peak, mmax = _nms_peaks_scale(mod, arg, invalid=invalid, radius=radius, grid=grid,
                                   real_block=real_block, real_origin=real_origin,
-                                  tie_rule=tie_rule)
+                                  tie_rule=tie_rule, invalid_dist=invalid_dist)
     return _extrema_from_peaks(mod, arg, peak, mmax, thresh)
 
 
@@ -1124,9 +1225,10 @@ class PythonWTMMBackend:
         gradient direction and one step against it, ties broken by ``tie_rule``
         (:data:`TIE_RULES`; xsmurf's: > along, >= against) -- the standard
         Canny-style directional NMS, but using the *wavelet* gradient angle
-        (``cwt["arg"]``) rather than a re-derived image gradient, and fully
-        vectorized over the pixel grid (``scipy.ndimage.map_coordinates`` on
-        the whole array at once, no pixel loop). A global threshold
+        (``cwt["arg"]``) rather than a re-derived image gradient; the per-pixel
+        test runs in an njit kernel (:func:`_nms_peak_mask_py`), or without
+        numba in its whole-array twin on ``scipy.ndimage.map_coordinates``
+        (:func:`_nms_peak_mask_numpy`). A global threshold
         (``mod >= thresh * mod.max()`` at that scale) is ANDed in.
 
         Within-scale connected components of the NMS mask (8-connectivity)
@@ -1180,11 +1282,12 @@ class PythonWTMMBackend:
         if peaks is not None:
             return [_extrema_from_peaks(mod_stack[s], arg_stack[s], peak, mmax, thresh)
                     for s, (peak, mmax) in enumerate(peaks)]
+        invalid_dist = _invalid_distance(invalid)
         return [
             _nms_extrema_scale(mod_stack[s], arg_stack[s], thresh=thresh,
                                 invalid=invalid, radius=int(np.ceil(scales[s])),
                                 grid=grid, real_block=real_block, real_origin=real_origin,
-                                tie_rule=tie_rule)
+                                tie_rule=tie_rule, invalid_dist=invalid_dist)
             for s in range(n_sc)
         ]
 
@@ -1196,11 +1299,13 @@ class PythonWTMMBackend:
         arg_stack = np.asarray(cwt["arg"], dtype=np.float64)
         n_sc, ny, nx = mod_stack.shape
         invalid = None if field is None else ~np.isfinite(np.asarray(field))
+        invalid_dist = _invalid_distance(invalid)
         grid = np.mgrid[0:ny, 0:nx].astype(np.float64)
         return [
             _nms_peaks_scale(mod_stack[s], arg_stack[s], invalid=invalid,
                              radius=int(np.ceil(scales[s])), grid=grid, real_block=real_block,
-                             real_origin=real_origin, tie_rule=tie_rule)
+                             real_origin=real_origin, tie_rule=tie_rule,
+                             invalid_dist=invalid_dist)
             for s in range(n_sc)
         ]
 
