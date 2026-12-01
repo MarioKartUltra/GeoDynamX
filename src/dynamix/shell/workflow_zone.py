@@ -514,6 +514,7 @@ class DeviceBox(QtWidgets.QFrame):
                     derived_label.setProperty("reading", "true")
                     derived_label.setProperty("muted", "true")
                     self._derived_labels[p.name] = derived_label
+                    self._knob_widgets[p.name].append(derived_label)
                     cell.addWidget(derived_label)
                 grid.addLayout(cell, row, col)
             col_cursor += n_cols

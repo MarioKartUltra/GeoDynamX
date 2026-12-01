@@ -1793,3 +1793,22 @@ def test_a_param_whose_active_when_does_not_hold_is_hidden_with_its_label(qtbot)
     box._on_control_changed("wavelet", "q_gaussian")
     assert q.isVisible() and not alpha.isVisible()
     assert box._params["alpha"] == params["alpha"]                       # kept while hidden
+
+
+def test_a_hidden_knobs_derived_reading_is_hidden_with_it(qtbot):
+    """Wavelet leaders' θ exponent β applies to the Dumeur rule only; with the rule fixed its line
+    under the knob goes with the knob, and comes back with it."""
+    from dynamix.devices.wavelet_leaders import WaveletLeaders
+    from dynamix.model.device import defaults_for
+    from dynamix.shell.workflow_zone import DeviceBox
+
+    dev = WaveletLeaders()
+    box = DeviceBox(0, dev, defaults_for(dev))
+    qtbot.addWidget(box)
+    box.show()
+    reading = box._derived_labels["wse_beta"]
+    assert reading.isVisible()
+    box._on_control_changed("wse_rule", "fixed")
+    assert not box.controls["wse_beta"].isVisible() and not reading.isVisible()
+    box._on_control_changed("wse_rule", "dumeur")
+    assert box.controls["wse_beta"].isVisible() and reading.isVisible()
