@@ -316,6 +316,16 @@ def _per_line(lid: np.ndarray, val: np.ndarray, how: str) -> np.ndarray:
     return out
 
 
+def _mod_sup(chains: list) -> np.ndarray:
+    """Per chain, the ``np.nanmax`` of its ``mod`` (NaN when all of it is NaN) from one
+    concatenation: ``np.fmax`` skips a NaN as ``np.nanmax`` does. Every chain holds a point."""
+    mods = [np.asarray(c["mod"], float) for c in chains]
+    if not mods:
+        return np.zeros(0)
+    n = np.fromiter(map(len, mods), np.int64, len(mods))
+    return np.fmax.reduceat(np.concatenate(mods), np.cumsum(n) - n)
+
+
 def _chain_sup_at(layer: dict, si: int, chains: list, nx: int) -> np.ndarray:
     """Per point: the max |W| over ALL scales of the chain it stands on at scale ``si``, or its
     own |W| when no chain passes through it. Chains are finest-anchored (``chains2d``: no chain
@@ -323,15 +333,12 @@ def _chain_sup_at(layer: dict, si: int, chains: list, nx: int) -> np.ndarray:
     mod = np.asarray(layer["mod"], float)
     out = mod.copy()
     pos = np.asarray(layer["y"], np.int64) * nx + np.asarray(layer["x"], np.int64)
-    keys, vals = [], []
-    for c in chains:
-        cx, cy, cm = np.asarray(c["x"], np.int64), np.asarray(c["y"], np.int64), np.asarray(c["mod"], float)
-        if si < cx.size:
-            keys.append(cy[si] * nx + cx[si])
-            vals.append(np.nanmax(cm))
-    if not keys:
+    through = [c for c in chains if si < len(c["x"])]
+    if not through:
         return out
-    keys, vals = np.asarray(keys), np.asarray(vals)
+    keys = (np.array([c["y"][si] for c in through], np.int64) * nx
+            + np.array([c["x"][si] for c in through], np.int64))
+    vals = _mod_sup(through)
     order = np.argsort(keys, kind="stable")
     keys, vals = keys[order], vals[order]
     idx = np.searchsorted(keys, pos)
@@ -349,17 +356,26 @@ def _segments_keep(layer: dict, shape, floor: float) -> np.ndarray:
 
     mod = np.asarray(layer["mod"], float)
     keep = mod >= floor
-    for run in hline_runs(layer, shape):
-        m = mod[run]
-        n = m.size
-        interior = np.arange(1, n - 1)
-        is_min = (m[interior] < m[interior - 1]) & (m[interior] <= m[interior + 1])
-        cuts = [0, *interior[is_min].tolist(), n - 1]
-        run_keep = np.zeros(n, dtype=bool)
-        for a, b in zip(cuts[:-1], cuts[1:]):
-            if m[a:b + 1].max() >= floor:
-                run_keep[a:b + 1] = True
-        keep[run] = run_keep
+    runs = hline_runs(layer, shape)
+    if not runs:
+        return keep
+    # The runs end to end. A section opens at a run's first point or at a minimum and closes at the
+    # next minimum or at the run's last point; a closing minimum lies below the point before it,
+    # so the peak over the points up to the next opening is the section's own.
+    run = np.concatenate(runs)
+    m = mod[run]
+    n = np.fromiter(map(len, runs), np.int64, len(runs))
+    head = np.zeros(m.size, dtype=bool)
+    head[np.cumsum(n) - n] = True
+    tail = np.zeros(m.size, dtype=bool)
+    tail[np.cumsum(n) - 1] = True
+    is_min = np.zeros(m.size, dtype=bool)
+    is_min[1:-1] = (m[1:-1] < m[:-2]) & (m[1:-1] <= m[2:])
+    is_min &= ~head & ~tail
+    opens = head | is_min
+    up = np.maximum.reduceat(m, np.flatnonzero(opens)) >= floor
+    section = np.cumsum(opens) - 1
+    keep[run] = up[section] | (is_min & up[section - 1])   # a minimum also ends the section before
     return keep
 
 
@@ -439,7 +455,7 @@ class HLineModulus:
         sis = [int(base)] if (base is not None and len(layers) == 1) else range(len(layers))
         stack_peak = max([float(np.nanmax(np.asarray(l["mod"], float)))
                           for l in layers if l.get("mod") is not None and len(l["mod"])]
-                         + [float(np.nanmax(np.asarray(c["mod"], float))) for c in chains if len(c["mod"])],
+                         + _mod_sup([c for c in chains if len(c["mod"])]).tolist(),
                          default=0.0)
         out = dict(result)
         kept = []
