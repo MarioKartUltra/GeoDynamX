@@ -326,6 +326,64 @@ def test_the_scope_opens_on_a_recurrence_result_and_follows_the_knobs(window, qt
     assert win._active_result["recurrence"]["m"] == 5 and scope.embedding_lines[1].value() == 5
 
 
+def test_a_scope_mark_dragged_past_a_knobs_range_sets_the_knob_to_its_bound(window, qtbot):
+    win = window
+    win.land("line_tool")
+    win._on_recurrence_button_clicked()
+    scope = win._recurrence_window
+    qtbot.addWidget(scope)
+
+    scope.delay_line.setValue(45.0)                                 # Delay's max is 30
+    scope.delay_line.sigPositionChangeFinished.emit(scope.delay_line)
+    win.settle()
+    assert win._params[0]["delay"] == 30 and win._active_result["recurrence"]["delay"] == 30
+
+    scope.fit_region.setRegion((np.log10(5e-5), np.log10(0.3)))     # radii; σ is 0.7, fit_lo's min 1e-4
+    win.settle()
+    assert (win._params[0]["fit_lo"], win._params[0]["fit_hi"]) == (1e-4, 0.429)
+
+    win.strips.strip(0)._on_control_changed("delay", 7)             # the rack after the gestures
+    win.settle()
+    assert win._active_result["recurrence"]["delay"] == 7
+
+
+def test_a_field_stage_landing_feeds_the_scope_and_turns_its_button_off(window, qtbot):
+    win = window
+    dataset = win.layer.layer_id
+    win.add_device("point_stage")                                   # the dataset's chain ends on a field stage
+    win.settle()
+    win.land("line_tool")
+    win._on_recurrence_button_clicked()
+    scope = win._recurrence_window
+    qtbot.addWidget(scope)
+
+    win.layer_list.select_layer(dataset)
+    win.settle()
+
+    assert win._active_result == {} and scope.isVisible()
+    assert scope.note.text() == "no recurrence result on the active layer"
+    assert not win._recurrence_button.isEnabled()
+
+
+def test_a_reopened_or_closed_scope_is_released(window, qtbot):
+    from shiboken6 import isValid
+
+    win = window
+    win.land("line_tool")
+    win._on_recurrence_button_clicked()
+    first = win._recurrence_window
+    win._on_recurrence_button_clicked()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert not isValid(first) and isValid(win._recurrence_window)
+
+    second = win._recurrence_window
+    second.close()
+    win.strips.strip(0)._on_control_changed("delay", 7)             # the next landing
+    win.settle()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert win._recurrence_window is None and not isValid(second)
+
+
 def test_a_scope_gesture_is_its_own_run_under_manual_run(window, qtbot):
     win = window
     win.land("line_tool")

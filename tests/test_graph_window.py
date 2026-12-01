@@ -109,3 +109,25 @@ def test_the_main_window_opens_the_graph_on_a_result_that_carries_one_and_feeds_
     win.strips.strip(0)._on_control_changed("n", 24)
     qtbot.waitUntil(lambda: win._thread is None and win.layer.layer_id not in win._pending_layers, timeout=60000)
     assert win._graph_window is view and len(view.vertices.points()) == 24      # fed, the same window
+
+
+def test_a_reopened_or_closed_graph_window_is_released(qtbot, clean_registry):
+    from PySide6 import QtCore
+    from shiboken6 import isValid
+
+    from dynamix.shell.main_window import MainWindow
+
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win._active_result = {"graph": ring()}
+    win._on_graph_button_clicked()
+    first = win._graph_window
+    win._on_graph_button_clicked()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert not isValid(first) and isValid(win._graph_window)
+
+    second = win._graph_window
+    second.close()
+    win._refresh_recurrence_button()                                # what a landing calls
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert win._graph_window is None and not isValid(second)

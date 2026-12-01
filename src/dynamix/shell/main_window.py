@@ -938,6 +938,16 @@ def _lock_notice(layer) -> str | None:
     return None
 
 
+def _within_range(param, value):
+    """``value`` held to ``param``'s declared minimum and maximum: a gesture outside the rack has
+    no control to keep it there."""
+    if param.min is not None:
+        value = max(param.min, value)
+    if param.max is not None:
+        value = min(param.max, value)
+    return value
+
+
 def _filter_reading(device_name: str, result: dict, is_terminal: bool) -> str:
     """The honesty reading for one filter strip: what it actually did to this result.
 
@@ -1166,6 +1176,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # bidirectional sync ("Scene selection changes re-draw the dialog's own
         # highlight").
         self._skeleton_dialog: SkeletonDialog | None = None
+        # The layer the open skeleton dialog was built on: its chains and its Skeleton line steps
+        # are that layer's, so it closes when another layer is shown and its gestures edit no other.
+        self._skeleton_layer = None
         # The multifractal-spectrum window, SkeletonDialog's lifecycle
         # exactly (one at a time, fresh instance per click, previous one closed first) -- kept
         # only so the next click can close its predecessor.
@@ -2491,6 +2504,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_scale_bar()
         self._sync_composite_panel()
         self._refresh_panel_relevance()
+        self._refresh_skeleton_dialog()        # a dialog on another layer's chains closes
         if auto_run:
             self._start_worker()
         self._reconcile_stack()
@@ -3553,16 +3567,19 @@ both ``Canvas`` signals report the
 
     def _on_skeleton_line_changed(self, step: int, slope: float, intercept: float) -> None:
         """A reference line dragged in the dialog: the Skeleton line step takes the new exponent and
-        intercept through the knob path, as a turned knob would."""
-        if self.layer is None or step >= len(getattr(self, "_names", ()) or ()):
+        intercept through the knob path, as a turned knob would. Only a Skeleton line step of the
+        dialog's own layer takes it."""
+        if self.layer is None or self.layer is not self._skeleton_layer \
+                or step >= len(getattr(self, "_names", ()) or ()) or self._names[step] != "chain_line":
             return
-        self._on_param_changed(int(step), "slope", float(slope))
-        self._on_param_changed(int(step), "intercept", float(intercept))
+        known = {p.name: p for p in get_device("chain_line").params}
+        self._on_param_changed(int(step), "slope", _within_range(known["slope"], float(slope)))
+        self._on_param_changed(int(step), "intercept", _within_range(known["intercept"], float(intercept)))
 
     def _on_skeleton_line_requested(self, side: str, slope: float, intercept: float) -> None:
         """"Add reference line" in the dialog: a Skeleton line step at the end of the chain, seeded
-        from the data, tagging the ``side``."""
-        if self.layer is None or self.strips is None:
+        from the data, tagging the ``side``; on the dialog's own layer only."""
+        if self.layer is None or self.layer is not self._skeleton_layer or self.strips is None:
             return
         before = len(self._names)
         self.add_device("chain_line")
@@ -3574,14 +3591,19 @@ both ``Canvas`` signals report the
         self._on_param_changed(slot, "action", "tag")
 
     def _refresh_skeleton_dialog(self) -> None:
-        """An open skeleton dialog follows the active result: the new chains and the chain's
-        Skeleton line steps, in the same window."""
+        """An open skeleton dialog follows the active result of its own layer: the new chains and
+        the chain's Skeleton line steps, in the same window. It closes when another layer is shown
+        or the result carries no chains."""
         dialog = self._skeleton_dialog
         if dialog is None:
             return
         chains = self._active_result.get("chains") if self._active_result is not None else None
-        if chains:
+        if chains and self.layer is not None and self.layer is self._skeleton_layer:
             dialog.set_chains(chains, self._skeleton_lines())
+            return
+        dialog.close()
+        dialog.deleteLater()
+        self._skeleton_dialog = self._skeleton_layer = None
 
     def _refresh_skeleton_button(self) -> None:
         """Enable/disable "Skeleton plot…" off the ACTIVE layer's own latest result
@@ -3637,7 +3659,7 @@ both ``Canvas`` signals report the
         dialog.selectionRequested.connect(self._on_skeleton_selection_requested)
         dialog.lineChanged.connect(self._on_skeleton_line_changed)
         dialog.lineRequested.connect(self._on_skeleton_line_requested)
-        self._skeleton_dialog = dialog
+        self._skeleton_dialog, self._skeleton_layer = dialog, self.layer
         self._push_skeleton_selection()      # seed it with whatever is already selected
         dialog.show()
         dialog.raise_()
@@ -4556,6 +4578,9 @@ both ``Canvas`` signals report the
             "any field with Input set to values")
         if self._npoint_window is not None and self._npoint_window.isVisible():
             self._npoint_window.set_result(res)
+        elif self._npoint_window is not None:      # closed: a new one opens from the button
+            self._npoint_window.deleteLater()
+            self._npoint_window = None
 
     def _on_npoint_button_clicked(self) -> None:
         res = self._active_result if isinstance(self._active_result, dict) else {}
@@ -4563,6 +4588,7 @@ both ``Canvas`` signals report the
             return
         if self._npoint_window is not None:
             self._npoint_window.close()
+            self._npoint_window.deleteLater()
         window = NPointWindow(res, parent=self, physical=weak_method(self._in_bar_units))
         window.exportRequested.connect(lambda: self._export_comparison_figure(window, "npoint"))
         self._npoint_window = window
@@ -4581,6 +4607,9 @@ both ``Canvas`` signals report the
             if res.get("graph") else "No network on the active layer: run Recurrence network on a field")
         if self._graph_window is not None and self._graph_window.isVisible():
             self._graph_window.set_result(res)
+        elif self._graph_window is not None:       # closed: a new one opens from the button
+            self._graph_window.deleteLater()
+            self._graph_window = None
         enabled = bool(res.get("recurrence"))
         self._recurrence_button.setEnabled(enabled)
         self._recurrence_button.setToolTip(
@@ -4589,6 +4618,9 @@ both ``Canvas`` signals report the
             "No recurrence result on the active layer: run Recurrence transect on a field")
         if self._recurrence_window is not None and self._recurrence_window.isVisible():
             self._recurrence_window.set_result(res)
+        elif self._recurrence_window is not None:  # closed: a new one opens from the button
+            self._recurrence_window.deleteLater()
+            self._recurrence_window = None
         panel = getattr(self, "_transect_panel", None)
         if panel is not None:
             tool = self._line_tool()
@@ -4600,6 +4632,7 @@ both ``Canvas`` signals report the
             return
         if self._recurrence_window is not None:
             self._recurrence_window.close()
+            self._recurrence_window.deleteLater()
         window = RecurrenceWindow(res, parent=self, physical=weak_method(self._in_bar_units),
                                   set_params=weak_method(self._set_tool_params))
         window.exportRequested.connect(lambda: self._export_comparison_figure(window, "recurrence"))
@@ -4614,6 +4647,7 @@ both ``Canvas`` signals report the
             return
         if self._graph_window is not None:
             self._graph_window.close()
+            self._graph_window.deleteLater()
         window = GraphWindow(res, parent=self)
         window.exportRequested.connect(lambda: self._export_comparison_figure(window, "network_graph"))
         self._graph_window = window
@@ -4686,8 +4720,8 @@ both ``Canvas`` signals report the
         if self.layer is None or not self._names:
             return
         step = len(self._names) - 1 if step is None else step
-        known = {p.name for p in get_device(self._names[step]).params}
-        items = [(name, value) for name, value in values.items() if name in known]
+        known = {p.name: p for p in get_device(self._names[step]).params}
+        items = [(name, _within_range(known[name], value)) for name, value in values.items() if name in known]
         if not items:
             return
         box = self.strips.strip(step)
@@ -5526,6 +5560,9 @@ both ``Canvas`` signals report the
         self.canvas.set_wavelet_profile(None, "")
         self.canvas.set_wavelet_cascade([], ("", ""), 0)
         self._feed_map_bar()
+        self._refresh_skeleton_dialog()
+        self._refresh_npoint_button()          # a field carries no result: the tool windows follow
+        self._refresh_recurrence_button()
         self._active_field = None
         if not hasattr(result, "values"):
             self._notify("chain ends on a field transform (noise) — add wtmm2d after it to "
@@ -6428,6 +6465,7 @@ both ``Canvas`` signals report the
         # ``field is None`` bail-out (:meth:`_start_worker_for`) no result ever lands at all.
         # A no-op while nothing is open.
         self._refresh_inspector_statuses()
+        self._refresh_skeleton_dialog()        # a dialog on another layer's chains closes
 
     def _fork_base(self, field):
         """The master's field of the dataset ``field`` was forked from, when that dataset is open
@@ -7738,6 +7776,7 @@ both ``Canvas`` signals report the
         self.field = None
         self._active_result = None
         self._refresh_skeleton_button()      # no active result left -- back to disabled
+        self._refresh_skeleton_dialog()
         self._refresh_spectrum_button()
         self._refresh_dh_button()
         self._refresh_samples_buttons()

@@ -704,6 +704,7 @@ def test_transform_param_change_recomputes_via_worker(qtbot, loaded):
     assert strip.state_dot.property("state") == "cached"
 
 
+
 def test_transport_is_disabled_while_a_transform_computes(qtbot, stub_devices):
     """During a recompute the raster, the overlay and the transport would each show a different
     scale -- the canvas its last good frame, the slider wherever the user dragged it, the reading
@@ -1233,6 +1234,85 @@ def test_full_round_trip_select_h_range_updates_the_group_palette(chains_loaded)
     expected = {(lid, i) for i, h in enumerate(dialog._h) if np.isfinite(h) and lo <= h <= hi}
     assert expected                                    # the round trip selected something real
     assert win._group_palette.selection() == expected
+
+
+# -- the dialog belongs to the layer it was opened on ----------------------------------------
+
+
+def test_the_skeleton_dialog_closes_when_another_layer_becomes_active(chains_loaded, qtbot):
+    from shiboken6 import isValid
+
+    win = chains_loaded
+    first = win.layer.layer_id
+    with qtbot.waitSignal(win.resolved, timeout=10000):
+        win.load_field(_FIELD, "mem:second")
+    win._skeleton_button.click()
+    dialog = win._skeleton_dialog
+
+    win.layer_list.select_layer(first)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    assert win._skeleton_dialog is None and not isValid(dialog)
+
+
+def test_the_skeleton_dialog_closes_when_a_dataset_opens_without_a_run(chains_loaded):
+    from shiboken6 import isValid
+
+    win = chains_loaded
+    win._skeleton_button.click()
+    dialog = win._skeleton_dialog
+
+    win.load_field(_FIELD, "mem:second", inert=True)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    assert win._skeleton_dialog is None and not isValid(dialog)
+
+
+def test_the_skeleton_dialog_closes_when_its_layer_is_removed(chains_loaded):
+    from shiboken6 import isValid
+
+    win = chains_loaded
+    win._skeleton_button.click()
+    dialog = win._skeleton_dialog
+
+    win._on_remove_requested(win.layer.layer_id)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    assert win._skeleton_dialog is None and not isValid(dialog)
+
+
+def test_a_skeleton_line_gesture_on_a_step_that_is_no_skeleton_line_is_refused(chains_loaded):
+    win = chains_loaded
+    win._skeleton_button.click()
+    before = [dict(p) for p in win._params]
+
+    win._skeleton_dialog.lineChanged.emit(1, 0.5, 2.0)      # step 1 is scale_select
+
+    assert win._names[1] == "scale_select" and win._params == before
+
+
+def test_add_reference_line_is_refused_once_the_dialogs_layer_is_not_active(chains_loaded, qtbot):
+    win = chains_loaded
+    win._skeleton_button.click()
+    with qtbot.waitSignal(win.resolved, timeout=10000):
+        win.load_field(_FIELD, "mem:second")
+    names = list(win._names)
+
+    win._on_skeleton_line_requested("slower", 0.5, 2.0)     # what the dialog's button sends
+
+    assert win._names == names and "chain_line" not in win._names
+
+
+def test_a_skeleton_line_dragged_past_the_slopes_range_sets_the_slope_to_its_bound(chains_loaded, qtbot):
+    win = chains_loaded
+    with qtbot.waitSignal(win.resolved, timeout=10000):
+        win.add_device("chain_line")
+    step = win._names.index("chain_line")
+    win._skeleton_button.click()
+
+    win._skeleton_dialog.lineChanged.emit(step, 6.67, 1.5)          # the slope knob's max is 5
+
+    assert (win._params[step]["slope"], win._params[step]["intercept"]) == (5.0, 1.5)
 
 
 # -- transect wiring ---------------------------------

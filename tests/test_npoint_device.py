@@ -87,6 +87,18 @@ def test_the_window_draws_the_panels_and_the_main_window_button_opens_it(qtbot):
     assert window.note.text().startswith("no n-point statistics")
 
 
+def test_the_c2_panel_draws_s2_at_the_ring_radius_the_s2_panel_uses(qtbot):
+    from dynamix.shell.npoint_window import NPointWindow
+
+    res = NPointStatistics().compute(_field(_labels(96)), _params(r_max=16, pairs=5_000, three_point="off"))
+    window = NPointWindow(res)
+    qtbot.addWidget(window)
+    s2 = next(item for item in window.plots["S2"].listDataItems() if item.name() == "S₂ aperiodic")
+    c2 = next(item for item in window.plots["C2"].listDataItems() if item.name() == "S₂")
+    np.testing.assert_allclose(c2.xData, s2.xData)
+    np.testing.assert_allclose(c2.yData, s2.yData)
+
+
 def test_the_reading_and_the_window_name_the_boundary_rule_of_the_clusters(qtbot):
     """A band across the width: under the periodic boundary it wraps the torus, under the aperiodic one it
     spans the field between two edges."""
@@ -174,6 +186,29 @@ def test_encore_takes_the_lag_the_statistics_reach_and_the_record_names_it(monke
 def test_a_phase_the_field_does_not_hold_is_refused_by_name():
     with pytest.raises(ValueError, match="phase 2: the field holds the phases 0 … 1"):
         NPointStatistics().compute(_field(_labels(64)), _params(phase=2, r_max=8, three_point="off", pairs=1_000))
+
+
+def test_a_reopened_or_closed_npoint_window_is_released(qtbot, clean_registry):
+    from PySide6 import QtCore
+    from shiboken6 import isValid
+
+    from dynamix.shell.main_window import MainWindow
+
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win._active_result = NPointStatistics().compute(_field(_labels(96)),
+                                                    _params(r_max=16, pairs=5_000, three_point="off"))
+    win._on_npoint_button_clicked()
+    first = win._npoint_window
+    win._on_npoint_button_clicked()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert not isValid(first) and isValid(win._npoint_window)
+
+    second = win._npoint_window
+    second.close()
+    win._refresh_npoint_button()                                    # what a landing calls
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert win._npoint_window is None and not isValid(second)
 
 
 def test_the_encore_switch_rides_the_backend_and_the_window_draws_its_panels(qtbot, monkeypatch):

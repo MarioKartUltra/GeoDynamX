@@ -216,6 +216,7 @@ class NPointWindow(QtWidgets.QWidget):
                                                            width=1.0, style=QtCore.Qt.PenStyle.DotLine),
                             name=f"phase {label} lineal path L(z)")
         c2 = self.plots["C2"]
+        r = np.asarray(first.get("r_ring", first["r"]), float)             # the ring averages' own radius
         c2.plot(k * r[r > 0], np.asarray(first["iso"], float)[r > 0], pen=self._pen(cold, "aperiodic", 1.0), name=two)
         cl = res.get("C2") or {}
         if cl.get("values") is not None:
