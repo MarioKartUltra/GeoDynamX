@@ -1417,6 +1417,30 @@ def test_a_refined_fork_sits_where_its_region_was_at_half_a_pixel_per_sample(pla
     assert win._display_pitch(fork) == (0.5, 0.5)
 
 
+@pytest.mark.parametrize("pitch, size", [(4.0, (6, 8)), (0.5, (31, 39))])
+def test_a_field_stages_result_on_a_pitched_fork_lands_where_the_fork_is_drawn(plain_window, qtbot,
+                                                                              pitch, size):
+    """A fork coarser or finer than its source draws each sample over its pitch of the source's
+    pixels; a field stage's result on it lands on the same pixels as the fork itself."""
+    win = plain_window
+    ny, nx = size
+    fork = RasterField(name="pitched", values=np.random.default_rng(1).standard_normal((ny, nx)),
+                       frame=LocalFrame(), x_axis=5 + pitch * np.arange(float(nx)),
+                       y_axis=4 + pitch * np.arange(float(ny)))
+    fork.provenance["derived"] = {"from_dataset": "/nonexistent/plain.npz"}
+    win.load_field(fork, "/nonexistent/pitched.npz")
+
+    def rect():
+        r = win.canvas.image_item.mapRectToView(win.canvas.image_item.boundingRect())
+        return (r.x(), r.y(), r.width(), r.height())
+
+    dataset = rect()
+    assert dataset[2:] == (nx * pitch, ny * pitch)
+    win.add_device("binarize")
+    qtbot.waitUntil(lambda: win._thread is None and win._active_field is not None, timeout=30000)
+    assert win._active_field[1] is not win.field and rect() == pytest.approx(dataset)
+
+
 def test_dd_workflow_reading_uses_native_roi_shape_without_reading_pixels(qtbot, registered_builtins):
     from dynamix.devices.interpolation import DyadicInterpolation
     from dynamix.model.chain import Chain

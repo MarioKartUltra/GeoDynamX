@@ -2804,10 +2804,11 @@ a bounded gather of at most :attr:`draw_cap` chains per
         # starts S/2 before it. At full resolution that is the half pixel.
         half_x, half_y = ((S_x / 2, S_y / 2) if centred
                           else (0.5 + (S_x - S_x / lod) / 2, 0.5 + (S_y - S_y / lod) / 2))
-        # A raster whose samples register off their pixel index (``display_offset`` = (dx, dy)
-        # pixels, x then y, like the LastWave M-Z coarse channel) draws that far off the grid.
+        # A raster whose samples register off their index (``display_offset`` = (dx, dy) samples,
+        # x then y, like the LastWave M-Z coarse channel) draws that far off the grid: at the
+        # field's pitch of file pixels per sample, as its maxima are moved.
         reg_dx, reg_dy = prov.get("display_offset") or (0, 0)
-        return QtCore.QRectF(base_off[1] - half_x + reg_dx, base_off[0] - half_y + reg_dy,
+        return QtCore.QRectF(base_off[1] - half_x + reg_dx * px, base_off[0] - half_y + reg_dy * py,
                              m_x * S_x, m_y * S_y)
 
     def set_product(self, field, max_dim: int = _DEFAULT_MAX_DIM) -> None:

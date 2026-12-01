@@ -5537,13 +5537,17 @@ both ``Canvas`` signals report the
         # The produced field is placed by its own axes against the dataset's grid, as a fork is
         # (a centred Periodic extension starts half a gap before its data; a refined grid at its
         # pitch): the canvas adds the field's window itself, so the shift is what the axes say
-        # beyond it, on top of where the dataset is displayed.
+        # beyond it, on top of where the dataset is displayed. A dataset that is itself a fork
+        # at a pitch of its own draws each of its samples over that many of its source's pixels,
+        # and what the axes say is counted in its samples: both scale by the fork's pitch.
         shift = (0, 0)
         if self.field is not None:
+            fr, fc = self._display_pitch(self.field)
             dr, dc = self._display_origin(self.field) or (0, 0)
             r, c = self._grid_origin_px(result, self.field)
             wr, wc = window_offset(result)
-            shift = (dr + r - wr, dc + c - wc)
+            shift = (dr + int(round((r - wr) * fr)), dc + int(round((c - wc) * fc)))
+            pitch = (pitch[0] * fr, pitch[1] * fc)
         # Its ROIs still index the dataset, at the dataset's own pitch (a fork's samples).
         self.canvas.set_field(result, display_origin=shift, display_pitch=pitch,
                               roi_pitch=self._display_pitch(self.field) if self.field is not None

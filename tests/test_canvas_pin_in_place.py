@@ -284,3 +284,23 @@ def test_a_produced_field_keeps_its_rois_in_the_datasets_pixels(qtbot):
     canvas.show_roi_band(20, 25, 16, 20)
     xs, ys = canvas.roi_band_item.getData()
     assert (xs.min(), xs.max()) == (24.5, 44.5) and (ys.min(), ys.max()) == (19.5, 35.5)
+
+
+@pytest.mark.parametrize("pitch", [(1.0, 1.0), (4.0, 4.0), (0.5, 0.5)])
+def test_a_registered_raster_moves_by_its_offset_in_samples_at_the_fields_pitch(qtbot, pitch):
+    """A raster whose samples register (dx, dy) samples off their index draws that far off, as
+    its maxima do: at a pitch of p file pixels per sample, p times as many pixels."""
+    import dataclasses
+
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    plain = RasterField(name="f", values=np.zeros((6, 8)), frame=LocalFrame(),
+                        x_axis=np.arange(8.0), y_axis=np.arange(6.0))
+    moved = dataclasses.replace(plain, provenance={"display_offset": (-0.5, -0.25)})
+    corners = []
+    for field in (plain, moved):
+        canvas.set_field(field, display_pitch=pitch)
+        rect = canvas.image_item.mapRectToView(canvas.image_item.boundingRect())
+        corners.append((rect.x(), rect.y()))
+    (x0, y0), (x1, y1) = corners
+    assert (x1 - x0, y1 - y0) == pytest.approx((-0.5 * pitch[1], -0.25 * pitch[0]))
