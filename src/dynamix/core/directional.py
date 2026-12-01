@@ -251,12 +251,13 @@ def _pair_tables(coef: dict, p) -> tuple:
             continue
         mean_abs[pair] = float(sample.mean())
         positive = sample[sample > 0]
+        log_positive = np.log(positive)
         vals = []
         for order in p:
             if not positive.size:
                 vals.append(-np.inf)
                 continue
-            z = order * np.log(positive)
+            z = order * log_positive
             top = z.max()
             vals.append((top + np.log(np.exp(z - top).sum()) - np.log(sample.size)) / np.log(2))
         tables[pair] = np.array(vals)
