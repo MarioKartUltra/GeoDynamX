@@ -92,3 +92,45 @@ def test_a_chirp_like_set_moves_its_peak_up_in_beta(qtbot):
     with qtbot.waitSignal(w.fitChanged, timeout=30000, check_params_cb=lambda f: bool(f.get("valid"))):
         w.apply_button.click()
     assert w._peak()[1] >= 0.75
+
+
+def test_the_contours_lie_on_the_map_and_are_replaced_at_every_compute(qtbot):
+    import pyqtgraph as pg
+
+    rng = np.random.default_rng(0)
+    scales = 2.0 ** np.arange(1, 7)
+    counts = [int((256 / a) ** 2) for a in scales]                # a covering: D(h, β) reaches 0 to 1
+    sample = {"scales": scales, "mods": [a ** np.where(rng.uniform(size=n) < 0.5, 0.3, 0.8)
+                                         for a, n in zip(scales, counts)],
+              "sup_scale": [np.full(n, a) for a, n in zip(scales, counts)], "weights": [1.0] * scales.size}
+    w = GrandCanonicalWindow({"CWT leaders": sample}, log2_L=8.0)
+    qtbot.addWidget(w)
+    _grids(w)
+
+    def compute():
+        with qtbot.waitSignal(w.fitChanged, timeout=30000, check_params_cb=lambda f: bool(f.get("valid"))):
+            w.apply_button.click()
+        return [c for c in w.image.childItems() if isinstance(c, pg.IsocurveItem)]
+
+    contours = compute()
+    assert contours and len(contours) == len(w.contours)
+    image = w.image.mapRectToParent(w.image.boundingRect()).adjusted(-1e-6, -1e-6, 1e-6, 1e-6)
+    for contour in contours:                                      # h across, β up, as the map
+        assert image.contains(contour.mapRectToItem(w.image.parentItem(), contour.boundingRect()))
+    assert len(compute()) == len(w.contours)
+    w._retract()
+    assert not [c for c in w.image.childItems() if isinstance(c, pg.IsocurveItem)]
+
+
+def test_a_set_with_no_finite_partition_fit_says_so_and_draws_no_tau(qtbot):
+    scales = 2.0 ** np.arange(1, 7)
+    counts = [int((256 / a) ** 2) for a in scales]
+    flat = {"scales": scales, "mods": [np.zeros(n) for n in counts],          # a constant region
+            "sup_scale": [np.full(n, a) for a, n in zip(scales, counts)], "weights": [1.0] * scales.size}
+    w = GrandCanonicalWindow({"CWT leaders": flat}, log2_L=8.0)
+    qtbot.addWidget(w)
+    _grids(w)
+    w.apply_button.click()
+    qtbot.waitUntil(lambda: not w.readout.text().startswith("Computing"), timeout=10000)
+    assert "no finite τ(q, μ)" in w.readout.text() and not w.current_fit()["valid"]
+    assert w.tau_curve.yData is None or w.tau_curve.yData.size == 0

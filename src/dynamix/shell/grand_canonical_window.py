@@ -220,8 +220,10 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         if self._last_name:
             self.fitChanged.emit({"name": self._last_name, "valid": False})
         self.image.clear()
-        for item in self.contours:
-            self.map_plot.removeItem(item)
+        for item in self.contours:                     # children of the image, not items of the plot
+            item.setParentItem(None)
+            if item.scene() is not None:
+                item.scene().removeItem(item)
         self.contours = []
         for item in (self.projection_curve, self.slice_curve, self.tau_curve):
             item.setData([], [])
@@ -294,8 +296,9 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         r2 = e["r2"][np.isfinite(e["r2"])]
         peak = self._peak()
         self.readout.setText(
-            f"{int(np.sum(e['used']))} of {np.size(e['scales'])} scales · min partition R² {r2.min():.3f} · "
-            f"q {e['q'].min():g}–{e['q'].max():g} ({e['q'].size}), μ {e['mu'].min():g}–{e['mu'].max():g} ({e['mu'].size})\n"
+            f"{int(np.sum(e['used']))} of {np.size(e['scales'])} scales · "
+            + (f"min partition R² {r2.min():.3f} · " if r2.size else "no finite τ(q, μ) · ")
+            + f"q {e['q'].min():g}–{e['q'].max():g} ({e['q'].size}), μ {e['mu'].min():g}–{e['mu'].max():g} ({e['mu'].size})\n"
             + (f"D(h, β) peaks at h = {peak[0]:.3g}, β = {peak[1]:.3g} (D = {peak[2]:.3g})" if peak else "no finite value")
             + f" · {n_edge} of {int(finite.sum())} minima on the q or μ limit (upper bounds, open circles on the slice)."
             + " Negative values retained; the projection over β is the ordinary D(h).")
@@ -321,14 +324,16 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         dh = float(h[1] - h[0]) if h.size > 1 else 1.0
         db = float(beta[1] - beta[0]) if beta.size > 1 else 1.0
         self.image.setRect(QtCore.QRectF(float(h[0]) - dh / 2, float(beta[0]) - db / 2, dh * h.size, db * beta.size))
-        for item in self.contours:
-            self.map_plot.removeItem(item)
+        for item in self.contours:                     # children of the image, not items of the plot
+            item.setParentItem(None)
+            if item.scene() is not None:
+                item.scene().removeItem(item)
         self.contours = []
         ink = current().ink
         for level in (0.0, 0.5, 1.0, 1.5, 2.0):
             if lo < level < hi:
                 iso = pg.IsocurveItem(data=np.nan_to_num(img, nan=lo - 1.0), level=level,
-                                      pen=pg.mkPen(ink, width=0.8))
+                                      pen=pg.mkPen(ink, width=0.8), axisOrder="row-major")
                 iso.setParentItem(self.image)
                 self.contours.append(iso)
         peak = self._peak()
@@ -372,7 +377,10 @@ class GrandCanonicalWindow(SharedRangeFollower, QtWidgets.QDialog):
         edge = np.asarray(f["edge"], bool)[:, b] if np.isfinite(f["D_hb"][:, b]).any() else np.zeros(f["h"].size, bool)
         self.slice_curve.setData(f["h"], np.where(edge, np.nan, D))
         self.edge_points.setData(f["h"][edge], D[edge])
-        self.tau_curve.setData(c["q"], c["tau"])
+        if np.isfinite(c["tau"]).any():                # its symbols are a scatter, which needs a finite point
+            self.tau_curve.setData(c["q"], c["tau"])
+        else:
+            self.tau_curve.setData([], [])
         self.slice_curve.opts["name"] = f"slice at β = {beta:g}"
         if emit:
             self.fitChanged.emit(self._fit)
