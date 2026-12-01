@@ -84,3 +84,36 @@ def test_a_layer_with_rows_in_a_saved_stack_counts_as_sent(plain_window, qtbot):
     win.project.layer_stack.insert(Row(f"prod:{layer.layer_id}", "product"))
     win._reconcile_stack()
     assert layer.tags.get("map.sent") == "1" and f"prod:{layer.layer_id}" in _rows(win)
+
+
+def test_a_band_rows_tool_is_sent_from_its_row_and_within_a_selection(qtbot, registered_builtins):
+    import numpy as np
+
+    from dynamix.core.frames import LocalFrame
+    from dynamix.core.rasterfield import RasterField
+    from dynamix.shell.main_window import MainWindow
+
+    values = np.random.default_rng(4).standard_normal((40, 50, 3)).cumsum(0)
+    win = MainWindow(steps=())
+    qtbot.addWidget(win)
+    win.load_field(RasterField(name="stack", values=values, frame=LocalFrame(),
+                               x_axis=np.arange(50.0), y_axis=np.arange(40.0)),
+                   "/nonexistent/stack.npz")
+    master = win.layer
+    band = next(l for l in win.project.layers
+                if l.parent_id == master.layer_id and l.tags.get("band.id"))
+    panel = win.layer_list
+    panel.select_layer(band.layer_id)
+    win.add_device("cdf_edges")                            # a tool on a band row edits the band's layer
+    qtbot.waitUntil(lambda: win._thread is None and not win.is_computing, timeout=60000)
+    assert win.layer is band and _rows(win) == set()
+    item = panel._layer_items[band.layer_id]
+    assert "Send to Map" in _labels(panel._build_context_menu(item, band.layer_id))
+    panel.sendToMapRequested.emit("layer", str(band.layer_id), True)
+    ours = {r for r in _rows(win) if r.split(":")[1] == str(band.layer_id)}
+    assert ours and band.tags["map.sent"] == "1"
+    assert "Remove from Map" in _labels(panel._build_context_menu(item, band.layer_id))
+    panel.sendToMapRequested.emit("layer", str(band.layer_id), False)
+    assert _rows(win) == set()
+    panel._send_selection([item, panel._source_headers[master.source_id]])   # a band row among others
+    assert ours <= _rows(win) and f"src:{master.source_id}" in _rows(win)

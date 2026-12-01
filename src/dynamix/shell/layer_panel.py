@@ -1136,6 +1136,7 @@ class LayerPanel(QtWidgets.QTreeWidget):
             bus_action.triggered.connect(lambda: self.busRequested.emit(layer_id))
             rack_action = menu.addAction("Save chain as rack…")
             rack_action.triggered.connect(lambda: self.saveRackRequested.emit(layer_id))
+            self._add_map_action(menu, "layer", layer_id)      # the rows of a tool dropped on it
             return menu
         rename_action = menu.addAction("Rename")
         rename_action.triggered.connect(lambda: self.editItem(item, 0))
@@ -1269,8 +1270,8 @@ class LayerPanel(QtWidgets.QTreeWidget):
         return menu
 
     def _send_selection(self, items) -> None:
-        layer_ids, roi_ids, source_ids, _bands = self._sort_selection(items)
-        for kind, ids in (("source", source_ids), ("layer", layer_ids), ("roi", roi_ids)):
+        layer_ids, roi_ids, source_ids, bands = self._sort_selection(items)
+        for kind, ids in (("source", source_ids), ("layer", layer_ids + bands), ("roi", roi_ids)):
             for ident in ids:
                 self.sendToMapRequested.emit(kind, str(ident), True)
 
