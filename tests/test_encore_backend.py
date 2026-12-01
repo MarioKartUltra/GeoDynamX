@@ -96,6 +96,34 @@ def test_npcf_assembles_the_result_from_the_runner(monkeypatch, tmp_path):
     assert E.npcf(labels, np.isfinite(labels), 1, root=tmp_path / "nowhere")["available"] is False
 
 
+def test_orders_without_the_pair_function_run_and_leave_no_files(monkeypatch, tmp_path):
+    """Without order 2 there is no pair count to normalise: no random catalog runs, no ξ₀ is
+    read, and the catalogs are removed as after any run."""
+    root = tmp_path / "encore"
+    for rel in ("build-metal/encore-cpu", "build-metal/periodic/encore-cpu"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True); (root / rel).write_text("", encoding="utf-8")
+    calls, catalogs = [], []
+
+    def fake_run(binary, catalog, *, outstr, rmin, rmax, nside, orders, root, box=None, metal=None, timeout=3600.0):
+        calls.append(tuple(orders))
+        catalogs.append(Path(catalog))
+        out = Path(root) / "output"; out.mkdir(exist_ok=True)
+        files = {}
+        for o in orders:
+            files[o] = out / f"{outstr}_{o}pcf.txt"
+            files[o].write_text(_3PCF, encoding="utf-8")
+        return {"files": files, "elapsed": 0.01, "command": [str(binary), "-in", str(catalog)]}
+
+    monkeypatch.setattr(E, "run", fake_run)
+    labels = _labels()
+    res = E.npcf(labels, np.isfinite(labels), 1, orders=(3,), boundary="both", n_points=400, root=root, nside=8)
+    assert res["available"] and calls == [(3,), (3,)]
+    for entry in res["estimators"].values():
+        assert set(entry["orders"]) == {3} and "xi0" not in entry and entry["r"] is None
+        assert entry["edge_correction"] == "none: raw DD multipoles"
+    assert not any(c.exists() for c in catalogs) and not catalogs[0].parent.exists()
+
+
 @pytest.mark.skipif(not E.available(), reason="the encore fork's binaries are not on this machine")
 def test_the_real_encore_2pcf_matches_the_grid_s2_in_both_estimators():
     """On a 256² periodic Boolean model: ξ₀ from encore (DD/RR − 1 aperiodic; DD over the torus's own

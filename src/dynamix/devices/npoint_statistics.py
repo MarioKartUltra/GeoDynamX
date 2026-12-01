@@ -134,13 +134,13 @@ class NPointStatistics:
             encore = encore_backend.npcf(values, np.isfinite(values), phase, orders=orders,
                                          boundary=str(params["boundary"]), n_points=int(params["encore_points"]),
                                          seed=int(params["seed"]), rmin=float(params["encore_rmin"]),
-                                         rmax=float(params["r_max"]), precision=str(params["encore_precision"]),
+                                         rmax=float(stats["r_max"]), precision=str(params["encore_precision"]),
                                          randoms=bool(params["encore_randoms"]))
             for w in encore.get("warnings") or []:
                 stats.setdefault("warnings", []).append(str(w))
             if not encore.get("available"):
                 stats.setdefault("warnings", []).append(f"encore: {encore.get('reason', 'unavailable')}")
-        record = {"phase": phase, "boundary": str(params["boundary"]), "r_max": int(params["r_max"]),
+        record = {"phase": phase, "boundary": str(params["boundary"]), "r_max": int(stats["r_max"]),
                   "directions": int(params["directions"]), "pairs": int(params["pairs"]), "seed": int(params["seed"]),
                   "quantum": int(params["quantum"]), "three_point": str(params["three_point"]),
                   "phi": stats.get("phi"), "warnings": list(stats.get("warnings") or [])}

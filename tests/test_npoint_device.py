@@ -154,6 +154,28 @@ def test_the_main_window_enables_its_button_on_an_npoint_result(qtbot, clean_reg
     qtbot.addWidget(win._npoint_window)
 
 
+def test_encore_takes_the_lag_the_statistics_reach_and_the_record_names_it(monkeypatch):
+    """r max is capped at half the shorter side: encore bins out to the same lag, where the
+    periodic pair count beyond the box is short, and the record names the lag computed."""
+    from dynamix.core import encore_backend as E
+
+    seen = {}
+
+    def fake_npcf(labels, mask, phase, **kw):
+        seen.update(kw)
+        return {"available": False, "reason": "stand-in"}
+
+    monkeypatch.setattr(E, "npcf", fake_npcf)
+    res = NPointStatistics().compute(_field(_labels(64)), _params(three_point="off", pairs=2_000, encore=True))
+    assert _params()["r_max"] > 32 and res["r_max"] == 32
+    assert seen["rmax"] == 32.0 and res["record"]["r_max"] == 32
+
+
+def test_a_phase_the_field_does_not_hold_is_refused_by_name():
+    with pytest.raises(ValueError, match="phase 2: the field holds the phases 0 … 1"):
+        NPointStatistics().compute(_field(_labels(64)), _params(phase=2, r_max=8, three_point="off", pairs=1_000))
+
+
 def test_the_encore_switch_rides_the_backend_and_the_window_draws_its_panels(qtbot, monkeypatch):
     """With ``encore`` on, the analyzer calls the backend with the tool's phase, orders, lags and
     estimator, keeps its answer under ``encore`` and in the record, says so in the reading, and the

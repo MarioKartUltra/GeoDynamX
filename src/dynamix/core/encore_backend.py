@@ -205,7 +205,7 @@ def npcf(labels, mask, phase: int, *, orders=(2, 3), boundary: str = "aperiodic"
         try:
             runs = {"data": run(found[key], cat["data"], outstr=f"{tag}_d", rmin=rmin, rmax=rmax, nside=nside,
                                 orders=orders, root=found["root"], box=box, metal=metal_here)}
-            if cat["rand"] is not None and est == "aperiodic":
+            if cat["rand"] is not None and est == "aperiodic" and 2 in orders:
                 runs["rand"] = run(found[key], cat["rand"], outstr=f"{tag}_r", rmin=rmin, rmax=rmax, nside=nside,
                                    orders=(2,), root=found["root"], box=None, metal=metal_here)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -222,7 +222,7 @@ def npcf(labels, mask, phase: int, *, orders=(2, 3), boundary: str = "aperiodic"
                 entry["xi0"] = np.where(rr["counts"] > 0, dd / rr["counts"] - 1.0, np.nan)
             entry["edge_correction"] = "2PCF normalised by a random catalog of the valid pixels (DD/RR − 1); " \
                                        "the higher orders are raw DD multipoles"
-        elif est == "periodic":
+        elif est == "periodic" and 2 in parsed:
             with np.errstate(divide="ignore", invalid="ignore"):
                 entry["xi0"] = parsed[2]["counts"] / _torus_pairs(cat["n"], parsed[2], box) - 1.0
             entry["edge_correction"] = "none needed: the field is a torus; the 2PCF is DD over the torus's own pair count"

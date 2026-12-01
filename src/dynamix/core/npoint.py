@@ -490,6 +490,8 @@ def npoint_statistics(labels, *, phase=1, boundary="aperiodic", r_max=256, direc
     at every lag, with the share of the run's expected cost behind it."""
     labels = np.asarray(labels, dtype=np.float64)
     k = validate_labels(labels)
+    if not 0 <= phase < k:
+        raise ValueError(f"phase {phase}: the field holds the phases 0 … {k - 1}")
     mask = np.isfinite(labels)
     lab = _int_labels(labels, mask)
     side = min(lab.shape)
