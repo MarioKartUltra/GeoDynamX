@@ -352,6 +352,15 @@ class ChainLengthFilter:
 _LINE_COLORS = {"slower": (220, 60, 60), "faster": (60, 110, 230)}
 
 
+def _ends_at_max(chains: list) -> tuple:
+    """``(which, log2_a, log2_m)``: the indices of the chains holding a jointly finite point, in
+    order, and the coarsest such point of each (a_max) in the (log₂ a, log₂ M) plane."""
+    chain_id, _ks, ls, lm = chain_stats._concat_log2(chains)
+    at = np.flatnonzero(np.isfinite(ls) & np.isfinite(lm))
+    last = at[np.diff(chain_id[at], append=-1) != 0]       # the last finite point of each chain
+    return chain_id[last], ls[last], lm[last]
+
+
 class ChainLineFilter:
     """Tag or keep the maxima lines on one side of a reference exponent (Kestener, Conlon, Khalil,
     Fennell, McAteer, Gallagher and Arnéodo 2010; spec 50 §3.1).
@@ -406,14 +415,9 @@ class ChainLineFilter:
             return np.where(finite, h >= slope, False), finite
         above = np.zeros(len(chains), dtype=bool)
         finite = np.zeros(len(chains), dtype=bool)
-        for i, ch in enumerate(chains):
-            _ids, _ks, ls, lm = chain_stats._concat_log2([ch])
-            ok = np.isfinite(ls) & np.isfinite(lm)
-            if not ok.any():
-                continue
-            k = int(np.flatnonzero(ok)[-1])                     # the coarsest finite point, a_max
-            finite[i] = True
-            above[i] = bool(lm[k] >= slope * ls[k] + intercept)
+        which, ls, lm = _ends_at_max(chains)
+        finite[which] = True
+        above[which] = lm >= slope * ls + intercept
         return above, finite
 
     def apply(self, result: dict, params: dict) -> dict:
@@ -461,13 +465,8 @@ class ChainLineFilter:
         if not chains:
             return {"intercept": _NO_HINT, "slope": _NO_HINT}
         slope = float(params["slope"])
-        ends = []
-        for ch in chains:
-            _ids, _ks, ls, lm = chain_stats._concat_log2([ch])
-            ok = np.isfinite(ls) & np.isfinite(lm)
-            if ok.any():
-                k = int(np.flatnonzero(ok)[-1])
-                ends.append(float(lm[k] - slope * ls[k]))
+        _which, ls, lm = _ends_at_max(chains)
+        ends = (lm - slope * ls).tolist()
         h = chain_stats.stats_for(chains, str(params.get("estimator", "ols")))
         h = h[np.isfinite(h)]
         return {"intercept": (min(ends), max(ends), min(ends)) if ends else _NO_HINT,
