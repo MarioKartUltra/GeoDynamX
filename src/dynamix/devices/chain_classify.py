@@ -79,35 +79,48 @@ def chain_straightness(chain: dict, extrema0: dict) -> float:
     fails every threshold comparison, so a chain we cannot honestly measure as straight is never
     tagged a seam.
     """
+    return float(_straightness([chain], extrema0)[0])
+
+
+def _straightness(chains: list, extrema0: dict) -> np.ndarray:
+    """:func:`chain_straightness` of every chain in ``chains`` (float64), from one sort of the level."""
+    out = np.full(len(chains), np.nan)
     arg = extrema0.get("arg")
     line_id = extrema0.get("line_id")
-    if arg is None or line_id is None:
-        return float("nan")
-
     ex = np.asarray(extrema0.get("x", ()))
     ey = np.asarray(extrema0.get("y", ()))
-    cx = chain.get("x")
-    cy = chain.get("y")
-    if cx is None or cy is None or len(cx) == 0 or len(cy) == 0:
-        return float("nan")
-    if len(ex) == 0 or len(ey) == 0:
-        return float("nan")
+    has = [i for i, c in enumerate(chains)
+           if c.get("x") is not None and c.get("y") is not None and len(c["x"]) and len(c["y"])]
+    if arg is None or line_id is None or len(ex) == 0 or len(ey) == 0 or not has:
+        return out
 
-    match = np.flatnonzero((ex == cx[0]) & (ey == cy[0]))
-    if match.size == 0:
-        return float("nan")
-
+    # y + i·x sorts the positions row by row (complex numbers order by real, then imaginary part);
+    # the stable sort and the left search find the first maximum at a repeated position.
+    qx = np.array([chains[i]["x"][0] for i in has])
+    qy = np.array([chains[i]["y"][0] for i in has])
+    key = ey + 1j * ex
+    by_pos = np.argsort(key, kind="stable")
+    at = by_pos[np.minimum(np.searchsorted(key[by_pos], qy + 1j * qx), ex.size - 1)]
     line_id = np.asarray(line_id)
-    lid = int(line_id[match[0]])
-    if lid < 0:
-        return float("nan")
+    lid = line_id[at]
+    ok = (ex[at] == qx) & (ey[at] == qy) & (lid >= 0)
+    if not ok.any():
+        return out
 
-    on_line = line_id == lid
-    if not on_line.any():
-        return float("nan")
-
-    arg_line = np.asarray(arg, dtype=np.float64)[on_line]
-    return float(np.abs(np.mean(np.exp(2j * arg_line))))
+    # Each line's points in index order, as the mask line_id == lid gives them; lines of one
+    # length are reduced as the rows of one array, which sums each row as np.mean sums one line.
+    lines, which = np.unique(lid[ok], return_inverse=True)
+    by_line = np.argsort(line_id, kind="stable")
+    start = np.searchsorted(line_id[by_line], lines, "left")
+    count = np.searchsorted(line_id[by_line], lines, "right") - start
+    arg = np.asarray(arg, dtype=np.float64)
+    value = np.empty(lines.size)
+    for n in np.unique(count):
+        rows = count == n
+        points = by_line[start[rows, None] + np.arange(n)]
+        value[rows] = np.abs(np.mean(np.exp(2j * arg[points]), axis=1))
+    out[np.asarray(has)[ok]] = value[which]
+    return out
 
 
 class ChainClassify:
@@ -158,9 +171,8 @@ class ChainClassify:
         fit_a_max = min(shape) * _FIT_A_MAX_FRACTION if shape else None
 
         classified = []          # [(chain, tagged_bool), ...], order preserved
-        for chain in chains:
+        for chain, straightness in zip(chains, _straightness(chains, extrema0)):
             h = estimator(_fit_masked(chain, fit_a_min, fit_a_max))
-            straightness = chain_straightness(chain, extrema0)
             tags = []
             if straightness >= float(params["straightness_min"]):
                 if params["h_step_lo"] <= h <= params["h_step_hi"]:
