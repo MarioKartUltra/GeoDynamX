@@ -30,6 +30,7 @@ readout carries the integrated frame as computed and the original one shifted ba
 """
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -171,12 +172,13 @@ def _window_max(fine, depth: int, width: float, *, anchor="centre"):
     lo, hi = math.ceil(o - width * f - 1e-9), math.floor(o + width * f + 1e-9)
     out = fine
     for ax in range(fine.ndim):
-        acc = None
-        for t in range(lo, hi + 1):
-            r = np.roll(out, -t, axis=ax)
-            acc = r if acc is None else np.maximum(acc, r)
-        out = acc
-    return out[tuple(slice(0, None, f) for _ in range(fine.ndim))]
+        # The window read at the coarse cells alone (every f-th cell along this axis): on the
+        # field repeated once along the axis, offset t is one strided slice.
+        n = out.shape[ax]
+        twice = np.concatenate((out, out), axis=ax)
+        out = functools.reduce(np.maximum, (twice[(slice(None),) * ax + (slice(t % n, t % n + n, f),)]
+                                            for t in range(lo, hi + 1)))
+    return out
 
 
 def valid_cells(coef: dict, margin, seam_margin=0) -> list:
