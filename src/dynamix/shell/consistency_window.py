@@ -125,7 +125,7 @@ class ConsistencyWindow(SharedRangeFollower, QtWidgets.QDialog):
         controls.addWidget(self.against_combo)
         controls.addWidget(QtWidgets.QLabel("q max"))
         self.q_spin = QtWidgets.QDoubleSpinBox()
-        self.q_spin.setRange(2.0, 10.0)
+        self.q_spin.setRange(max(ORDERS), 10.0)         # the panels draw every order in ORDERS
         self.q_spin.setSingleStep(0.5)
         self.q_spin.setDecimals(1)
         self.q_spin.setValue(5.0)

@@ -123,3 +123,12 @@ def test_the_set_the_orders_and_the_frame_each_refit(qtbot):
     window.against_combo.setCurrentIndex(0)
     assert window.current_fit()["agreement"] is None and window._curves["zeta"][1].xData is None \
         or window._curves["zeta"][1].xData.size == 0
+
+
+def test_q_max_reaches_no_lower_than_the_highest_order_the_panels_draw(qtbot):
+    from dynamix.shell.consistency_window import ORDERS
+
+    window = ConsistencyWindow(_samples(H=0.8), levels=(1, 5))
+    qtbot.addWidget(window)
+    window.q_spin.setValue(2.5)
+    assert window.q_spin.value() == max(ORDERS) and window.current_fit()["q"][-1] == max(ORDERS)
