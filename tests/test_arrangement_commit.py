@@ -47,7 +47,8 @@ from dynamix.shell.canvas import Canvas
 from tests.test_arrangement_resolve import _geo_field
 from tests.test_shell_window import _FIELD, _stub_stack
 
-pytestmark = pytest.mark.pyvista      # a pyvista scene: the allowed-to-fail CI job only
+# a pyvista scene: the allowed-to-fail CI job only; the scene holds what was sent to the Map
+pytestmark = [pytest.mark.pyvista, pytest.mark.usefixtures("everything_sent_to_map")]
 
 
 def _chains(n=3):
