@@ -20,10 +20,11 @@ colour. The data itself is never reprojected -- only pixel CENTERS are projected
 (the ``field_lonlat_grid``/``points_lonlat`` already return lon/lat in EPSG:4326;
 :func:`project` maps those straight to scene xyz for the chosen mode).
 
-Non-"ok" entries ("computing" / "error:<msg>" / "no-georeference") never get placed geometry --
-they are listed, honestly, as rows in one corner text block. Faking a placement for data that
-isn't there yet (or errored, or has no CRS) is exactly the kind of thing the design's "never a
-crash, never a fake placement" rules out. A layer whose VECTOR build fails (a malformed chain, a
+Non-"ok" entries ("computing" / "error:<msg>" / "no-georeference") are listed, honestly, as rows
+in one corner text block. A "computing" or "error:<msg>" entry that carries a field still drapes
+its raster, which needs only the field; its chains and extrema wait for a result. A
+"no-georeference" entry gets no geometry at all: faking a placement for data that has no CRS is
+exactly the kind of thing the design's "never a crash, never a fake placement" rules out. A layer whose VECTOR build fails (a malformed chain, a
 bad ROI tuple, ...) demotes the whole layer -- raster included -- to the same "error:<msg>" legend
 line: :meth:`Scene._add_layer_geometry` rolls back every actor it added for that layer before
 re-raising, so a half-built layer never leaves a stray mesh on screen next to its own "errored"
@@ -287,7 +288,7 @@ to do with the flat view's own camera fit -- reusing that fit would frame the wr
 a first-ever visit to ``"...|sspace:on"`` re-fits fresh exactly like any other first visit.
 
 **Picking (the machinery) needs no changes at all.** :meth:`pick`/:meth:`pick_in_region`
-read live actor points off ``mapper.dataset.points`` -- when those points are lifted, picking
+read the points of the chains mesh the scene holds -- when those points are lifted, picking
 already operates on the lifted geometry automatically; nothing about the pick math above knows
 or needs to know that z is no longer always 0.
 
@@ -561,6 +562,11 @@ class _VectorMaskState:
     max_log2_mod: np.ndarray    # float64 (n_chains,) -- see set_mask's docstring
     hi_scale_idx: np.ndarray    # int64 (n_chains,) -- see set_mask's docstring
     base_rgba: np.ndarray       # uint8 (n_points, 4), alpha always 255 -- the UNMASKED colors
+    # The chains actor's own PolyData. Held here because pyvista's mapper keeps its dataset by a
+    # weak reference and the plotter keeps only the mesh added last: once another mesh is added,
+    # ``actor.mapper.dataset`` is the pipeline's output (empty before a first render, a copy
+    # after one), so the masking and the picking read and write this object.
+    mesh: object
 
 
 
@@ -1479,7 +1485,7 @@ class Scene:
         "Region picking" section; this method's OWN behaviour is unchanged by the extraction, and
         every test written against it before that task still passes unmodified): every layer with
         drawable chains contributes its chains actor's OWN points (read straight off
-        ``mapper.dataset.points`` -- always current, never a stale copy), filtered to those that
+        the mesh the scene holds -- always current, never a stale copy), filtered to those that
         are BOTH in front of the camera and inside the view frustum (``project_points``'s own
         ``visible`` return) AND mask-visible RIGHT NOW (:meth:`_point_visibility` -- the module
         docstring's "stays pickable" note: a chain ``set_mask`` has alpha-zeroed is still real VTK
@@ -1558,7 +1564,7 @@ class Scene:
         this factoring).
 
         Every layer with drawable chains (present in ``self._chain_lookup``) contributes its
-        chains actor's OWN points (read straight off ``mapper.dataset.points`` -- always current,
+        chains actor's OWN points (read straight off the mesh the scene holds -- always current,
         never a stale copy), filtered to those that are BOTH in front of the camera and inside the
         view frustum (``project_points``'s own ``visible`` return) AND mask-visible right now
         (:meth:`_point_visibility` -- the module docstring's "stays pickable" note: a chain
@@ -1581,7 +1587,7 @@ class Scene:
             point_visible = self._point_visibility(layer_id)
             if point_visible is None or not point_visible.any():
                 continue
-            pts3d = np.asarray(actor.mapper.dataset.points)
+            pts3d = np.asarray(self._vector_masks[layer_id].mesh.points)
             pts2d, frustum_visible = project_points(pts3d, mvp, viewport)
             candidate = point_visible & frustum_visible
             if not candidate.any():
@@ -2474,7 +2480,8 @@ class Scene:
             chain_lookup_entry = (starts, chain_indices)
             vector_mask_entry = _VectorMaskState(chains_actor_name=name,
                                                   max_log2_mod=max_log2_mod,
-                                                  hi_scale_idx=hi_scale_idx, base_rgba=base_rgba)
+                                                  hi_scale_idx=hi_scale_idx, base_rgba=base_rgba,
+                                                  mesh=poly)
 
         extrema_layers = result.get("extrema") or []
         if extrema_layers and not edges_hidden and show_extrema:
@@ -3111,8 +3118,7 @@ class Scene:
         if selected_chains:
             rgba[np.isin(chain_indices, list(selected_chains)), :3] = SELECTION_COLOR
 
-        grid = self._plotter.actors[state.chains_actor_name].mapper.dataset
-        grid.point_data["colors"] = rgba
+        state.mesh.point_data["colors"] = rgba
 
     # -- naming ------------------------------------------------------------------------------
 

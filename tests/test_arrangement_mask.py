@@ -167,6 +167,29 @@ def test_set_mask_does_not_touch_extrema_or_roi_actors(tmp_path):
     assert scene._plotter.actors["layer-1-roi"] is roi_actor
 
 
+def test_a_mask_reaches_what_the_mapper_draws_when_extrema_follow_the_lines(tmp_path):
+    """An ordinary WTMM layer: the lines' actor is followed by the extrema's. pyvista's mapper
+    keeps a mesh by a weak reference and draws the output of an algorithm fed by it, so the scene
+    writes the mask to the mesh it holds; the masked alpha has to be on what the mapper draws
+    once its input is brought up to date."""
+    scene = Scene(_plotter())
+    layer = Layer(layer_id=1, name="A", source_id="mem:a")
+    field = _geo_field(tmp_path, "a.tif")
+    chains = [_make_chain(2, 2, n=4, slope=0.1), _make_chain(10, 10, n=4, slope=2.0)]
+    result = _result(chains, extrema0=_make_extrema0([1, 2], [1, 2]))
+    scene.set_layers([{"layer": layer, "field": field, "result": result, "status": "ok"}])
+
+    scene.set_mask(modulus_pctl=60.0, scale_lo=0, scale_hi=0)      # hides the weaker line
+
+    mapper = scene._plotter.actors["layer-1-chains"].mapper
+    mapper.Update()
+    drawn = mapper.GetDataSetInput() if hasattr(mapper, "GetDataSetInput") else mapper.GetInputAsDataSet()
+    alpha = np.asarray(pv.wrap(drawn).point_data["colors"])[:, 3]
+    _starts, chain_indices = scene._chain_lookup[1]
+    assert (alpha[chain_indices == 0] == 0).all()
+    assert (alpha[chain_indices == 1] == 255).all()
+
+
 def test_set_mode_reapplies_the_active_mask_after_rebuild(tmp_path):
     scene = Scene(_plotter())
     layer = Layer(layer_id=1, name="A", source_id="mem:a")
