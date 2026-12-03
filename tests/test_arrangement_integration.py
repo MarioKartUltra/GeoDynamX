@@ -51,7 +51,8 @@ from tests.test_arrangement_resolve import _geo_field
 from tests.test_arrangement_scene import _make_chain, _plotter, _result
 from tests.test_shell_window import _stub_stack
 
-pytestmark = pytest.mark.pyvista      # a pyvista scene: the allowed-to-fail CI job only
+# a pyvista scene: the allowed-to-fail CI job only; the scene holds what was sent to the Map
+pytestmark = [pytest.mark.pyvista, pytest.mark.usefixtures("everything_sent_to_map")]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -751,6 +752,8 @@ def test_end_to_end_sweep_two_fields_compute_flip_mask_pick_group_commit_save_lo
     bg = win.project.add_layer("bg", bg_src.source_id, active.chain)
     win.add_layer_row(bg, bg_field)
     assert win.layer is active                          # adding a row never re-selects
+    for layer in (active, bg):                          # Show maxima lines: off until asked for,
+        layer.tags["ui.show_trails"] = "True"           # and this sweep masks, picks and groups them
 
     # -- Tab: flip in; the offscreen segfault guard means activate() never builds a real Scene
     # (tests/test_arrangement_flip.py) -- substitute one directly, the established pattern
@@ -857,6 +860,10 @@ def test_real_app_smoke_never_flipped_path_still_renders(tmp_path):
     real ``cocoa`` QPA platform, which this offscreen-mandated harness cannot run at all (the
     segfault guard, ``tests/test_arrangement_flip.py``). That check needs a real launch.
     """
+    if os.name == "nt":
+        pytest.skip("the launcher is a shell script")
+    if not (REPO_ROOT / "docs" / "demo" / "dem_crop.npz").is_file():
+        pytest.skip("the demo raster is not in this checkout")
     out_png = tmp_path / "arr_smoke.png"
     settings_path = tmp_path / "settings.json"
     env = dict(os.environ)

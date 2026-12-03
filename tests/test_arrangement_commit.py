@@ -248,8 +248,11 @@ def test_resolve_paints_copies_leaving_cached_originals_untouched(qtbot, win):
 
 
 def test_canvas_shows_group_colors_after_commit(qtbot, win):
+    """The commit lands while the 3-D view is the one on screen, where the hidden canvas is left
+    undrawn; the flip back draws it from the same result, the group's colour included."""
     layer = win.layer
-    _commit(win, layer.layer_id, "fault_a", [0, 1])              # -> _reresolve() -> canvas paint
+    _commit(win, layer.layer_id, "fault_a", [0, 1])              # -> _reresolve(), canvas hidden
+    win._toggle_center_view()                                    # back to the canvas
 
     color = tuple(GROUP_COLORS[0])
     item = win.canvas._group_items[color]

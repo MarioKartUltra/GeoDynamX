@@ -184,8 +184,9 @@ def test_arrangement_scene_accepts_empty_chains(mz_result, tmp_path):
     (e.g. an unconditional `np.concatenate` over an empty list) would instead be CAUGHT by
     `_rebuild`'s per-layer try/except and demote this layer to an "error:<msg>" legend line, not
     raise through to this test -- so the falsifiable checks are that the layer landed exactly the
-    raster + extrema actors this bundle should produce, with NO chains actor and NO legend line,
-    not merely that `set_layers` returned.
+    actors this bundle should produce (the raster, the finest scale's isolated extrema as dots and
+    its chains joined as polylines), with NO maxima-lines actor and NO legend line, not merely
+    that `set_layers` returned.
     """
     pv = pytest.importorskip("pyvista", reason="pyvista not installed")
     pytest.importorskip("rasterio", reason="rasterio not installed (needed by the geo fixture)")
@@ -208,6 +209,6 @@ def test_arrangement_scene_accepts_empty_chains(mz_result, tmp_path):
 
     assert pruned == []                                         # nothing stale on a fresh Scene
     assert scene.legend_lines == []                             # never demoted to an error line
-    assert scene._layer_actors[1] == ["layer-1-raster", "layer-1-extrema"]
+    assert scene._layer_actors[1] == ["layer-1-raster", "layer-1-extrema", "layer-1-hlines"]
     assert 1 not in scene._chain_lookup                         # chains == [] drew no chains actor
-    assert scene.actor_count() == 2
+    assert scene.actor_count() == 3

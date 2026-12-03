@@ -204,7 +204,10 @@ def test_no_georeference_entry_gets_zero_geometry_and_a_legend_line():
     assert "no georeference" in scene.legend_lines[0]
 
 
-def test_computing_and_error_entries_are_legend_only_never_geometry(tmp_path):
+def test_computing_and_error_entries_drape_their_raster_and_keep_their_legend_line(tmp_path):
+    """A layer with a field shows its raster before any result exists: the drape needs only the
+    field. Its legend line still states that it is computing, or the compute's error; no chains
+    or extrema are drawn for it."""
     scene = Scene(_plotter())
     ok_layer = Layer(layer_id=1, name="OK", source_id="mem:ok")
     computing_layer = Layer(layer_id=2, name="Computing", source_id="mem:c")
@@ -217,8 +220,9 @@ def test_computing_and_error_entries_are_legend_only_never_geometry(tmp_path):
         {"layer": error_layer, "field": ok_field, "result": None, "status": "error:bad params"},
     ])
 
-    assert scene.actor_count() == 1
-    assert scene._layer_actors == {1: ["layer-1-raster"]}
+    assert scene.actor_count() == 3
+    assert scene._layer_actors == {1: ["layer-1-raster"], 2: ["layer-2-raster"],
+                                   3: ["layer-3-raster"]}
     assert len(scene.legend_lines) == 2
     computing_line = next(l for l in scene.legend_lines if "Computing" in l)
     error_line = next(l for l in scene.legend_lines if "Errored" in l)
@@ -1942,7 +1946,11 @@ def test_set_previews_drapes_each_field_and_an_empty_list_clears_them():
     scene = Scene(p)
     scene.set_previews([("a", _preview_field("a", 119, -21)), ("b", _preview_field("b", 120, -21))])
     assert len(_preview_actors(p)) == 2
-    ds = p.renderer.actors[_preview_actors(p)[0]].mapper.dataset
+    # pyvista's mapper keeps its mesh by a weak reference and the scene keeps no preview mesh, so
+    # the first preview's is gone: bring the mapper's input up to date and read what it draws.
+    mapper = p.renderer.actors[_preview_actors(p)[0]].mapper
+    mapper.Update()
+    ds = mapper.dataset
     assert ds.n_points == 256 and "value" in ds.point_data
     scene.set_previews([])
     assert _preview_actors(p) == []
@@ -2174,14 +2182,20 @@ def test_geo_dataset_swap_refits_to_the_new_data_but_adding_a_layer_keeps_the_ca
 def test_reference_layer_rides_a_3d_surface_instead_of_sitting_under_it():
     scene = Scene(_plotter())
     scene.set_frame_mode(True)
-    field = RasterField._from_bare_array(np.full((8, 8), 100.0), "s", frame=LocalFrame(units="px"), name="s")
+    # A plateau 50 above a plain. The surface is drawn from its own base level, the plain at
+    # height 0, so a ring on the plateau has to stand where the plateau is drawn.
+    vals = np.full((8, 8), 100.0)
+    vals[2:6, 2:6] = 150.0
+    field = RasterField._from_bare_array(vals, "s", frame=LocalFrame(units="px"), name="s")
     scene.set_layers([{"layer": Layer(layer_id=1, name="S", source_id="mem:s"), "field": field,
                        "result": None, "status": "ok", "surface": (True, False)}])
     ring = np.array([[2.0, 2.0], [5.0, 2.0], [5.0, 5.0], [2.0, 2.0]])
     scene.set_reference_layers([{"ref_id": "r", "name": "r", "kind": "polygon", "color": "#ff8800",
                                  "visible": True, "lonlat": [], "native": [[ring]], "pixels": [[ring]]}])
     z = scene._plotter.renderer.actors[f"{_REFERENCE_PREFIX}r"].GetMapper().GetInput().points[:, 2]
-    assert z.min() >= 100.0                                        # on the surface, plus the lift
+    top = float(scene._raster_grids[1]["grid"].points[:, 2].max())  # the plateau as drawn
+    assert top == pytest.approx(50.0)
+    assert top <= z.min() and z.max() < top + 1.0                  # on the plateau, plus the lift
 
 
 def test_reference_layer_without_pixels_or_on_a_flat_raster_keeps_the_plain_lift():
