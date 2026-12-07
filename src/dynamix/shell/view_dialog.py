@@ -74,7 +74,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from dynamix.core.projection import MODES
 from dynamix.model.param import Param, ParamKind
@@ -184,6 +184,9 @@ class ViewDialog(QtWidgets.QDialog):
     (frame readout + Graticule checkbox), Display (vertical exaggeration + background swatch).
     ``view`` is a real :class:`~dynamix.shell.arrangement.view.ArrangementView` in the live app --
     every call this dialog makes on it is already guarded there (see the module docstring)."""
+
+    #: Background… picked a colour: the window gives it to every view.
+    backgroundPicked = QtCore.Signal(str)
 
     def __init__(self, view, parent=None):
         super().__init__(parent)
@@ -421,6 +424,7 @@ class ViewDialog(QtWidgets.QDialog):
         self._update_background_swatch()
         self._view.set_background(picked)
         update_settings(view_options=dict(self._opts))
+        self.backgroundPicked.emit(picked)
 
     def show_background(self, colour: str) -> None:
         """The background the scene was given from outside the dialog (a theme pick): the

@@ -143,6 +143,7 @@ from dynamix.shell.settings import (Settings, devices_dir, load_settings, racks_
                                     themes_dir,
                                     start_path, update_settings)
 from dynamix.shell.theme import Theme, apply_theme, bundled_themes
+from dynamix.shell.theme import current as current_theme
 from dynamix.shell.skeleton_dialog import SkeletonDialog
 from dynamix.shell.surface_dialog import SurfaceDialog
 from dynamix.shell.topology_panel import TopologyPanel
@@ -1526,6 +1527,9 @@ class MainWindow(QtWidgets.QMainWindow):
         panel_column.addWidget(self.roi_tool_button)
         panel_column.addWidget(self.roi_panel)
         self.canvas = Canvas()
+        kept = self._views_background()              # the background picked for every view, if any
+        if kept is not None:
+            self.canvas.setBackground(kept)
         # The wavelet bar's remembered place on this view, and the drag that moves it.
         bars = load_settings().view_options.get("wavelet_bar") or {}
         if isinstance(bars, dict) and isinstance(bars.get("raster"), list) \
@@ -6246,11 +6250,36 @@ both ``Canvas`` signals report the
         self.canvas.apply_theme_roles()
         if self.map_view is not None:
             self.map_view.apply_theme_roles()
-        update_settings(view_options={**load_settings().view_options, "background": theme.surround})
+        self._set_views_background(theme.surround)
+
+    def _views_background(self) -> "str | None":
+        """The background kept for the views, None while none was ever picked."""
+        raw = load_settings().view_options.get("background")
+        return raw if isinstance(raw, str) and _HEX_RE.match(raw) else None
+
+    def _set_views_background(self, colour: str) -> None:
+        """One background behind the data on every view: the Raster canvas, the Map once it is
+        built and the Vector scene, kept with the view options for the next start and for the
+        View… dialog's swatch."""
+        update_settings(view_options={**load_settings().view_options, "background": colour})
+        self.canvas.setBackground(colour)
+        if self.map_view is not None:
+            self.map_view.plot.setBackground(colour)
         if self._arrangement is not None:
-            self._arrangement.set_background(theme.surround)
+            self._arrangement.set_background(colour)
         if self._view_dialog is not None:
-            self._view_dialog.show_background(theme.surround)
+            self._view_dialog.show_background(colour)
+
+    def _pick_background(self, initial: str) -> "str | None":
+        """The one seam to the platform's colour picker (tests replace it)."""
+        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(initial), self, "Background")
+        return color.name() if color.isValid() else None
+
+    def _on_background_requested(self) -> None:
+        """Settings ▸ Background…: one colour behind the data on every view."""
+        picked = self._pick_background(self._views_background() or current_theme().surround)
+        if picked is not None:
+            self._set_views_background(picked)
 
     def _on_theme_file_changed(self, path: str) -> None:
         """The watched theme file changed: re-apply it (a file that no longer validates is
@@ -8873,7 +8902,7 @@ both ``Canvas`` signals report the
                                "colors": {k: style[k] for k in ("color_hchain", "color_hchain_neg",
                                                                 "color_vtrail", "color_extrema", "color_arrows",
                                                                 "color_points")}},
-                  "theme": load_settings().theme}
+                  "theme": load_settings().theme, "background": self._views_background()}
         return self._figure_written(path, figure)
 
     def _export_window_figure(self, path, scale: int, window) -> str:
@@ -8893,7 +8922,7 @@ both ``Canvas`` signals report the
             return (f"figure exported — {path} · no provenance record: the window was opened on another "
                     "layer; select it and export again")
         figure = {**window.figure_record(), "scale": int(scale), "size_px": [image.width(), image.height()],
-                  "theme": load_settings().theme}
+                  "theme": load_settings().theme, "background": self._views_background()}
         return self._figure_written(path, figure)
 
     def _figure_written(self, path, figure: dict) -> str:
@@ -11245,6 +11274,9 @@ both ``Canvas`` signals report the
 
             self.map_view = MapView(self)
             self._center_stack.addWidget(self.map_view)
+            kept = self._views_background()
+            if kept is not None:
+                self.map_view.plot.setBackground(kept)
             self.map_view.set_map_crs(self.project.map_crs)
             options = load_settings().view_options
             bars = options.get("wavelet_bar") or {}
@@ -12488,6 +12520,7 @@ both ``Canvas`` signals report the
         flip both stay usable at once, per the design."""
         if self._view_dialog is None:
             self._view_dialog = ViewDialog(self._arrangement, self)
+            self._view_dialog.backgroundPicked.connect(self._set_views_background)
         # The dialog may be built lazily while showing
         # a DIFFERENT view than whichever is current by the time a later click reopens it (raster
         # has no "View…" button at all, but geo<->vector can still flip while the dialog stays
@@ -12817,6 +12850,11 @@ both ``Canvas`` signals report the
         self._theme_watcher.fileChanged.connect(self._on_theme_file_changed)
         self._theme_menu.aboutToShow.connect(self._rebuild_theme_menu)
         self._rebuild_theme_menu()
+        self._background_action = menu.addAction("Background…")
+        self._background_action.setData("settings.background")
+        self._background_action.setToolTip("One colour behind the data on the Raster tab, the Map and the Vector "
+                                           "view; a theme pick sets it to the theme's own")
+        self._background_action.triggered.connect(lambda _checked=False: self._on_background_requested())
         # The theme the settings name is watched from the first start, so the designer's edits
         # reload without a pick first (a pick swaps the watched file).
         named = self._theme_files().get(load_settings().theme)
