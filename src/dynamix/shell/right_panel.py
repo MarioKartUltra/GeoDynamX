@@ -174,6 +174,8 @@ class RightPanel(QtWidgets.QScrollArea):
     #: "Slice…" clicked -- main_window opens the LevelsDialog over the DISPLAYED raster's
     #: values (only it knows whether that is the field or a holder_map h-map right now).
     levelsDialogRequested = QtCore.Signal()
+    #: "Extrema…" clicked: the main window opens the one control of the layer's maxima.
+    extremaWindowRequested = QtCore.Signal()
     #: "Edit ramp…": open the colour-ramp editor on the layer's colormap.
     rampEditorRequested = QtCore.Signal()
     #: "Reconstruct…" clicked -- main_window opens the BandDialog over the result's h-map
@@ -321,6 +323,7 @@ class RightPanel(QtWidgets.QScrollArea):
                 column.addWidget(self.colorbar_check)
                 self._relevant_items["colorbar"] = self.colorbar_check
         self._relevant_items["reconstruct"] = self.band_button
+        self._relevant_items["extrema"] = self.extrema_button
         for key, button in self._swatch_buttons.items():
             self._relevant_items[f"swatch:{key}"] = button
         self.trails_check = QtWidgets.QCheckBox("Show maxima lines")
@@ -476,6 +479,11 @@ class RightPanel(QtWidgets.QScrollArea):
                                      "displayed values (ENVI density slice — display only)")
         self.slice_button.clicked.connect(self.levelsDialogRequested.emit)
         levels_row.addWidget(self.slice_button)
+        self.extrema_button = QtWidgets.QPushButton("Extrema…")
+        self.extrema_button.setToolTip("How this layer's maxima are drawn on every view: a single colour or a "
+                                       "ramp, the arrows, the isolated maxima, the maxima lines")
+        self.extrema_button.clicked.connect(self.extremaWindowRequested.emit)
+        levels_row.addWidget(self.extrema_button)
         self.band_button = QtWidgets.QPushButton("Reconstruct…")
         self.band_button.setToolTip("Pick an h band on the exponent histogram and reconstruct "
                                     "from it (band_recon — analysis, separate from coloring)")

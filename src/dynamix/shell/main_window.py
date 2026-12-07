@@ -1156,6 +1156,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._holder_raster_ref: "tuple | None" = None
         self._styled_owner = None            # the layer whose raster colours the canvas wears
         self._levels_dialog = None           # the Slice window last opened
+        self._extrema_window = None          # the one control of the maxima, once opened
         #: ``(id(h_map), note)``: what the derived raster on show is, as its row names it.
         self._shown_note: "tuple | None" = None
         #: (layer_id, field) when the active row's chain ends on a field stage (noise alone,
@@ -1597,6 +1598,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.right_panel.styleChanged.connect(self._on_display_style_changed)
         self.right_panel.surfaceDialogRequested.connect(self._on_surface_dialog_requested)
         self.right_panel.levelsDialogRequested.connect(self._on_levels_dialog_requested)
+        self.right_panel.extremaWindowRequested.connect(self._on_extrema_window_requested)
         self.right_panel.rampEditorRequested.connect(self._on_ramp_editor_requested)
         self.right_panel.bandDialogRequested.connect(self._on_band_dialog_requested)
         self._display_controls = self.right_panel._display_controls
@@ -2901,6 +2903,37 @@ off / z from this layer's own values / z from another loaded
         dialog.raise_()
         dialog.activateWindow()
 
+    def _on_extrema_window_requested(self) -> None:
+        """"Extrema…" (right panel): the one control of how the active layer's maxima are drawn.
+        Its rows file display tags through the Display section's own path, so it never touches
+        the chain; one window, following the active layer."""
+        if self._extrema_window is None:
+            from dynamix.shell.extrema_window import ExtremaWindow
+
+            self._extrema_window = ExtremaWindow(parent=self)
+            self._extrema_window.styleChanged.connect(self._on_display_style_changed)
+        self._extrema_window.show()
+        self._extrema_window.raise_()
+        self._extrema_window.activateWindow()
+        self._sync_extrema_window()
+
+    def _sync_extrema_window(self) -> None:
+        """The Extrema window shows the active layer's style and, under a ramp, the numbers of
+        the maxima on show."""
+        win = self._extrema_window
+        if win is None or not win.isVisible() or self.layer is None:
+            return
+        style = _display_style_of(self.layer)
+        win.set_style(style)
+        result = self._active_result if isinstance(self._active_result, dict) else {}
+        levels = result.get("extrema") or []
+        if style["extrema_colour"] != "ramp" or not levels:
+            return
+        from dynamix.geo.extrema_draw import maxima_scalars
+
+        idx = 0 if len(levels) == 1 else min(int(result.get("_scale_idx", 0)), len(levels) - 1)
+        win.set_scalars(maxima_scalars(result, levels[idx], idx, style["extrema_by"]))
+
     def _on_band_dialog_requested(self) -> None:
         """"Reconstruct…" (right panel) -- the h-band mask dialog over the ACTIVE result's own
         FULL h-map (holder_map's and band_recon's results both carry one, unmasked -- the
@@ -3934,6 +3967,7 @@ both ``Canvas`` signals report the
             "center_mode": diverging,
             "colormap": single, "stretch": single, "colorbar": single,
             "reconstruct": res.get("h_map") is not None,
+            "extrema": has_ext or has_chains,
             "swatches": (has_ext and not painted) or has_chains,
             "swatch:color_hchain": has_lines and not painted, "swatch:color_vtrail": has_chains,
             "swatch:color_hchain_neg": has_lines and not painted and any("sign" in e for e in ext),
@@ -3960,6 +3994,7 @@ both ``Canvas`` signals report the
             "Layers": stacked,
         })
         self._sync_colorbar()
+        self._sync_extrema_window()
 
     def _refresh_anisotropy(self) -> None:
         """Enable the Anisotropy button for a result with per-scale maxima, and feed an OPEN
