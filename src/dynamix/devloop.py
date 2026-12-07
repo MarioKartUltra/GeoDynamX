@@ -102,7 +102,7 @@ _MODULE_ORDER = (
     "transect_panel", "profile_dialog", "spectra_board", "skeleton_dialog", "multifractal_window",
     "spectrum_window", "structure_functions_window", "log_cumulants_window", "large_deviations_window", "generalized_spectrum_window",
     "grand_canonical_window", "consistency_window", "spectra_window", "microcanonical_window",
-    "anisotropy_window", "figure_data", "slope_plot", "directional_figures", "directional_scaling_window", "curve_window", "surface_dialog", "levels_dialog", "ramp_editor", "components_window",
+    "anisotropy_window", "figure_data", "slope_plot", "directional_figures", "directional_scaling_window", "curve_window", "surface_dialog", "levels_dialog", "extrema_window", "ramp_editor", "components_window",
     "inpaint_window", "npoint_window", "recurrence_window", "graph_window", "bus_dialog", "sends_dialog", "fork_dialog", "sample_dialog", "import_dialog", "main_window",
 )
 
@@ -235,13 +235,14 @@ _DEPENDS_ON = {
     "surface_dialog": (),
     # The density-slice editor -- imports theme (canvas.py precedent) + core.stretch.
     "levels_dialog": ("theme", "window_fit", "canvas", ),
+    "extrema_window": ("theme", "levels_dialog", "right_panel"),
     "ramp_editor": ("ramps", "canvas", ),
     # "inspector" joins the list because main_window.py now imports
     # InspectorWindow at module level (it opens/closes them and fans ``resolved`` out to them).
     # Purely additive -- nothing dropped, nothing reordered, and "inspector" already sits earlier
     # in _MODULE_ORDER -- and FORCED by test_shell_boundaries.py's AST import-coverage guard,
     # which reads a missing edge as the stale-dependency bug it exists to catch.
-    "main_window": ("cache_inspector", "session_timing", "theme", "shared_range", "docks", "commands", "controller", "gc_guard", "canvas", "chain_strip", "workflow_zone", "roi_panel", "right_panel", "layer_panel", "transport", "worker", "opening", "point_import", "units", "settings", "browser", "knobs", "knob_widgets", "arrangement_facade", "arrangement", "view_dialog", "topology_panel", "skeleton_dialog", "transect_panel", "profile_dialog", "multifractal_window", "spectrum_window", "spectra_window", "microcanonical_window", "structure_functions_window", "log_cumulants_window", "large_deviations_window", "generalized_spectrum_window", "grand_canonical_window", "consistency_window", "surface_dialog", "levels_dialog", "ramp_editor", "ramps", "inspector", "rack_editor", "anisotropy_window", "figure_data", "slope_plot", "directional_figures", "directional_scaling_window", "curve_window", "bus_dialog", "components_window", "fork_dialog", "sample_dialog", "import_dialog", "inpaint_window", "npoint_window", "recurrence_window", "graph_window", "layers_panel", "map_view", "sends_dialog", "wavelet_bar", "colorbar", "figure_export", "spectra_board", ),
+    "main_window": ("cache_inspector", "session_timing", "theme", "shared_range", "docks", "commands", "controller", "gc_guard", "canvas", "chain_strip", "workflow_zone", "roi_panel", "right_panel", "layer_panel", "transport", "worker", "opening", "point_import", "units", "settings", "browser", "knobs", "knob_widgets", "arrangement_facade", "arrangement", "view_dialog", "topology_panel", "skeleton_dialog", "transect_panel", "profile_dialog", "multifractal_window", "spectrum_window", "spectra_window", "microcanonical_window", "structure_functions_window", "log_cumulants_window", "large_deviations_window", "generalized_spectrum_window", "grand_canonical_window", "consistency_window", "surface_dialog", "levels_dialog", "extrema_window", "ramp_editor", "ramps", "inspector", "rack_editor", "anisotropy_window", "figure_data", "slope_plot", "directional_figures", "directional_scaling_window", "curve_window", "bus_dialog", "components_window", "fork_dialog", "sample_dialog", "import_dialog", "inpaint_window", "npoint_window", "recurrence_window", "graph_window", "layers_panel", "map_view", "sends_dialog", "wavelet_bar", "colorbar", "figure_export", "spectra_board", ),
 }
 
 USAGE = "python -m dynamix.devloop [field.npz] [--ipython]"

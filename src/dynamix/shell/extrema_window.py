@@ -18,7 +18,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from dynamix.shell.levels_dialog import _HistogramDialog
 from dynamix.shell.right_panel import _make_cmap_combo
-from dynamix.shell.theme import current
+from dynamix.shell.theme import contrast, current
 
 __all__ = ["ExtremaWindow"]
 
@@ -149,14 +149,15 @@ class ExtremaWindow(_HistogramDialog):
         return color.name() if color.isValid() else None
 
     def _on_swatch(self, key: str) -> None:
-        chosen = self._pick_color(self._colors.get(key, "#ffffff"))
+        chosen = self._pick_color(self._colors.get(key, current().ink))
         if chosen is not None:
             self._paint_swatch(key, chosen)
             self.styleChanged.emit(key, chosen)
 
     def _paint_swatch(self, key: str, colour: str) -> None:
         self._colors[key] = colour
-        ink = "#000000" if QtGui.QColor(colour).lightness() > 140 else "#ffffff"
+        t = current()                           # the label in whichever of the theme's two tones reads on it
+        ink = t.ink if contrast(colour, t.ink) >= contrast(colour, t.ground) else t.ground
         self.swatches[key].setStyleSheet(f"background-color: {colour}; color: {ink}")
 
     def _on_colour(self, _index: int = 0, emit: bool = True) -> None:
