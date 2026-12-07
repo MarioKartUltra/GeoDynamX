@@ -172,6 +172,34 @@ def line_values_on_maxima(lines, values, scale_idx: int, ext: dict) -> np.ndarra
     return out
 
 
+#: What a ramp over the maxima can run over (:func:`maxima_scalars`).
+EXTREMA_BY = ("modulus", "h", "sign", "weight", "score")
+
+
+def maxima_scalars(result: dict, ext: dict, scale_idx: int, by: str, line_values=None) -> np.ndarray:
+    """One number per maximum of ``ext``, the extrema layer ``scale_idx`` of ``result``, for a
+    ramp to run over, NaN where the maximum has none: ``modulus`` the log2 of its modulus;
+    ``sign`` the sign the WTMM's Sign knob gave it; ``h`` the exponent of its chain's maxima line
+    (the least-squares slope of log2 M on log2 a along the line); ``weight`` and ``score`` the
+    number ``line_values`` holds for that line, one per maxima line of the result."""
+    if by not in EXTREMA_BY:
+        raise ValueError(f"by must be one of {EXTREMA_BY}; got {by!r}")
+    n = len(ext["x"])
+    if by == "modulus":
+        mod = np.abs(np.asarray(ext.get("mod", np.full(n, np.nan)), dtype=np.float64))
+        return np.log2(np.where(mod > 0, mod, np.nan))
+    if by == "sign":
+        return np.asarray(ext["sign"], dtype=np.float64) if "sign" in ext else np.full(n, np.nan)
+    lines = result.get("chains") or []
+    if by == "h":
+        from dynamix.core.chain_stats import stats_for
+
+        line_values = stats_for(lines, "ols") if len(lines) else None
+    if line_values is None or len(line_values) != len(lines):
+        return np.full(n, np.nan)
+    return line_values_on_maxima(lines, line_values, line_scale(result, scale_idx), ext)
+
+
 def ramp_rgb(scalars, lut, limits=None) -> tuple:
     """``(rgb, finite)``: the finite ``scalars`` through the colour table ``lut`` between
     ``limits`` (their 2nd and 98th percentile when None), clipped at both ends."""
@@ -191,17 +219,17 @@ def maxima_rgb(ext: dict, lines, scale_idx: int, *, colour, negative=None, lut=N
                limits=None, shown=None) -> np.ndarray:
     """Every view's colour of each maximum of ``ext`` (of the ``shown`` ones under a mask),
     ``(n, 3)`` uint8: the single ``colour``, with ``negative`` where the maximum's sign is
-    negative; or, given a table ``lut`` and one number per maximum ``scalars``, the ramp over
-    them, a maximum without a number keeping the single colour; then a group's colour over its
-    chain (:func:`paint_rgb`)."""
+    negative; given a table ``lut`` and one number per maximum ``scalars``, the ramp over them
+    where a maximum has a number, its limits those of every maximum of the scale whatever is
+    shown; then a group's colour over its chain (:func:`paint_rgb`)."""
     keep = np.ones(len(ext["x"]), dtype=bool) if shown is None else np.asarray(shown, dtype=bool)
     rgb = np.empty((int(keep.sum()), 3), dtype=np.uint8)
     rgb[:] = colour
-    if lut is not None and scalars is not None:
-        ramp, finite = ramp_rgb(np.asarray(scalars, dtype=np.float64)[keep], lut, limits)
-        rgb[finite] = ramp[finite]
-    elif negative is not None and "sign" in ext:
+    if negative is not None and "sign" in ext:
         rgb[np.asarray(ext["sign"])[keep] < 0] = negative
+    if lut is not None and scalars is not None:
+        ramp, finite = ramp_rgb(scalars, lut, limits)
+        rgb[finite[keep]] = ramp[keep & finite]
     return paint_rgb(rgb, lines, scale_idx, np.asarray(ext["x"])[keep], np.asarray(ext["y"])[keep], ext=ext)
 
 

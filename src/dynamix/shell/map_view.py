@@ -21,7 +21,7 @@ from dynamix.geo.placement import (field_crs, image_rows, image_transform, place
 from dynamix.shell.units import _SI, _SI_NAME, in_units
 from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR,
                                   HCHAIN_NEG_COLOR, _arrow_segments,
-                                  hline_polylines, lod_stride, nice_round_scalebar)
+                                  hline_polylines, lod_stride, nice_round_scalebar, ramp_table)
 from dynamix.shell.theme import current
 
 #: Overlay palette of the map view: a derived dataset's outline and a reference layer's lines say
@@ -554,23 +554,31 @@ class MapView(QtWidgets.QWidget):
             self._vectors[row_id] = items
         return items
 
-    def _maxima_rgb(self, ext, mod, shown, style) -> np.ndarray:
-        """Each shown maximum's own colour, ``(n, 3)`` uint8, under ``extrema_style["colour"]``;
-        the groups go over it in :func:`~dynamix.geo.extrema_draw.paint_rgb`."""
-        from dynamix.geo.extrema_draw import colour_index, modulus_scalars
+    def _maxima_rgb(self, result, ext, s, shown, style) -> np.ndarray:
+        """Each shown maximum's colour, ``(n, 3)`` uint8: the layer's through the one painter
+        (:func:`~dynamix.geo.extrema_draw.maxima_rgb`: its single and negative colours or its
+        ramp, a group over either). ``extrema_style["colour"]`` can ask for white or a viridis
+        ramp of the modulus under the groups instead."""
+        from dynamix.geo.extrema_draw import (colour_index, line_scale, maxima_rgb, maxima_scalars,
+                                              modulus_scalars, paint_rgb)
 
-        st, n = self.extrema_style, len(mod)
-        if st["colour"] == "flat":
-            return np.full((n, 3), 255, dtype=np.uint8)
+        st, lines, k = self.extrema_style, result.get("chains"), line_scale(result, s)
         if st["colour"] == "layer":
-            rgb = np.empty((n, 3), dtype=np.uint8)
-            rgb[:] = pg.mkColor(style.get("color_extrema", EXTREMA_COLOR)).getRgb()[:3]
-            if "sign" in ext:
-                rgb[np.asarray(ext["sign"])[shown] < 0] = pg.mkColor(
-                    style.get("color_hchain_neg", HCHAIN_NEG_COLOR)).getRgb()[:3]
-            return rgb
-        lut = pg.colormap.get("viridis").getLookupTable(nPts=256)[:, :3]
-        return np.asarray(lut, dtype=np.uint8)[colour_index(modulus_scalars(mod, st["mode"], st["q"]))]
+            lut = scalars = None
+            if style.get("extrema_colour") == "ramp":
+                lut = ramp_table(style.get("extrema_ramp", "viridis"))
+                scalars = maxima_scalars(result, ext, s, style.get("extrema_by", "modulus"))
+            return maxima_rgb(
+                ext, lines, k, colour=pg.mkColor(style.get("color_extrema", EXTREMA_COLOR)).getRgb()[:3],
+                negative=pg.mkColor(style.get("color_hchain_neg", HCHAIN_NEG_COLOR)).getRgb()[:3],
+                lut=lut, scalars=scalars, limits=style.get("extrema_range"), shown=shown)
+        if st["colour"] == "flat":
+            base = np.full((int(shown.sum()), 3), 255, dtype=np.uint8)
+        else:
+            mod = np.asarray(ext.get("mod", np.ones(len(shown))))[shown]
+            lut = pg.colormap.get("viridis").getLookupTable(nPts=256)[:, :3]
+            base = np.asarray(lut, dtype=np.uint8)[colour_index(modulus_scalars(mod, st["mode"], st["q"]))]
+        return paint_rgb(base, lines, k, np.asarray(ext["x"])[shown], np.asarray(ext["y"])[shown], ext=ext)
 
     @staticmethod
     def _extrema_image(rgb, cols, rows, nx, ny) -> np.ndarray:
@@ -718,8 +726,7 @@ class MapView(QtWidgets.QWidget):
         its chain, and arrows along the argument at the WTMMM, at every maximum or nowhere by
         the layer's arrow mode. ``extrema_style`` can ask for a modulus ramp and xsmurf's tick
         from every maximum instead."""
-        from dynamix.geo.extrema_draw import (block_positions, line_scale, paint_rgb, tick_ends,
-                                              to_axes)
+        from dynamix.geo.extrema_draw import block_positions, tick_ends, to_axes
 
         result, s = content.result, content.scale_idx
         levels = result.get("extrema") or []
@@ -747,9 +754,7 @@ class MapView(QtWidgets.QWidget):
         cols, rows = cols[shown], rows[shown]
         x_axis, y_axis = self._grid(content)
         bx, by = self._to_map(content.grid_field, *to_axes(cols, rows, x_axis, y_axis), matrix)
-        mod = np.asarray(ext.get("mod", np.ones(len(shown))))[shown]
-        rgb = paint_rgb(self._maxima_rgb(ext, mod, shown, style), result.get("chains"),
-                        line_scale(result, s), cols, rows, ext=ext)
+        rgb = self._maxima_rgb(result, ext, s, shown, style)
         # On its own grid in the map's CRS the maxima are one image, a pixel per maximum, as
         # the Raster tab draws them: a single texture to pan. Subpixel placement, or a grid
         # the Map reprojects, keeps one square per maximum.
@@ -775,6 +780,7 @@ class MapView(QtWidgets.QWidget):
             blocks.setData(x=bx, y=by, symbol="s", size=pixel, pxMode=False, pen=None,
                            brush=brushes)
         if st["ticks"] and "arg" in ext and len(cols):
+            mod = np.asarray(ext.get("mod", np.ones(len(shown))))[shown]
             c1, r1 = tick_ends(cols, rows, np.asarray(ext["arg"])[shown], mod,
                                float(np.max(np.abs(mod))))
             ex, ey = self._to_map(content.grid_field, *to_axes(c1, r1, x_axis, y_axis), matrix)

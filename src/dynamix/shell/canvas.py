@@ -223,6 +223,15 @@ def _resolve_cmap(name):
             return None
 
 
+def ramp_table(name) -> "np.ndarray | None":
+    """The 256 colours of the ramp ``name`` as ``(256, 3)`` uint8, None for a name no registry
+    knows: the table the maxima are painted through under a ramp, on every view."""
+    cmap = _resolve_cmap(name)
+    if cmap is None:
+        return None
+    return np.asarray(cmap.getLookupTable(0.0, 1.0, 256), dtype=np.uint8)[:, :3]
+
+
 def roi_from_corners(p0, p1, shape) -> tuple[int, int, int, int]:
     """Two dragged corners in DATA space -> ``(row, col, h, w)`` in IMAGE pixels, clamped.
 
@@ -1029,6 +1038,9 @@ class Canvas(pg.GraphicsLayoutWidget):
         self._color_extrema = tuple(EXTREMA_COLOR)
         self._color_hchain_neg = HCHAIN_NEG_COLOR
         self._maxima_masks = None          # the last result's maxima, for a repaint
+        self._maxima_source = None         # (result, extrema, scale index) behind those masks
+        self._extrema_ramp = None          # (by, ramp, limits) while the maxima take a ramp
+        self._line_values = None           # a number per maxima line, for a ramp by weight or score
 
         # The point-layer scatter overlay -- one array-fed ScatterPlotItem, shown only
         # when the raster currently displayed IS the bound target of a point layer's own
@@ -1988,10 +2000,13 @@ a bounded gather of at most :attr:`draw_cap` chains per
 
     def _paint_maxima_rasters(self) -> None:
         """The two maxima rasters from the last result's masks, in the extrema colour; the
-        on-line pixels whose maximum the Sign knob marked negative in the negative colour."""
+        on-line pixels whose maximum the Sign knob marked negative in the negative colour; under
+        a ramp (:meth:`set_extrema_ramp`) each maximum that has a number in its colour of the
+        ramp; a group's colour over all of it."""
         if self._maxima_masks is None:
             return
         (ny_r, nx_r), on, isolated, rect, on_sign = self._maxima_masks
+        ramp_flat, ramp_colour = self._ramp_pixels(ny_r, nx_r)
         # Each pixel's four bytes written as one uint32 at its flat position: a tenth of the time
         # of a two-index scatter of a four-byte colour on a dense finest scale.
         colour = np.array([*self._color_extrema, 255], dtype=np.ubyte).view(np.uint32)[0]
@@ -2003,6 +2018,9 @@ a bounded gather of at most :attr:`draw_cap` chains per
             pixels[flat] = colour
             if sign is not None:
                 pixels[flat[sign < 0]] = neg_colour
+            if ramp_flat.size:
+                hit = pixels[ramp_flat] != 0       # under a ramp, the maxima the base coat painted
+                pixels[ramp_flat[hit]] = ramp_colour[hit]
             if item is self.extrema_raster_item:
                 # the groups' colours on the chains' pixels the base coat already painted (a pixel a
                 # filter dropped stays unpainted)
@@ -2012,6 +2030,34 @@ a bounded gather of at most :attr:`draw_cap` chains per
             item.setImage(rgba.transpose(1, 0, 2), autoLevels=False)
             item.setRect(rect)
         self._apply_maxima_visibility()
+
+    def _ramp_pixels(self, ny: int, nx: int) -> tuple:
+        """``(flat pixel positions, packed colours)`` of the maxima of the result on show that have
+        a number under the ramp (:meth:`set_extrema_ramp`); empty with no ramp."""
+        none = np.empty(0, dtype=np.int64), np.empty(0, dtype=np.uint32)
+        if self._extrema_ramp is None or self._maxima_source is None:
+            return none
+        from dynamix.geo.extrema_draw import maxima_scalars, ramp_rgb
+
+        by, ramp, limits = self._extrema_ramp
+        table = ramp_table(ramp)
+        if table is None:
+            return none
+        result, ext, scale_idx = self._maxima_source
+        rgb, finite = ramp_rgb(maxima_scalars(result, ext, scale_idx, by, self._line_values), table, limits)
+        ex, ey = np.asarray(ext["x"], dtype=np.int64), np.asarray(ext["y"], dtype=np.int64)
+        ok = finite & (ex >= 0) & (ex < nx) & (ey >= 0) & (ey < ny)
+        rgba = np.full((int(ok.sum()), 4), 255, dtype=np.ubyte)
+        rgba[:, :3] = rgb[ok]
+        return ey[ok] * nx + ex[ok], rgba.view(np.uint32).reshape(-1)
+
+    def set_extrema_ramp(self, by: "str | None", ramp: str = "viridis", limits=None) -> None:
+        """The maxima through the colour ramp ``ramp`` over the number ``by`` names
+        (:func:`dynamix.geo.extrema_draw.maxima_scalars`), between ``limits`` or the 2nd and 98th
+        percentile of the scale on show; ``by`` None returns them to the single colour. A maximum
+        without a number keeps the single colour, and a group's colour stays over either."""
+        self._extrema_ramp = None if by is None else (by, ramp, limits)
+        self._paint_maxima_rasters()
 
     def set_points_style(self, color: str, size: float) -> None:
         """Per-layer point-overlay styling (``ui.color_points``/``ui.point_size``) --
@@ -2332,6 +2378,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self.extrema_raster_item.clear()
         self.isolated_raster_item.clear()
         self._maxima_masks = None
+        self._maxima_source = None
         self._maxima_groups = []
         self.extrema_item.setData([], [])
         self.arrow_item.setData([], [])
@@ -2941,6 +2988,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
         self._maxima_masks = ((ny_r, nx_r), on, isolated,
                               QtCore.QRectF(max_col - 0.5 * px, max_row - 0.5 * py, nx_r * px, ny_r * py),
                               on_sign)
+        self._maxima_source = (result, ext, scale_idx)
         # The chains painted by group at this scale (the paper's Fig. 9c): a chain whose WTMMM lies on a
         # tagged maxima line takes the group's colour, pixel by pixel.
         self._maxima_groups = _group_pixels(result, scale_idx, ext, nx_r)

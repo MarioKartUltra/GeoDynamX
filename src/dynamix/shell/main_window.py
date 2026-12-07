@@ -73,6 +73,7 @@ from dynamix.engine.gprv_export import bundle_path, record_beside
 from dynamix.engine.resolve import (output_key, output_raster, seed_shown_level, selection_recipe,
                                     selection_steps, shown_level, step_key)
 from dynamix.roi.picture import display_stride, file_pixel_grid, native_shape
+from dynamix.geo.extrema_draw import EXTREMA_BY
 from dynamix.geo.footprints import (band_label, band_sort_key, group_key, overview_field,
                                     scan_footprints, scene_label)
 from dynamix.geo.mapping import axis_at, has_georeference
@@ -372,6 +373,16 @@ _RASTER_STYLE = ("colormap", "stretch", "stretch_pct", "center", "center_mode", 
                  "colorbar")
 
 
+def _range_of(text) -> "tuple | None":
+    """``"lo,hi"`` as two rising numbers, None for anything else: a ramp's limits, None meaning
+    the percentiles of what is on show."""
+    try:
+        lo, hi = (float(v) for v in str(text).split(","))
+    except ValueError:
+        return None
+    return (lo, hi) if hi > lo else None
+
+
 def _display_style_of(layer) -> dict:
     """The layer's stored overlay styling, defaults filled — tolerant of absent/garbled tags."""
     out = {}
@@ -396,6 +407,13 @@ def _display_style_of(layer) -> dict:
     out["show_isolated"] = tags.get("ui.show_isolated") == "True"
     raw = tags.get("ui.arrows")
     out["arrows"] = raw if raw in ("off", "wtmmm", "all") else "off"
+    # The maxima's colour: one colour (the swatches above) or a ramp over a number each carries.
+    raw = tags.get("ui.extrema_colour")
+    out["extrema_colour"] = raw if raw in ("single", "ramp") else "single"
+    raw = tags.get("ui.extrema_by")
+    out["extrema_by"] = raw if raw in EXTREMA_BY else EXTREMA_BY[0]
+    out["extrema_ramp"] = tags.get("ui.extrema_ramp") or "viridis"
+    out["extrema_range"] = _range_of(tags.get("ui.extrema_range"))
     out["hillshade"] = tags.get("ui.hillshade") == "True"
     raw = tags.get("ui.stretch")
     out["stretch"] = raw if raw in STRETCHES else "linear"
@@ -2640,6 +2658,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.canvas.set_show_trails(style["show_trails"])
             self.canvas.set_show_isolated(style["show_isolated"])
             self.canvas.set_arrow_mode(style["arrows"])
+            self.canvas.set_extrema_ramp(style["extrema_by"] if style["extrema_colour"] == "ramp" else None,
+                                         style["extrema_ramp"], style["extrema_range"])
             self.canvas.set_stretch(style["stretch"], style["stretch_pct"])
             self.canvas.set_center(style["center"], style["center_mode"])
             self.canvas.set_bands(style["bands"], style["bands_period"], style["bands_phase"],
@@ -2715,6 +2735,8 @@ class MainWindow(QtWidgets.QMainWindow):
             tags[f"ui.{name}"] = "True" if value else "False"
         else:
             tags[f"ui.{name}"] = str(value)
+        if name == "extrema_by":
+            tags.pop("ui.extrema_range", None)              # limits belong to the number they were set on
         if name == "color_vtrail" and self.layer.tags.get("ui.show_trails") != "True":
             self.layer.tags["ui.show_trails"] = "True"      # a colour for the trails asks to see them
         node = self.project.layer_stack.node(f"chn:{self.layer.layer_id}")
