@@ -48,7 +48,9 @@ mac = ["mlx>=0.20"]
 # rasterio <1.5.2: 1.5.2 ships no macOS 14 arm64 wheel, so pip builds it from source and a machine
 # without GDAL (a CI runner, a user's laptop) fails; 1.5.1 has wheels on every target. Raise the
 # ceiling when a release restores the wheel.
-io = ["rasterio>=1.4,<1.5.2", "Pillow>=10"]
+# pi-heif: the HEIC and HEIF decoder for Pillow (libheif in the wheel, decode only), with wheels on
+# macOS arm64, Windows and Linux; lazily imported when such a file is opened.
+io = ["rasterio>=1.4,<1.5.2", "Pillow>=10", "pi-heif>=1.0"]
 
 # The .gprv provenance records written beside every export (dynamix.engine.gprv_export): the gprv
 # library of GeoDynamX-Provenance, pure Python, pinned to its release tag.
@@ -86,7 +88,7 @@ dev = ["pytest>=8", "pytest-qt", "pytest-testmon>=2.2", "pytest-xdist>=3.8", "ip
 catalog = ["pyyaml>=6.0"]
 
 # GeoDynamix_Beta: everything the app needs, in one extra -- `pip install -e ".[app]"`.
-app = ["psutil>=7.0", "numba>=0.60", "scipy>=1.11", "PyWavelets>=1.8", "rasterio>=1.4,<1.5.2", "Pillow>=10", "PySide6>=6.5",
+app = ["psutil>=7.0", "numba>=0.60", "scipy>=1.11", "PyWavelets>=1.8", "rasterio>=1.4,<1.5.2", "Pillow>=10", "pi-heif>=1.0", "PySide6>=6.5",
        "pyqtgraph>=0.13", "matplotlib>=3.8", "pyvista>=0.44", "pyvistaqt>=0.11",
        "pyhdf>=0.11.6,<0.11.7; sys_platform != 'win32'",   # the hdf4 extra's pins, for its reasons
        "pyhdf>=0.11.7; sys_platform == 'win32'",

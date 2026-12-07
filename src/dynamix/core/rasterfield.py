@@ -24,7 +24,7 @@ import numpy as np
 
 from dynamix.core.frames import CoordinateFrame, LocalFrame, GeographicFrame, frame_to_meta, frame_from_meta
 
-__all__ = ["RASTERFIELD_NPZ_SCHEMA", "IMAGE_SUFFIXES", "RasterField",
+__all__ = ["RASTERFIELD_NPZ_SCHEMA", "IMAGE_SUFFIXES", "HEIF_SUFFIXES", "register_heif", "RasterField",
            "geotiff_info", "geotiff_windows"]
 
 
@@ -78,7 +78,25 @@ RASTERFIELD_NPZ_SCHEMA = "rasterfield/1"
 
 #: Plain-image suffixes accepted by :meth:`RasterField.from_file` (read via Pillow, which ships
 #: as a matplotlib dependency). These carry NO georeferencing -- they land in ``LocalFrame(px)``.
-IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".gif", ".pgm", ".ppm", ".webp"})
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".gif", ".pgm", ".ppm", ".webp",
+                            ".heic", ".heif"})
+
+#: The suffixes Pillow reads only once pi-heif's decoder is registered with it.
+HEIF_SUFFIXES = frozenset({".heic", ".heif"})
+
+
+def register_heif(path) -> None:
+    """Before Pillow opens ``path``: a HEIC or HEIF picture needs pi-heif's decoder registered
+    with it (libheif in a wheel on every target; the transforms a phone stores, its rotation
+    among them, are applied by the decoder). Any other suffix returns at once."""
+    if Path(str(path)).suffix.lower() not in HEIF_SUFFIXES:
+        return
+    try:
+        from pi_heif import register_heif_opener
+    except ImportError as exc:
+        raise ValueError(f"{path}: a HEIC picture needs the pi-heif package "
+                         f"(pip install pi-heif)") from exc
+    register_heif_opener()
 
 
 def pixel_frame(cols, rows):
@@ -270,6 +288,7 @@ class RasterField:
             from PIL import Image
         except ImportError as exc:                      # pragma: no cover - Pillow ships with mpl
             raise ValueError(f"{path}: image support needs Pillow ({exc})") from exc
+        register_heif(path)
         try:
             with Image.open(path) as im:
                 arr = np.asarray(im)

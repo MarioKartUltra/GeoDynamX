@@ -281,6 +281,9 @@ def _image_dtype(path) -> "str | None":
     try:
         from PIL import Image
 
+        from dynamix.core.rasterfield import register_heif
+
+        register_heif(path)
         with Image.open(path) as im:
             mode = im.mode
     except Exception:

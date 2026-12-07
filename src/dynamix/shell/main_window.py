@@ -2524,7 +2524,7 @@ class MainWindow(QtWidgets.QMainWindow):
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
             self, "Open raster", start_path(),
             "Raster, points or reference layers (*.npz *.npy *.tif *.tiff *.hdr *.zip *.png *.jpg "
-            "*.csv *.shp *.lyr *.nc *.nc4 *.cdf *.h5 *.hdf5 *.he5 *.hdf)")
+            "*.heic *.heif *.csv *.shp *.lyr *.nc *.nc4 *.cdf *.h5 *.hdf5 *.he5 *.hdf)")
         for path in paths:
             self.open_path(path)
 
