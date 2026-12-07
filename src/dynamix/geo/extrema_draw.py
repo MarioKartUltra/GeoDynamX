@@ -120,6 +120,91 @@ def line_scale(result: dict, scale_idx: int) -> int:
     return int(scale_idx)
 
 
+_LINE_TABLES: "dict[int, tuple]" = {}
+_LINE_TABLES_MAX = 4
+
+
+def _line_table(lines):
+    """``(x, y, mod)`` per (maxima line, scale), -1 and NaN past a line's end, packed once per
+    list of lines (results are immutable, so the list's identity names its content)."""
+    hit = _LINE_TABLES.get(id(lines))
+    if hit is not None and hit[0] is lines:
+        return hit[1]
+    depth = max((len(c["x"]) for c in lines), default=0)
+    x = np.full((len(lines), depth), -1, dtype=np.int64)
+    y = np.full((len(lines), depth), -1, dtype=np.int64)
+    mod = np.full((len(lines), depth), np.nan)
+    for i, c in enumerate(lines):
+        k = len(c["x"])
+        x[i, :k], y[i, :k], mod[i, :k] = np.asarray(c["x"]), np.asarray(c["y"]), np.asarray(c["mod"])
+    _LINE_TABLES[id(lines)] = (lines, (x, y, mod))
+    while len(_LINE_TABLES) > _LINE_TABLES_MAX:
+        del _LINE_TABLES[next(iter(_LINE_TABLES))]
+    return x, y, mod
+
+
+def line_values_on_maxima(lines, values, scale_idx: int, ext: dict) -> np.ndarray:
+    """Per maximum of ``ext`` the number its chain's maxima line carries (``values``, one per
+    line: an exponent, a weight, a score), NaN where it has none. A line passes through one
+    maximum per scale and every maximum of the chain that one lies on takes the line's number,
+    as a group's colour spreads (:func:`group_rgb`); of several lines on one chain the one with
+    the largest modulus at this scale gives it, with no second choice when that line has none."""
+    out = np.full(len(ext["x"]), np.nan)
+    if not len(lines) or "line_id" not in ext or not out.size:
+        return out
+    x, y, mod = _line_table(lines)
+    if scale_idx >= x.shape[1]:
+        return out
+    alive = x[:, scale_idx] >= 0
+    ex, ey = np.asarray(ext["x"]).astype(np.int64), np.asarray(ext["y"]).astype(np.int64)
+    lid = np.asarray(ext["line_id"]).astype(np.int64)
+    at = _last_at(ex, ey, x[alive, scale_idx], y[alive, scale_idx])
+    chain = np.where(at >= 0, lid[np.maximum(at, 0)], -1)
+    on = chain >= 0
+    if not on.any():
+        return out
+    order = np.lexsort((mod[alive, scale_idx][on], chain[on]))       # by chain, the strongest last
+    ordered = chain[on][order]
+    strongest = np.r_[ordered[1:] != ordered[:-1], True]
+    per_chain = np.full(int(lid.max()) + 1, np.nan)
+    per_chain[ordered[strongest]] = np.asarray(values, dtype=np.float64)[alive][on][order][strongest]
+    out[lid >= 0] = per_chain[lid[lid >= 0]]
+    return out
+
+
+def ramp_rgb(scalars, lut, limits=None) -> tuple:
+    """``(rgb, finite)``: the finite ``scalars`` through the colour table ``lut`` between
+    ``limits`` (their 2nd and 98th percentile when None), clipped at both ends."""
+    s = np.asarray(scalars, dtype=np.float64)
+    finite = np.isfinite(s)
+    rgb = np.zeros((s.size, 3), dtype=np.uint8)
+    if not finite.any():
+        return rgb, finite
+    table = np.asarray(lut, dtype=np.uint8)[:, :3]
+    lo, hi = limits if limits is not None else np.percentile(s[finite], [2.0, 98.0])
+    t = np.clip((s[finite] - lo) / (hi - lo), 0.0, 1.0) if hi > lo else np.zeros(int(finite.sum()))
+    rgb[finite] = table[np.rint(t * (len(table) - 1)).astype(np.intp)]
+    return rgb, finite
+
+
+def maxima_rgb(ext: dict, lines, scale_idx: int, *, colour, negative=None, lut=None, scalars=None,
+               limits=None, shown=None) -> np.ndarray:
+    """Every view's colour of each maximum of ``ext`` (of the ``shown`` ones under a mask),
+    ``(n, 3)`` uint8: the single ``colour``, with ``negative`` where the maximum's sign is
+    negative; or, given a table ``lut`` and one number per maximum ``scalars``, the ramp over
+    them, a maximum without a number keeping the single colour; then a group's colour over its
+    chain (:func:`paint_rgb`)."""
+    keep = np.ones(len(ext["x"]), dtype=bool) if shown is None else np.asarray(shown, dtype=bool)
+    rgb = np.empty((int(keep.sum()), 3), dtype=np.uint8)
+    rgb[:] = colour
+    if lut is not None and scalars is not None:
+        ramp, finite = ramp_rgb(np.asarray(scalars, dtype=np.float64)[keep], lut, limits)
+        rgb[finite] = ramp[finite]
+    elif negative is not None and "sign" in ext:
+        rgb[np.asarray(ext["sign"])[keep] < 0] = negative
+    return paint_rgb(rgb, lines, scale_idx, np.asarray(ext["x"])[keep], np.asarray(ext["y"])[keep], ext=ext)
+
+
 def to_axes(cols, rows, x_axis, y_axis):
     from dynamix.geo.mapping import axis_at
 
