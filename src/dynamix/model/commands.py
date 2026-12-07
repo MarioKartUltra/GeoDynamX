@@ -79,6 +79,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("settings.eta_warn", "Under-sampling Warning Level…", "Settings"),
     Command("settings.fast_fork", "Fast Fork…", "Settings"),
     Command("settings.working_folder", "Working Folder…", "Settings"),
+    Command("settings.background", "Background…", "Settings"),
     Command("help.about", "About GeoDynamix", "Help"),
 )
 

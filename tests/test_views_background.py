@@ -35,7 +35,7 @@ def test_the_settings_menu_picks_one_background_for_every_view(window, monkeypat
 
     themes = current().surround
     assert _ground(window.canvas) == themes                         # nothing kept: the theme's
-    action = window._background_action
+    action = window.commands["settings.background"]
     assert action.text() == "Background…"
     monkeypatch.setattr(window, "_pick_background", lambda initial: None)      # cancelled
     action.trigger()

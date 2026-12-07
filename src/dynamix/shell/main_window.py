@@ -12814,6 +12814,7 @@ both ``Canvas`` signals report the
             "settings.eta_warn": self._on_eta_warn_clicked,
             "settings.fast_fork": self._on_fast_fork_settings,
             "settings.working_folder": self._on_working_folder,
+            "settings.background": self._on_background_requested,
             **self.controller.handlers(),
             "view.reset_layout": self.reset_layout,
             "view.layouts.save_as": self._save_layout_as,
@@ -12845,11 +12846,9 @@ both ``Canvas`` signals report the
         self._theme_watcher.fileChanged.connect(self._on_theme_file_changed)
         self._theme_menu.aboutToShow.connect(self._rebuild_theme_menu)
         self._rebuild_theme_menu()
-        self._background_action = menu.addAction("Background…")
-        self._background_action.setData("settings.background")
-        self._background_action.setToolTip("One colour behind the data on the Raster tab, the Map and the Vector "
-                                           "view; a theme pick sets it to the theme's own")
-        self._background_action.triggered.connect(lambda _checked=False: self._on_background_requested())
+        self.commands["settings.background"].setToolTip(
+            "One colour behind the data on the Raster tab, the Map and the Vector view; a theme pick sets it to "
+            "the theme's own")
         # The theme the settings name is watched from the first start, so the designer's edits
         # reload without a pick first (a pick swaps the watched file).
         named = self._theme_files().get(load_settings().theme)
