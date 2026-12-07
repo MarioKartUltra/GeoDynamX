@@ -36,25 +36,6 @@ _RASTER_KINDS = ("raster", "product", "channel")
 _M_PER_DEG = np.pi * 6378137.0 / 180.0
 
 
-_BRUSHES: list = []
-
-
-def _colour_index(scalars) -> np.ndarray:
-    from dynamix.geo.extrema_draw import colour_index
-
-    return colour_index(scalars)
-
-
-def _viridis_brushes() -> np.ndarray:
-    """The 256 viridis brushes, built once, as an object array a per-point index picks from."""
-    if not _BRUSHES:
-        lut = pg.colormap.get("viridis").getLookupTable(nPts=256)
-        brushes = np.empty(256, dtype=object)
-        brushes[:] = [pg.mkBrush(*c) for c in lut]
-        _BRUSHES.append(brushes)
-    return _BRUSHES[0].copy()
-
-
 class _Capture:
     """What ``Canvas._paint`` hands an ImageItem, kept to resample: the painted picture in
     pyqtgraph's (x, y[, channel]) orientation, its ``setImage`` keywords and its colormap."""
