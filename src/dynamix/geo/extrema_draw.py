@@ -111,6 +111,15 @@ def paint_rgb(base_rgb, chains, scale_idx: int, cols, rows, ext=None) -> np.ndar
     return rgb
 
 
+def line_scale(result: dict, scale_idx: int) -> int:
+    """The index along the maxima lines of the extrema layer ``scale_idx`` of ``result``. A
+    result reduced to the level on show holds that level's extrema alone, names the level in
+    ``_scale_idx`` and keeps its lines whole, so a line is read at that level."""
+    if len(result.get("extrema") or ()) == 1:
+        return int(result.get("_scale_idx", scale_idx))
+    return int(scale_idx)
+
+
 def to_axes(cols, rows, x_axis, y_axis):
     from dynamix.geo.mapping import axis_at
 

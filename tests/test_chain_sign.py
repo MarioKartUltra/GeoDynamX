@@ -115,3 +115,24 @@ def test_the_canvas_paints_the_chains_of_a_tagged_maxima_line_in_the_groups_colo
     assert canvas.extrema_raster_item.image[3, 3].tolist() == [*EXTREMA_COLOR, 255]
     canvas.clear_overlays()
     assert canvas._maxima_groups == []
+
+
+def test_a_result_reduced_to_its_level_paints_a_group_where_its_line_is_at_that_level(qtbot):
+    """The window hands the canvas the extrema of the level on show alone, that level in
+    ``_scale_idx``: a tagged line is looked up at that level, where it lies on another chain
+    than at the finest one."""
+    from dynamix.shell.canvas import Canvas, EXTREMA_COLOR
+
+    canvas = Canvas()
+    ext = {"x": np.array([2, 3, 4, 5, 2, 3, 4, 5], dtype=np.int64),
+           "y": np.array([3, 3, 3, 3, 5, 5, 5, 5], dtype=np.int64),
+           "mod": np.ones(8), "arg": np.zeros(8), "line_id": np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)}
+    moved = {"x": np.array([3, 3]), "y": np.array([3, 5]), "mod": np.ones(2), "tags": ["group:edge"],
+             "group_color": (220, 60, 60)}
+    reduced = {"extrema": [ext], "_scale_idx": 1, "chains": [moved], "_shape": (8, 8),
+               "scales": np.array([1.0, 2.0])}
+    canvas.set_result(reduced, 0)
+    pixels = canvas.extrema_raster_item.image                       # (x, y, rgba)
+    assert [pixels[x, 5].tolist() for x in (2, 3, 4, 5)] == [[220, 60, 60, 255]] * 4
+    assert [pixels[x, 3].tolist() for x in (2, 3, 4, 5)] == [[*EXTREMA_COLOR, 255]] * 4
+

@@ -543,7 +543,7 @@ def _group_pixels(result: dict, scale_idx: int, ext: dict, nx: int) -> list:
     """``[(flat pixel indices, (r, g, b)), ...]`` per group colour at scale ``scale_idx``: the
     one painter's rule (:func:`dynamix.geo.extrema_draw.group_rgb` with the scale's extrema), every
     pixel of a chain a tagged maxima line passes through in the group's colour."""
-    from dynamix.geo.extrema_draw import group_rgb
+    from dynamix.geo.extrema_draw import group_rgb, line_scale
 
     chains = result.get("chains") or []
     if not chains or ext is None or "line_id" not in ext:
@@ -552,7 +552,7 @@ def _group_pixels(result: dict, scale_idx: int, ext: dict, nx: int) -> list:
     ey = np.asarray(ext["y"], dtype=np.int64)
     if ex.size == 0:
         return []
-    rgb = group_rgb(chains, scale_idx, ex, ey, ext=ext)
+    rgb = group_rgb(chains, line_scale(result, scale_idx), ex, ey, ext=ext)
     flat = ey * int(nx) + ex
     out = []
     grouped = rgb[:, 0] >= 0

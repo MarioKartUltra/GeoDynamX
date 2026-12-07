@@ -718,7 +718,8 @@ class MapView(QtWidgets.QWidget):
         its chain, and arrows along the argument at the WTMMM, at every maximum or nowhere by
         the layer's arrow mode. ``extrema_style`` can ask for a modulus ramp and xsmurf's tick
         from every maximum instead."""
-        from dynamix.geo.extrema_draw import block_positions, paint_rgb, tick_ends, to_axes
+        from dynamix.geo.extrema_draw import (block_positions, line_scale, paint_rgb, tick_ends,
+                                              to_axes)
 
         result, s = content.result, content.scale_idx
         levels = result.get("extrema") or []
@@ -747,8 +748,8 @@ class MapView(QtWidgets.QWidget):
         x_axis, y_axis = self._grid(content)
         bx, by = self._to_map(content.grid_field, *to_axes(cols, rows, x_axis, y_axis), matrix)
         mod = np.asarray(ext.get("mod", np.ones(len(shown))))[shown]
-        rgb = paint_rgb(self._maxima_rgb(ext, mod, shown, style), result.get("chains"), s,
-                        cols, rows, ext=ext)
+        rgb = paint_rgb(self._maxima_rgb(ext, mod, shown, style), result.get("chains"),
+                        line_scale(result, s), cols, rows, ext=ext)
         # On its own grid in the map's CRS the maxima are one image, a pixel per maximum, as
         # the Raster tab draws them: a single texture to pan. Subpixel placement, or a grid
         # the Map reprojects, keeps one square per maximum.

@@ -547,6 +547,21 @@ def test_a_regrouped_result_repaints_the_blocks(qtbot):
     assert tuple(v._vectors["ext:1"][0].image[12, 5, :3]) == (220, 60, 60)
 
 
+def test_a_result_reduced_to_its_level_paints_a_group_where_its_line_is_at_that_level(qtbot):
+    """The extrema of the level on show alone, that level in ``_scale_idx``: a tagged line is
+    looked up there, where it lies on another chain than at the finest level."""
+    v = _view(qtbot)
+    ext = {"x": np.array([10, 11, 12, 10, 11, 12]), "y": np.array([5, 5, 5, 9, 9, 9]),
+           "mod": np.ones(6), "arg": np.zeros(6), "line_id": np.array([0, 0, 0, 1, 1, 1])}
+    moved = {"x": np.array([11, 11]), "y": np.array([5, 9]), "mod": np.ones(2), "tags": ["group:edge"],
+             "group_color": (220, 60, 60)}
+    reduced = {"extrema": [ext], "_scale_idx": 1, "chains": [moved], "_shape": (40, 50),
+               "scales": np.array([4.0, 8.0])}
+    img = _blocks_row(v, reduced, STYLE_EXT)[0].image
+    assert [tuple(img[c, 9, :3]) for c in (10, 11, 12)] == [(220, 60, 60)] * 3
+    assert [tuple(img[c, 5, :3]) for c in (10, 11, 12)] == [(0, 255, 0)] * 3
+
+
 def test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour(qtbot):
     v = _lines_view(qtbot)
     res = _line_result()
