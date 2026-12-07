@@ -19,7 +19,8 @@ from dynamix.core.sample_frame import IDENTITY, apply, invert
 from dynamix.geo.placement import (field_crs, image_rows, image_transform, placed_affine,
                                    reproject_for_display)
 from dynamix.shell.units import _SI, _SI_NAME, in_units
-from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR, _arrow_segments,
+from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR,
+                                  HCHAIN_NEG_COLOR, _arrow_segments,
                                   hline_polylines, lod_stride, nice_round_scalebar)
 from dynamix.shell.theme import current
 
@@ -168,10 +169,13 @@ class MapView(QtWidgets.QWidget):
         self._selected_row = None
         self._fallback_row = None
         self._overlay_items: list = []
-        #: ``blocks`` False draws an extrema row as the Raster tab does (chain polylines, dots,
-        #: arrows at the WTMMM); True draws xsmurf's blocks image, which the other keys style.
-        self.extrema_style = {"blocks": True, "colour": "modulus", "mode": "linear", "q": 1.0,
-                              "subpixel": False, "ticks": True, "heads": False}
+        #: ``blocks`` True draws an extrema row as the Raster tab does, a pixel per maximum in
+        #: the layer's colours with the layer's arrows; False joins each chain into a polyline.
+        #: ``colour`` is each maximum's own colour: ``"layer"`` the layer's Maxima colour (the
+        #: negative colour where the Sign knob marked it), ``"modulus"`` a viridis ramp over
+        #: ``mode`` and ``q``, ``"flat"`` white. ``ticks`` adds xsmurf's tick from every maximum.
+        self.extrema_style = {"blocks": True, "colour": "layer", "mode": "linear", "q": 1.0,
+                              "subpixel": False, "ticks": False, "heads": False}
         self.plot.scene().sigMouseMoved.connect(self._on_mouse_moved)
         self.plot.scene().sigMouseClicked.connect(self._on_clicked)
         from dynamix.shell.wavelet_bar import DraggableScaleBar, WaveletBar
@@ -554,8 +558,8 @@ class MapView(QtWidgets.QWidget):
         return x_axis, y_axis
 
     def _extrema_items(self, row_id, image_mode):
-        """An extrema row's (blocks, ticks): blocks an image or a scatter, rebuilt when the
-        row changes between the two."""
+        """An extrema row's (blocks, ticks, arrows): blocks an image or a scatter, rebuilt
+        when the row changes between the two."""
         want = pg.ImageItem if image_mode else pg.ScatterPlotItem
         items = self._vectors.get(row_id)
         if items is not None and not isinstance(items[0], want):
@@ -563,26 +567,34 @@ class MapView(QtWidgets.QWidget):
                 self.view.removeItem(it)
             items = None
         if items is None:
-            items = (want(), pg.PlotDataItem(connect="pairs"))
+            items = (want(), pg.PlotDataItem(connect="pairs"), pg.PlotDataItem(connect="pairs"))
             for it in items:
                 self.view.addItem(it)
             self._vectors[row_id] = items
         return items
 
-    @staticmethod
-    def _extrema_image(result, s, ext, cols, rows, mod, st, nx, ny) -> np.ndarray:
-        """``(nx, ny, 4)`` RGBA, indexed (column, row): each maximum lights its own cell,
-        coloured by modulus (viridis), by its chain's group, or white."""
-        from dynamix.geo.extrema_draw import colour_index, modulus_scalars, paint_rgb
+    def _maxima_rgb(self, ext, mod, shown, style) -> np.ndarray:
+        """Each shown maximum's own colour, ``(n, 3)`` uint8, under ``extrema_style["colour"]``;
+        the groups go over it in :func:`~dynamix.geo.extrema_draw.paint_rgb`."""
+        from dynamix.geo.extrema_draw import colour_index, modulus_scalars
 
-        n = len(cols)
+        st, n = self.extrema_style, len(mod)
         if st["colour"] == "flat":
-            rgb = np.full((n, 3), 255, dtype=np.uint8)
-        else:
-            lut = pg.colormap.get("viridis").getLookupTable(nPts=256)[:, :3]
-            k = colour_index(modulus_scalars(mod, st["mode"], st["q"]))
-            rgb = np.asarray(lut, dtype=np.uint8)[k]
-        rgb = paint_rgb(rgb, result.get("chains"), s, cols, rows, ext=ext)
+            return np.full((n, 3), 255, dtype=np.uint8)
+        if st["colour"] == "layer":
+            rgb = np.empty((n, 3), dtype=np.uint8)
+            rgb[:] = pg.mkColor(style.get("color_extrema", EXTREMA_COLOR)).getRgb()[:3]
+            if "sign" in ext:
+                rgb[np.asarray(ext["sign"])[shown] < 0] = pg.mkColor(
+                    style.get("color_hchain_neg", HCHAIN_NEG_COLOR)).getRgb()[:3]
+            return rgb
+        lut = pg.colormap.get("viridis").getLookupTable(nPts=256)[:, :3]
+        return np.asarray(lut, dtype=np.uint8)[colour_index(modulus_scalars(mod, st["mode"], st["q"]))]
+
+    @staticmethod
+    def _extrema_image(rgb, cols, rows, nx, ny) -> np.ndarray:
+        """``(nx, ny, 4)`` RGBA, indexed (column, row): each maximum lights its own cell in
+        its colour ``rgb``."""
         img = np.zeros((nx, ny, 4), dtype=np.uint8)
         ci = np.clip(np.rint(cols).astype(np.intp), 0, nx - 1)
         ri = np.clip(np.rint(rows).astype(np.intp), 0, ny - 1)
@@ -686,6 +698,7 @@ class MapView(QtWidgets.QWidget):
                      brush=pg.mkBrush(style.get("color_extrema", EXTREMA_COLOR)))
         ax, ay = self._arrow_xy(result, ext, s, mode, x_axis, y_axis, content.grid_field,
                                 matrix)
+        arrows.setPen(pg.mkPen(style.get("color_arrows", ARROW_COLOR), width=1.2))
         arrows.setData(ax, ay)
         self._settle(items, opacity, z)
         dots.setVisible(show_isolated)                   # isolated maxima: the Display toggle
@@ -719,82 +732,83 @@ class MapView(QtWidgets.QWidget):
         return self._to_map(grid_field, *to_axes(xs, ys, x_axis, y_axis), matrix)
 
     def _draw_extrema_blocks(self, row_id, content, opacity, z) -> None:
-        """The xsmurf drawing: every maximum its own block, an argument tick from each,
-        coloured by modulus or chain group (``extrema_style["blocks"]``)."""
-        from dynamix.geo.extrema_draw import (block_positions, group_rgb, modulus_scalars,
-                                              tick_ends, to_axes)
+        """The raster drawing, as the Raster tab's: every maximum on a chain its own block in
+        the layer's colours (the isolated ones under the layer's toggle), a group's colour over
+        its chain, and arrows along the argument at the WTMMM, at every maximum or nowhere by
+        the layer's arrow mode. ``extrema_style`` can ask for a modulus ramp and xsmurf's tick
+        from every maximum instead."""
+        from dynamix.geo.extrema_draw import block_positions, paint_rgb, tick_ends, to_axes
 
         result, s = content.result, content.scale_idx
         levels = result.get("extrema") or []
         ext = levels[min(s, len(levels) - 1)]
-        st = self.extrema_style
+        st, style = self.extrema_style, content.style or {}
+        mode = style.get("arrows", "wtmmm")
         matrix = self._row_matrix(content)
-        # The extrema themselves, not the result dict around them: a lazy output landing hands
-        # over a copy of the result with the same extrema.
+        # The extrema and the lines themselves, not the result dict around them: a lazy output
+        # landing hands over a copy of the result with the same ones, a regrouping new lines.
         signature = (ext, int(s), content.grid_field, result.get("_roi_axes"),
-                     result.get("chains") if st["colour"] == "group" else None,
-                     repr(sorted(st.items())), self._crs, self._matrix_key(matrix))
+                     result.get("chains"), repr(sorted(st.items())),
+                     repr(sorted(style.items())), self._crs, self._matrix_key(matrix))
         if self._unchanged(row_id, signature, list(self._vectors.get(row_id, ()))):
-            blocks, ticks = self._vectors[row_id]
-            self._settle([blocks], opacity, z)
+            blocks, ticks, arrows = self._vectors[row_id]
+            self._settle([blocks, arrows], opacity, z)
             ticks.setOpacity(opacity)
             if z is not None:
                 ticks.setZValue(z)
             ticks.setVisible(bool(st["ticks"] and "arg" in ext))
             return
         cols, rows = block_positions(ext, subpixel=st["subpixel"])
+        shown = np.ones(len(cols), dtype=bool)
+        if not style.get("show_isolated", False) and "line_id" in ext:
+            shown = np.asarray(ext["line_id"]) != -1
+        cols, rows = cols[shown], rows[shown]
         x_axis, y_axis = self._grid(content)
         bx, by = self._to_map(content.grid_field, *to_axes(cols, rows, x_axis, y_axis), matrix)
-        mod = np.asarray(ext.get("mod", np.ones(len(cols))))
+        mod = np.asarray(ext.get("mod", np.ones(len(shown))))[shown]
+        rgb = paint_rgb(self._maxima_rgb(ext, mod, shown, style), result.get("chains"), s,
+                        cols, rows, ext=ext)
         # On its own grid in the map's CRS the maxima are one image, a pixel per maximum, as
         # the Raster tab draws them: a single texture to pan. Subpixel placement, or a grid
         # the Map reprojects, keeps one square per maximum.
         image_mode = (not st["subpixel"] and len(x_axis) > 1 and len(y_axis) > 1
                       and (self._crs is None
                            or field_crs(content.grid_field) in (None, self._crs)))
-        blocks, ticks = self._extrema_items(row_id, image_mode)
+        blocks, ticks, arrows = self._extrema_items(row_id, image_mode)
         if image_mode:
-            blocks.setImage(self._extrema_image(result, s, ext, cols, rows, mod, st,
-                                                len(x_axis), len(y_axis)), autoLevels=False)
+            blocks.setImage(self._extrema_image(rgb, cols, rows, len(x_axis), len(y_axis)),
+                            autoLevels=False)
             dx = (float(x_axis[-1]) - float(x_axis[0])) / (len(x_axis) - 1)
             dy = (float(y_axis[-1]) - float(y_axis[0])) / (len(y_axis) - 1)
             blocks.setTransform(QtGui.QTransform(*placed_affine(
                 matrix or IDENTITY, float(x_axis[0]) - 0.5 * dx, float(y_axis[0]) - 0.5 * dy,
                 dx, dy)))
-        elif st["colour"] == "flat":
-            brushes = pg.mkBrush(255, 255, 255)
         else:
-            if st["colour"] == "group":
-                rgb = group_rgb(result.get("chains"), s, cols, rows)
-            else:
-                rgb = np.full((len(cols), 3), -1)
-            k = _colour_index(modulus_scalars(mod, st["mode"], st["q"]))
-            brushes = _viridis_brushes()[k]            # one brush per colour, indexed per point
-            grouped = np.flatnonzero(rgb[:, 0] >= 0)
-            if grouped.size:
-                own = {}
-                for i in grouped:
-                    key = tuple(int(v) for v in rgb[i])
-                    brushes[i] = own.setdefault(key, pg.mkBrush(*key))
-            brushes = list(brushes)
-        if not image_mode:
+            own = {}                                 # one brush per colour, shared by its points
+            brushes = [own.setdefault(key, pg.mkBrush(*key))
+                       for key in map(tuple, rgb.tolist())]
             pixel = abs(float(x_axis[1] - x_axis[0])) if len(x_axis) > 1 else 1.0
             if matrix is not None:                   # a square of the placed pixel's area
                 pixel *= content.place.stretch
             blocks.setData(x=bx, y=by, symbol="s", size=pixel, pxMode=False, pen=None,
                            brush=brushes)
-        if st["ticks"] and "arg" in ext:
-            c1, r1 = tick_ends(cols, rows, ext["arg"], mod, float(np.max(np.abs(mod))))
+        if st["ticks"] and "arg" in ext and len(cols):
+            c1, r1 = tick_ends(cols, rows, np.asarray(ext["arg"])[shown], mod,
+                               float(np.max(np.abs(mod))))
             ex, ey = self._to_map(content.grid_field, *to_axes(c1, r1, x_axis, y_axis), matrix)
             ticks.setData(np.column_stack([bx, ex]).ravel(), np.column_stack([by, ey]).ravel())
             ticks.setVisible(True)
         else:
             ticks.setVisible(False)
-        for it in (blocks, ticks):
+        arrows.setPen(pg.mkPen(style.get("color_arrows", ARROW_COLOR), width=1.2))
+        arrows.setData(*self._arrow_xy(result, ext, s, mode if "arg" in ext else "off",
+                                       x_axis, y_axis, content.grid_field, matrix))
+        for it in (blocks, ticks, arrows):
             it.setOpacity(opacity)
             if z is not None:
                 it.setZValue(z)
         blocks.setVisible(True)
+        arrows.setVisible(True)
         self._drawn[row_id] = signature
 
     def _draw_outline(self, row_id, content, opacity, z) -> None:

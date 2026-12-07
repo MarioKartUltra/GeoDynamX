@@ -285,11 +285,12 @@ def test_group_colours_and_modulus_colours_mix_per_point(qtbot):
 def test_extrema_are_one_image_a_pixel_per_maximum_with_xsmurf_ticks(qtbot):
     """Panning stays as quick as on the Raster tab: the maxima are one image on their grid."""
     v = _view(qtbot)
+    v.extrema_style = {**v.extrema_style, "ticks": True}
     field = _utm()
     v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
                  lambda rid: RowContent("extrema", result=_ext_result(), scale_idx=0,
-                                        grid_field=field))
-    blocks, ticks = v._vectors["ext:1"]
+                                        grid_field=field, style={"show_isolated": True}))
+    blocks, ticks, _arrows = v._vectors["ext:1"]
     lit = np.argwhere(blocks.image[..., 3] > 0)            # image axes are (col, row)
     assert sorted(map(tuple, lit)) == [(10, 5), (11, 5), (30, 20)]
     r = blocks.mapRectToView(blocks.boundingRect())
@@ -452,7 +453,7 @@ def _lines_view(qtbot):
 def test_extrema_draw_as_pixel_blocks_by_default_in_their_group_colour(qtbot):
     """Every view shows the raster representation unless asked for the vector lines: the Map's
     default is the block image, and a maximum on the chain a tagged maxima line passes through
-    takes the group's colour there."""
+    takes the group's colour there. The lone maximum waits for the layer's Isolated maxima."""
     v = _view(qtbot)
     assert v.extrema_style["blocks"] is True
     res = _line_result()
@@ -463,9 +464,87 @@ def test_extrema_draw_as_pixel_blocks_by_default_in_their_group_colour(qtbot):
     blocks = v._vectors["ext:1"][0]
     img = blocks.image                                               # (col, row, rgba)
     lit = img[..., 3] > 0
-    assert lit.sum() == 6                                            # one pixel per maximum
+    assert lit.sum() == 5                                            # one pixel per maximum on a chain
     assert all(tuple(img[c, 5, :3]) == (220, 60, 60) for c in (10, 11, 12, 13, 14))   # the chain
-    assert tuple(img[30, 20, :3]) != (220, 60, 60)                   # the lone maximum keeps its colour
+    assert not lit[30, 20]
+
+
+def _blocks_row(v, res, style):
+    v.show_stack([(Row("ext:1", "extrema"), True, 1.0)],
+                 lambda rid: RowContent("extrema", result=res, grid_field=_utm(), style=style))
+    return v._vectors["ext:1"]
+
+
+def test_pixel_blocks_take_the_layers_colours(qtbot):
+    """The Map paints a maximum as the Raster tab does: the layer's Maxima colour, the negative
+    colour where the Sign knob marked it, and no tick per maximum."""
+    res = _line_result()
+    res["extrema"][0]["sign"] = np.array([1, 1, -1, 1, 1, 1])
+    v = _view(qtbot)
+    blocks, ticks, _arrows = _blocks_row(v, res, {**STYLE_EXT, "color_hchain_neg": "#0000ff"})
+    img = blocks.image                                               # (col, row, rgba)
+    assert [tuple(img[c, 5, :3]) for c in (10, 11, 13, 14)] == [(0, 255, 0)] * 4
+    assert tuple(img[12, 5, :3]) == (0, 0, 255)
+    assert not ticks.isVisible()
+
+
+def test_pixel_blocks_carry_arrows_on_the_wtmmm_in_the_arrow_colour(qtbot):
+    from dynamix.core.anisotropy import wtmmm_by_scale
+
+    res = _line_result()
+    v = _view(qtbot)
+    _blocks, _ticks, arrows = _blocks_row(v, res, {**STYLE_EXT, "color_arrows": "#ff00ff"})
+    w = wtmmm_by_scale(res["extrema"])[0]
+    ax, ay = arrows.getData()
+    starts = np.array(sorted(zip(ax[0::6], ay[0::6])))        # six points per arrow, shaft first
+    want = np.array(sorted(zip(500005.0 + 10.0 * np.asarray(w["x"], float),
+                               4399995.0 - 10.0 * np.asarray(w["y"], float))))
+    assert 1 <= len(want) < len(res["extrema"][0]["x"])       # fewer arrows than maxima
+    np.testing.assert_allclose(starts, want)
+    assert arrows.opts["pen"].color().name() == "#ff00ff"
+
+
+def test_pixel_blocks_follow_the_layers_arrow_mode(qtbot):
+    v = _view(qtbot)
+    _blocks, _ticks, arrows = _blocks_row(v, _line_result(), {**STYLE_EXT, "arrows": "off"})
+    ax, _ay = arrows.getData()
+    assert ax is None or len(ax) == 0
+    v.update_row("ext:1", RowContent("extrema", result=_line_result(), grid_field=_utm(),
+                                     style={**STYLE_EXT, "arrows": "all"}), 1.0, 0)
+    ax, _ay = v._vectors["ext:1"][2].getData()
+    assert len(ax) == 6 * 6                                   # an arrow at each of the six maxima
+
+
+def test_pixel_blocks_hide_the_isolated_maxima_until_the_layer_shows_them(qtbot):
+    v = _view(qtbot)
+    blocks = _blocks_row(v, _line_result(), STYLE_EXT)[0]
+    assert blocks.image[30, 20, 3] == 0 and (blocks.image[..., 3] > 0).sum() == 5
+    v.update_row("ext:1", RowContent("extrema", result=_line_result(), grid_field=_utm(),
+                                     style={**STYLE_EXT, "show_isolated": True}), 1.0, 0)
+    blocks = v._vectors["ext:1"][0]
+    assert tuple(blocks.image[30, 20]) == (0, 255, 0, 255)
+
+
+def test_the_modulus_ramp_and_the_ticks_stay_as_styles(qtbot):
+    """xsmurf's drawing, a tick from every maximum over a modulus ramp, is a style of the row."""
+    v = _view(qtbot)
+    v.extrema_style = {**v.extrema_style, "colour": "modulus", "ticks": True}
+    blocks, ticks, _arrows = _blocks_row(v, _line_result(), {**STYLE_EXT, "show_isolated": True})
+    assert ticks.isVisible() and len(ticks.getData()[0]) == 12
+    assert len({tuple(blocks.image[c, 5, :3]) for c in (10, 11, 12)}) == 3    # three moduli, three colours
+
+
+def test_a_regrouped_result_repaints_the_blocks(qtbot):
+    """A group painted onto the maxima lines gives a new list of lines around the same extrema:
+    the chain takes the group's colour on the Map at once."""
+    v = _view(qtbot)
+    field, res = _utm(), _line_result()
+    row = lambda result: RowContent("extrema", result=result, grid_field=field, style=STYLE_EXT)
+    v.show_stack([(Row("ext:1", "extrema"), True, 1.0)], lambda rid: row(res))
+    grouped = {**res, "chains": [{"x": np.array([12]), "y": np.array([5]), "mod": np.array([3.0]),
+                                  "tags": ["group:edge"], "group_color": (220, 60, 60)}]}
+    v.update_row("ext:1", row(grouped), 1.0, 0)
+    assert tuple(v._vectors["ext:1"][0].image[12, 5, :3]) == (220, 60, 60)
 
 
 def test_h_lines_draw_as_one_polyline_per_row_in_the_h_chain_colour(qtbot):

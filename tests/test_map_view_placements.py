@@ -260,9 +260,10 @@ def test_every_overlay_lands_on_its_raster(qtbot):
     rows = _raster_rows("src0", "src1") + [("ext:1", "extrema"), ("chn:1", "chains"),
                                            ("roi:r", "outline")]
     v = _view(qtbot)
+    v.extrema_style["ticks"] = True
     assert _show(v, p, fields, rows, extra) == {}
     raster = v._items["src:src1"]
-    blocks, ticks = v._vectors["ext:1"]
+    blocks, ticks, _arrows = v._vectors["ext:1"]
     assert v.extrema_style["blocks"] and blocks.image is not None
     _assert_rel(_xy(blocks.mapToView(QtCore.QPointF(30.5, 20.5))), _pixel_centre(raster, 30, 20),
                 1e-9)
