@@ -143,7 +143,7 @@ from dynamix.shell.settings import (Settings, devices_dir, load_settings, racks_
                                     themes_dir,
                                     start_path, update_settings)
 from dynamix.shell.theme import Theme, apply_theme, bundled_themes
-from dynamix.shell.theme import current as current_theme
+from dynamix.shell.theme import current as current_theme, wear_surround
 from dynamix.shell.skeleton_dialog import SkeletonDialog
 from dynamix.shell.surface_dialog import SurfaceDialog
 from dynamix.shell.topology_panel import TopologyPanel
@@ -1526,10 +1526,10 @@ class MainWindow(QtWidgets.QMainWindow):
         panel_column.addWidget(self._left_split, 1)
         panel_column.addWidget(self.roi_tool_button)
         panel_column.addWidget(self.roi_panel)
-        self.canvas = Canvas()
         kept = self._views_background()              # the background picked for every view, if any
         if kept is not None:
-            self.canvas.setBackground(kept)
+            wear_surround(kept)                      # before the views dress themselves
+        self.canvas = Canvas()
         # The wavelet bar's remembered place on this view, and the drag that moves it.
         bars = load_settings().view_options.get("wavelet_bar") or {}
         if isinstance(bars, dict) and isinstance(bars.get("raster"), list) \
@@ -6247,9 +6247,6 @@ both ``Canvas`` signals report the
         """The three views in ``theme``: the Raster canvas's chrome, the Map view once it is
         built, and the Vector scene's background, which becomes the theme's surround and is
         kept with the view options, where View… ▸ Background… changes it afterwards."""
-        self.canvas.apply_theme_roles()
-        if self.map_view is not None:
-            self.map_view.apply_theme_roles()
         self._set_views_background(theme.surround)
 
     def _views_background(self) -> "str | None":
@@ -6260,11 +6257,12 @@ both ``Canvas`` signals report the
     def _set_views_background(self, colour: str) -> None:
         """One background behind the data on every view: the Raster canvas, the Map once it is
         built and the Vector scene, kept with the view options for the next start and for the
-        View… dialog's swatch."""
+        View… dialog's swatch. The bars, the axes and the labels take a colour that reads on it."""
         update_settings(view_options={**load_settings().view_options, "background": colour})
-        self.canvas.setBackground(colour)
+        wear_surround(colour)
+        self.canvas.apply_theme_roles()
         if self.map_view is not None:
-            self.map_view.plot.setBackground(colour)
+            self.map_view.apply_theme_roles()
         if self._arrangement is not None:
             self._arrangement.set_background(colour)
         if self._view_dialog is not None:
@@ -11274,9 +11272,6 @@ both ``Canvas`` signals report the
 
             self.map_view = MapView(self)
             self._center_stack.addWidget(self.map_view)
-            kept = self._views_background()
-            if kept is not None:
-                self.map_view.plot.setBackground(kept)
             self.map_view.set_map_crs(self.project.map_crs)
             options = load_settings().view_options
             bars = options.get("wavelet_bar") or {}

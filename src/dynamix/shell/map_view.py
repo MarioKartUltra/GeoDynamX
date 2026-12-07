@@ -22,7 +22,7 @@ from dynamix.shell.units import _SI, _SI_NAME, in_units
 from dynamix.shell.canvas import (ARROW_COLOR, Canvas, DEFAULT_COLORMAP, EXTREMA_COLOR, HCHAIN_COLOR,
                                   HCHAIN_NEG_COLOR, _arrow_segments,
                                   hline_polylines, lod_stride, nice_round_scalebar, ramp_table)
-from dynamix.shell.theme import current
+from dynamix.shell.theme import current, readable_on
 
 #: Overlay palette of the map view: a derived dataset's outline and a reference layer's lines say
 #: what they ARE, so they are RGB tuples (data identity, the canvas convention), never chrome.
@@ -184,8 +184,8 @@ class MapView(QtWidgets.QWidget):
         self.plot.setBackground(t.surround)
         for side in ("left", "bottom", "right", "top"):
             axis = self.plot.getAxis(side)
-            axis.setPen(t.ink_muted)
-            axis.setTextPen(t.ink)
+            axis.setPen(readable_on(t.surround, t.ink_muted))
+            axis.setTextPen(readable_on(t.surround, t.ink))
         self.scale_bar.set_style({})
         for items in self._vectors.values():
             for item in items:

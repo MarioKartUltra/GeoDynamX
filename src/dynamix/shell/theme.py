@@ -125,6 +125,26 @@ def current() -> Theme:
     return _CURRENT[0]
 
 
+#: The theme as applied (``apply_theme``), under any background worn over it (``wear_surround``).
+_BASE: list[Theme] = [RESTRAINED_DARK]
+
+
+def readable_on(ground: str, ink: str) -> str:
+    """``ink`` where it reads on ``ground`` (a contrast of 3 or more), otherwise black or white,
+    whichever reads better: the views' bars, axes and labels over a background the user picked."""
+    if contrast(ground, ink) >= 3.0:
+        return ink
+    return "#000000" if contrast(ground, "#000000") >= contrast(ground, "#ffffff") else "#ffffff"
+
+
+def wear_surround(colour: str) -> Theme:
+    """The applied theme with ``colour`` behind the data on the views and a bar colour that reads
+    on it; :func:`current` returns it from here on. The stylesheet reads neither role and stays."""
+    base = _BASE[0]
+    _CURRENT[0] = dataclasses.replace(base, surround=colour, scale_bar=readable_on(colour, base.scale_bar))
+    return _CURRENT[0]
+
+
 def rgb(hex_color: str) -> tuple[int, int, int]:
     """``#rrggbb`` as the RGB tuple pyqtgraph pens take."""
     digits = hex_color.lstrip("#")
@@ -194,6 +214,6 @@ def apply_theme(app, theme: Theme) -> None:
     pick and when a watched theme file changes (the window, which then re-tints its canvas)."""
     from PySide6 import QtGui
 
-    _CURRENT[0] = theme
+    _CURRENT[0] = _BASE[0] = theme
     app.setStyleSheet(generate_qss(theme))
     app.setFont(QtGui.QFont(theme.sans_family, theme.base_pt))

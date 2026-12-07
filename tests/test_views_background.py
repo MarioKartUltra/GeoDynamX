@@ -6,6 +6,16 @@ it to the theme's surround."""
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _theme_restored():
+    """The worn theme is process-wide: each test hands it back."""
+    from dynamix.shell import theme
+
+    worn, base = theme._CURRENT[0], theme._BASE[0]
+    yield
+    theme._CURRENT[0], theme._BASE[0] = worn, base
+
+
 @pytest.fixture
 def window(qtbot, clean_registry):
     from dynamix.shell.main_window import MainWindow
@@ -23,17 +33,18 @@ def test_the_settings_menu_picks_one_background_for_every_view(window, monkeypat
     from dynamix.shell.settings import load_settings
     from dynamix.shell.theme import current
 
-    assert _ground(window.canvas) == current().surround             # nothing kept: the theme's
+    themes = current().surround
+    assert _ground(window.canvas) == themes                         # nothing kept: the theme's
     action = window._background_action
     assert action.text() == "Background…"
     monkeypatch.setattr(window, "_pick_background", lambda initial: None)      # cancelled
     action.trigger()
-    assert _ground(window.canvas) == current().surround
+    assert _ground(window.canvas) == themes
     assert "background" not in load_settings().view_options
     seen = []
     monkeypatch.setattr(window, "_pick_background", lambda initial: seen.append(initial) or "#ffffff")
     action.trigger()
-    assert seen == [current().surround]                             # the picker opens on the colour in place
+    assert seen == [themes]                                         # the picker opens on the colour in place
     assert _ground(window.canvas) == "#ffffff"
     assert load_settings().view_options["background"] == "#ffffff"
     window._ensure_map_view()                                       # a view built afterwards wears it
@@ -63,3 +74,20 @@ def test_a_figures_record_names_the_background(window):
     assert window._views_background() is None
     window._set_views_background("#ffffff")
     assert window._views_background() == "#ffffff"
+
+
+def test_the_bars_and_the_axes_stay_readable_on_the_background(window):
+    from dynamix.shell.theme import contrast, current, readable_on
+
+    theme_bar = current().scale_bar
+    window._ensure_map_view()
+    window._set_views_background("#ffffff")
+    bar = window.canvas.scale_bar_line.opts["pen"].color().name()
+    assert contrast("#ffffff", bar) >= 3.0 and bar != theme_bar
+    axis = window.map_view.plot.getAxis("bottom")
+    assert contrast("#ffffff", axis.textPen().color().name()) >= 3.0
+    assert contrast("#ffffff", axis.pen().color().name()) >= 3.0
+    window._set_views_background("#000000")                          # back on a dark ground: the theme's own
+    assert window.canvas.scale_bar_line.opts["pen"].color().name() == theme_bar
+    assert readable_on("#000000", "#e6e6e6") == "#e6e6e6" and readable_on("#f0f0f0", "#e6e6e6") == "#000000"
+    assert readable_on("#101010", "#1a1a1a") == "#ffffff"

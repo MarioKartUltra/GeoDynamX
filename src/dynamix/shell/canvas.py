@@ -49,7 +49,7 @@ from dynamix.core.chain_product import DRAW_CAP as _DRAW_CAP
 from dynamix.core.transect import orient_endpoints
 from dynamix.roi.picture import display_stride, native_shape, sample_spacing
 from dynamix.core.wtmm_backend import _order_lines
-from dynamix.shell.theme import current, rgb
+from dynamix.shell.theme import current, readable_on, rgb
 from dynamix.shell.units import px_to_metres
 
 __all__ = [
@@ -3365,7 +3365,7 @@ a bounded gather of at most :attr:`draw_cap` chains per
             pen = pg.mkPen(item.opts["pen"])
             pen.setColor(pg.mkColor(role))
             item.setPen(pen)
-        self.footprint_label.setColor(rgb(t.ink))
+        self.footprint_label.setColor(rgb(readable_on(t.surround, t.ink)))
         self.transect_marker_item.setBrush(pg.mkBrush(t.selection_accent))
         for text in self._saved_roi_labels:
             text.setColor(t.roi)
