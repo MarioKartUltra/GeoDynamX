@@ -9404,8 +9404,26 @@ both ``Canvas`` signals report the
             return
         if not self._edit_confirmed(step_index, name, value):
             return
+        held = name in self._params[step_index]
         replaced = self._params[step_index].get(name)
         self._params[step_index][name] = value
+        try:
+            self._chain()
+        except ValueError:
+            # A value validation refuses is not kept: the step, its box and its control go back.
+            if held:
+                self._params[step_index][name] = replaced
+            else:
+                del self._params[step_index][name]
+            box = self.strips.strip(step_index)
+            shown = {**defaults_for(get_device(self._names[step_index])), **self._params[step_index]}
+            box._params.pop(name, None)
+            if name in shown:
+                box._params[name] = shown[name]
+            control = box.controls.get(name)
+            if control is not None:
+                control.set_value(shown[name])
+            raise
         if self._inspected_step == step_index:
             self._device_panel.set_values(self._params[step_index])
         footprint_device = get_device(self._names[step_index])

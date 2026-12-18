@@ -704,6 +704,19 @@ def test_transform_param_change_recomputes_via_worker(qtbot, loaded):
     assert strip.state_dot.property("state") == "cached"
 
 
+def test_a_value_validation_refuses_leaves_the_step_and_its_box_as_they_were(qtbot, loaded):
+    strip = loaded.strips.strip(0)
+    params, box_params, chain = dict(loaded._params[0]), dict(strip._params), loaded.layer.chain
+    with qtbot.capture_exceptions() as raised:
+        strip._on_control_changed("n_scales", 99)                   # past the knob's max of 8
+    assert [type(exc) for _t, exc, _tb in raised] == [ValueError]
+    assert loaded._params[0] == params and strip._params == box_params and loaded.layer.chain == chain
+    assert strip.controls["n_scales"]._value == 3
+
+    with qtbot.waitSignal(loaded.resolved, timeout=10000) as sig:
+        strip.controls["n_scales"].valueChanged.emit(5)             # the next edit runs
+    assert len(sig.args[0].result["scales"]) == 5
+
 
 def test_transport_is_disabled_while_a_transform_computes(qtbot, stub_devices):
     """During a recompute the raster, the overlay and the transport would each show a different
